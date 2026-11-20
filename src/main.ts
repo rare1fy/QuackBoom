@@ -53,7 +53,7 @@ dh.add({
 dh.install();
 
 fontsReady.then(() => {
-  // 默认启用 2x 艺术像素缓冲（3D UI 层与 16 号长坂点宋像素字仍以屏幕原生满分辨率绘制；可通过 #px1 / #px3 或 P / [ ] 切换）
+  // 默认启用原生满分辨率高清 3D Low-Poly / 体素渲染（4× MSAA 抗锯齿 + 顺滑辉光；可通过 ?px=1 / ?px=2 或 P / [ ] 键及调参面板实时对比）
   {
     const href = typeof location !== 'undefined' ? location.href : '';
     let saved: string | null = null;
@@ -62,9 +62,9 @@ fontsReady.then(() => {
     } catch {
       /* 忽略隐私模式 */
     }
-    if (!/[#&?]px/.test(href)) {
-      if (saved === 'off') setPixel(false);
-      else setPixel(true, saved && /^[123]$/.test(saved) ? +saved : 2);
+    if (!/[#&?](px|std)/.test(href)) {
+      if (saved === '1' || saved === '2' || saved === '3') setPixel(true, +saved);
+      else setPixel(false);
     }
   }
 

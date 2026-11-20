@@ -6,6 +6,7 @@ import { hitstop, shake, clock, damp, clamp } from '../engine/clock';
 import { CAM } from '../engine/gfx';
 import { addDebris, floor, debrisHooks } from '../engine/prims';
 import { GRADE } from '../look/post';
+import { PX, setPixel } from '../look/pixel';
 import { UiLayer } from '../ui3d/layer';
 import { fxImpact, fxFlare, fxSparks, fxRing, fxSmoke, fxGlow, fxHeal, trailSeg } from '../fx/fx';
 import { popPix } from '../v2/pix';
@@ -179,6 +180,23 @@ export class WormShow {
     installWormTune(
       [
         {
+          label: () =>
+            `画面风格：${!PX.on ? '高清 LowPoly (MSAA)' : PX.size === 1 ? '高清 1x 体素' : `复古 ${PX.size}x 像素`}`,
+          run: () => {
+            if (!PX.on) {
+              setPixel(true, 1);
+              try { localStorage.setItem('worm.px', '1'); } catch { /* ignore */ }
+            } else if (PX.size === 1) {
+              setPixel(true, 2);
+              try { localStorage.setItem('worm.px', '2'); } catch { /* ignore */ }
+            } else {
+              setPixel(false);
+              try { localStorage.setItem('worm.px', 'off'); } catch { /* ignore */ }
+            }
+            this.applyLookGrade();
+          },
+        },
+        {
           label: () => `电脑代打观战：${this.botOn ? '开' : '关'}`,
           run: () => {
             this.setBot(!this.botOn);
@@ -301,6 +319,7 @@ export class WormShow {
     this.lastCountdownSec = -1;
     this.endT = -1;
     this.inp.latchFire();
+    this.applyLookGrade();
     GRADE.flash = 0;
     GRADE.desat = 0;
 
@@ -327,6 +346,18 @@ export class WormShow {
   onFirstFrameReady(): void {
     this.L.resize(this.L.w, this.L.h, this.L.dpr);
     if (this.banner.life > 0) this.banner.t = 0.16;
+  }
+
+  /** 调校高清 Low-Poly / 体素渲染色调：去除暗角遮罩，保持干净通透光感与适度轮廓线 */
+  private applyLookGrade(): void {
+    GRADE.vig = 0.06;
+    PX.vig = 0.08;
+    GRADE.ink = 0.4;
+    GRADE.exposure = 1.02;
+    GRADE.sat = 1.14;
+    GRADE.bloomStrength = 0.58;
+    GRADE.bloomRadius = 0.48;
+    GRADE.bloomThreshold = 1.08;
   }
 
   private setOverview(on: boolean, silent = false): void {
