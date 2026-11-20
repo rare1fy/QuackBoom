@@ -1,0 +1,285 @@
+// 三端输入合成器：把键盘、鼠标/触屏（配合 WormHud.pointer 与 StickTouchState）和浏览器标准手柄合成统一操控帧状态。
+import { WEAPON_IDS, type WeaponId } from '../../core/worm/data';
+import type { StickTouchState } from './hud';
+
+export type InputDevice = 'key' | 'pad' | 'touch';
+
+function deadzone(x: number, y: number, dz = 0.22): { x: number; y: number } {
+  const d = Math.hypot(x, y);
+  if (d <= dz) return { x: 0, y: 0 };
+  const m = Math.min(1, (d - dz) / (1 - dz));
+  return { x: (x / d) * m, y: (y / d) * m };
+}
+
+function findActiveGamepad(): Gamepad | null {
+  const nav = globalThis.navigator as Navigator | undefined;
+  if (!nav || typeof nav.getGamepads !== 'function') return null;
+  const list = Array.from(nav.getGamepads() ?? []).filter((g): g is Gamepad => !!g && g.connected);
+  if (!list.length) return null;
+  const busy = list.find(
+    g =>
+      g.buttons.some(b => b.pressed || b.value > 0.4) ||
+      Math.hypot(g.axes[0] ?? 0, g.axes[1] ?? 0) > 0.28,
+  );
+  return busy ?? list[0];
+}
+
+export class WormInput {
+  device: InputDevice = 'key';
+  /** 供 WormHud.pointer 读写的左下摇杆与右下起爆活塞触控状态 */
+  stick: StickTouchState = {
+    id: -1,
+    ox: 96,
+    oy: 620,
+    x: 96,
+    y: 620,
+    fireDown: false,
+    fireId: -1,
+  };
+
+  /** 当前帧合成后的连续轴（stickX: 左-1..右+1；stickY: 下-1..上+1） */
+  stickX = 0;
+  stickY = 0;
+  /** 开火钮状态与边沿 */
+  fireDown = false;
+  firePressed = false;
+  fireReleased = false;
+  /** 单帧脉冲动作 */
+  jumpPressed = false;
+  backflipPressed = false;
+  crateTogglePressed = false;
+  overviewTogglePressed = false;
+  modeTogglePressed = false;
+  cycleOptionPressed = false;
+  weaponStep = 0; // -1 上一把，+1 下一把（手柄 LB/RB）
+  pickedWeapon: WeaponId | null = null;
+  restartPressed = false;
+
+  private keys = new Set<string>();
+  private keyPulses = {
+    jump: false,
+    backflip: false,
+    crate: false,
+    overview: false,
+    mode: false,
+    option: false,
+    restart: false,
+    weapon: null as WeaponId | null,
+  };
+  private prevFireDown = false;
+  private padPrev: boolean[] = [];
+  /** 当新回合或刚发射完时锁住仍未松开的开火键，避免跨回合误连发 */
+  private fireLatched = false;
+
+  constructor() {
+    if (typeof window === 'undefined') return;
+    if (window.matchMedia?.('(pointer: coarse)').matches) this.device = 'touch';
+
+    window.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const raw = e.key;
+      const k = raw.toLowerCase();
+      if ([' ', 'tab', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'backspace'].includes(k)) {
+        e.preventDefault();
+      }
+      if (e.repeat) return;
+      this.device = 'key';
+      this.keys.add(k);
+
+      if (k === 'j' || k === 'enter') {
+        this.keyPulses.jump = true;
+        this.keyPulses.restart = true;
+      } else if (k === 'k' || k === 'backspace') {
+        this.keyPulses.backflip = true;
+      } else if (k === 'tab' || k === 'e') {
+        this.keyPulses.crate = true;
+      } else if (k === 'q' || k === 'f') {
+        this.keyPulses.option = true;
+      } else if (k === 'v') {
+        this.keyPulses.overview = true;
+      } else if (k === 'm') {
+        this.keyPulses.mode = true;
+      } else if (k === ' ') {
+        this.keyPulses.restart = true;
+      } else if (raw >= '1' && raw <= '8') {
+        const idx = Number(raw) - 1;
+        if (WEAPON_IDS[idx]) this.keyPulses.weapon = WEAPON_IDS[idx];
+      }
+    });
+
+    window.addEventListener('keyup', e => {
+      this.keys.delete(e.key.toLowerCase());
+    });
+
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.stick.id = -1;
+      this.stick.fireDown = false;
+      this.stick.fireId = -1;
+    });
+  }
+
+  /** 锁住当前按住的开火键，直到玩家松手后再响应下一次开火 */
+  latchFire(): void {
+    this.fireLatched = true;
+    this.fireDown = false;
+    this.firePressed = false;
+    this.fireReleased = false;
+    this.prevFireDown = false;
+  }
+
+  /** HUD 按钮回调触发脉冲 */
+  triggerJump(): void {
+    this.keyPulses.jump = true;
+  }
+  triggerBackflip(): void {
+    this.keyPulses.backflip = true;
+  }
+  triggerCycleOption(): void {
+    this.keyPulses.option = true;
+  }
+  triggerSelectWeapon(w: WeaponId): void {
+    this.keyPulses.weapon = w;
+  }
+  triggerToggleOverview(): void {
+    this.keyPulses.overview = true;
+  }
+
+  /** 指针抬起时兜底清理触控残留 ID，防止多指手势粘连 */
+  releasePointer(id: number): void {
+    if (this.stick.id === id) {
+      this.stick.id = -1;
+      this.stick.x = this.stick.ox;
+      this.stick.y = this.stick.oy;
+    }
+    if (this.stick.fireId === id) {
+      this.stick.fireDown = false;
+      this.stick.fireId = -1;
+    }
+  }
+
+  /** 每帧采样三端输入（传入 HUD 摇杆半径 stickRadius 以换算归一化推杆量） */
+  poll(stickRadius = 56): void {
+    const has = (ks: string[]) => ks.some(k => this.keys.has(k));
+
+    // 1. 键盘连续方向轴
+    let sx = (has(['d', 'arrowright']) ? 1 : 0) - (has(['a', 'arrowleft']) ? 1 : 0);
+    let sy = (has(['w', 'arrowup']) ? 1 : 0) - (has(['s', 'arrowdown']) ? 1 : 0);
+
+    // 2. 触屏左下摇杆
+    if (this.stick.id >= 0) {
+      const dx = this.stick.x - this.stick.ox;
+      const dy = this.stick.y - this.stick.oy;
+      const d = Math.hypot(dx, dy);
+      const r = Math.max(28, stickRadius);
+      if (d > r * 0.14) {
+        const m = Math.min(1, (d - r * 0.14) / (r * 0.72));
+        sx = (dx / d) * m;
+        sy = (-dy / d) * m;
+      } else {
+        sx = 0;
+        sy = 0;
+      }
+      this.device = 'touch';
+    }
+    if (this.stick.fireDown) this.device = 'touch';
+
+    // 3. 标准手柄采样
+    let padFire = false;
+    let padJump = false;
+    let padBackflip = false;
+    let padCrate = false;
+    let padOverview = false;
+    let padOption = false;
+    let padStep = 0;
+    let padRestart = false;
+
+    const gp = findActiveGamepad();
+    if (gp) {
+      const b = gp.buttons.map((btn, idx) => !!btn && (btn.pressed || (idx === 7 && btn.value > 0.35)));
+      const edge = (i: number) => !!b[i] && !this.padPrev[i];
+
+      const ls = deadzone(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
+      if (ls.x || ls.y) {
+        sx = ls.x;
+        sy = -ls.y;
+        this.device = 'pad';
+      }
+      const dpx = (b[15] ? 1 : 0) - (b[14] ? 1 : 0);
+      const dpy = (b[12] ? 1 : 0) - (b[13] ? 1 : 0);
+      if (dpx || dpy) {
+        sx = dpx;
+        sy = dpy;
+        this.device = 'pad';
+      }
+
+      padJump = edge(0); // A 前跳
+      padBackflip = edge(1); // B 后空翻
+      padFire = !!(b[2] || b[7]); // X 或 RT 按住蓄力开火
+      padCrate = edge(3); // Y 开关军火箱
+      if (edge(4)) padStep = -1; // LB 上一把武器
+      if (edge(5)) padStep = 1; // RB 下一把武器
+      padOption = edge(6); // LT 切换引信/来袭方向
+      padOverview = edge(8); // Select 远景总览
+      padRestart = edge(0) || edge(2) || edge(9);
+
+      if (b.some((v, i) => v && !this.padPrev[i]) || padFire) {
+        this.device = 'pad';
+      }
+      this.padPrev = b;
+    } else {
+      this.padPrev = [];
+    }
+
+    const len = Math.hypot(sx, sy);
+    if (len > 1) {
+      sx /= len;
+      sy /= len;
+    }
+    this.stickX = sx;
+    this.stickY = sy;
+
+    // 4. 合成开火键状态与锁止保护
+    let rawFire = this.keys.has(' ') || this.stick.fireDown || padFire;
+    if (this.fireLatched) {
+      if (!rawFire) this.fireLatched = false;
+      else rawFire = false;
+    }
+    this.firePressed = rawFire && !this.prevFireDown;
+    this.fireReleased = !rawFire && this.prevFireDown;
+    this.fireDown = rawFire;
+    this.prevFireDown = rawFire;
+
+    // 5. 合成单帧脉冲并清空缓存
+    this.jumpPressed = this.keyPulses.jump || padJump;
+    this.backflipPressed = this.keyPulses.backflip || padBackflip;
+    this.crateTogglePressed = this.keyPulses.crate || padCrate;
+    this.overviewTogglePressed = this.keyPulses.overview || padOverview;
+    this.modeTogglePressed = this.keyPulses.mode;
+    this.cycleOptionPressed = this.keyPulses.option || padOption;
+    this.pickedWeapon = this.keyPulses.weapon;
+    this.weaponStep = padStep;
+    this.restartPressed = this.keyPulses.restart || padRestart;
+
+    this.keyPulses.jump = false;
+    this.keyPulses.backflip = false;
+    this.keyPulses.crate = false;
+    this.keyPulses.overview = false;
+    this.keyPulses.mode = false;
+    this.keyPulses.option = false;
+    this.keyPulses.restart = false;
+    this.keyPulses.weapon = null;
+  }
+
+  /** 是否有主动操控动作（用于自动打断手动拖拽巡看并把镜头拉回行动虫） */
+  hasActiveControl(): boolean {
+    return (
+      Math.abs(this.stickX) > 0.08 ||
+      Math.abs(this.stickY) > 0.08 ||
+      this.fireDown ||
+      this.firePressed ||
+      this.jumpPressed ||
+      this.backflipPressed
+    );
+  }
+}

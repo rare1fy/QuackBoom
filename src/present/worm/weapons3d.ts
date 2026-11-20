@@ -1,0 +1,491 @@
+// 8 种武器与 6 种飞行炮弹的块状 3D 实物模型：全部采用横平竖直轴对齐块体拼装并合并几何体，单把武器仅 1~2 个 draw call。
+// 同时适配虫子手持挂点（原点在握把，+X 为前方朝向，+Y 向上）与 UI 军火箱微缩展示（原点居中，尺寸归一化至约 1.0 单位）。
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { toon } from '../look/toon';
+import type { WeaponId } from '../../core/worm/data';
+import type { ProjKind } from '../../core/worm/sim';
+
+/** 单个轴对齐长方体部件：[中心x, 中心y, 中心z, 宽w, 高h, 深d, 颜色hex, 是否自发光glow] */
+type Part = [x: number, y: number, z: number, w: number, h: number, d: number, color: number, glow?: boolean];
+
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+// 六面微色阶（+X, -X, +Y顶亮, -Y底暗, +Z前明, -Z后稳），让同色相邻零件与转折面在任何光线下都棱角分明
+const FACE_SHADE = [0.92, 0.84, 1.08, 0.66, 1.0, 0.86];
+
+let worldSolidMat: THREE.Material | null = null;
+let uiSolidMat: THREE.Material | null = null;
+let sharedGlowMat: THREE.Material | null = null;
+
+function getSolidMat(ui: boolean): THREE.Material {
+  if (ui) {
+    if (!uiSolidMat) {
+      uiSolidMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    }
+    return uiSolidMat;
+  }
+  if (!worldSolidMat) {
+    worldSolidMat = toon(0xffffff, { vertexColors: true, rim: 0.32, self: 0.1 });
+  }
+  return worldSolidMat;
+}
+
+function getGlowMat(): THREE.Material {
+  if (!sharedGlowMat) {
+    sharedGlowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+  }
+  return sharedGlowMat;
+}
+
+// ---------------------------------------------------------------- 军工与实物调色板
+const P = {
+  // 军绿涂装
+  oliveDark: 0x354d30,
+  olive: 0x486840,
+  oliveLight: 0x5e8252,
+  // 黄铜五金
+  brassDark: 0x9e7122,
+  brass: 0xd9a63c,
+  brassBright: 0xf4cb5c,
+  // 黑铁与炮钢
+  ironDark: 0x23272e,
+  iron: 0x383f4a,
+  steel: 0x788290,
+  steelBright: 0xa4b0be,
+  // 胡桃木与白蜡木
+  walnutDark: 0x4f2f1b,
+  walnut: 0x6e4326,
+  walnutLight: 0x8c5835,
+  ashWood: 0xe6c183,
+  ashDark: 0xc89d5c,
+  // 警示红 / 炸药红 / 象牙白
+  redDark: 0xb82b20,
+  red: 0xe43f30,
+  redBright: 0xf85c48,
+  ivory: 0xf3ecda,
+  // 香蕉金黄
+  bananaBright: 0xffd82a,
+  bananaMid: 0xebb018,
+  bananaStem: 0x8fb828,
+  bananaTip: 0x52351a,
+  // 钴蓝高压罐与镜片
+  tankBlueDark: 0x2260ad,
+  tankBlue: 0x3685e2,
+  tankBlueLight: 0x5cacff,
+  lensCyan: 0x6ce2ff,
+  // 火花与指示灯
+  flameOrange: 0xff8c24,
+  flameYellow: 0xfff070,
+};
+
+interface BuiltGeo {
+  solid: THREE.BufferGeometry | null;
+  glow: THREE.BufferGeometry | null;
+}
+
+/** 将块体列表合成为实心与发光两份 BufferGeometry；ui 模式下自动居中并归一化尺寸到 ~0.96 单位 */
+function compileParts(parts: Part[], norm: { centerAndNormalize: boolean; tiltZ?: number; targetSpan?: number }): BuiltGeo {
+  let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
+  for (const [x, y, z, w, h, d] of parts) {
+    minX = Math.min(minX, x - w / 2); maxX = Math.max(maxX, x + w / 2);
+    minY = Math.min(minY, y - h / 2); maxY = Math.max(maxY, y + h / 2);
+    minZ = Math.min(minZ, z - d / 2); maxZ = Math.max(maxZ, z + d / 2);
+  }
+  const cx = norm.centerAndNormalize ? (minX + maxX) / 2 : 0;
+  const cy = norm.centerAndNormalize ? (minY + maxY) / 2 : 0;
+  const cz = norm.centerAndNormalize ? (minZ + maxZ) / 2 : 0;
+  const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1e-3);
+  const scale = norm.centerAndNormalize ? (norm.targetSpan ?? 0.96) / span : 1;
+  const rotM = norm.tiltZ ? new THREE.Matrix4().makeRotationZ(norm.tiltZ) : null;
+
+  const solidGeos: THREE.BufferGeometry[] = [];
+  const glowGeos: THREE.BufferGeometry[] = [];
+  const col = new THREE.Color();
+
+  for (const [x, y, z, w, h, d, hex, isGlow] of parts) {
+    const g = UNIT_BOX.index ? UNIT_BOX.toNonIndexed() : UNIT_BOX.clone();
+    g.scale(w * scale, h * scale, d * scale);
+    g.translate((x - cx) * scale, (y - cy) * scale, (z - cz) * scale);
+    if (rotM) g.applyMatrix4(rotM);
+
+    const count = g.attributes.position.count;
+    const rgb = new Float32Array(count * 3);
+    for (let f = 0; f < 6; f++) {
+      const shade = isGlow ? 1.45 : FACE_SHADE[f];
+      col.setHex(hex).multiplyScalar(shade);
+      for (let v = 0; v < 6; v++) {
+        const idx = (f * 6 + v) * 3;
+        rgb[idx] = col.r;
+        rgb[idx + 1] = col.g;
+        rgb[idx + 2] = col.b;
+      }
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+    if (isGlow) glowGeos.push(g);
+    else solidGeos.push(g);
+  }
+
+  const solid = solidGeos.length ? mergeGeometries(solidGeos, false) : null;
+  const glow = glowGeos.length ? mergeGeometries(glowGeos, false) : null;
+  for (const g of solidGeos) g.dispose();
+  for (const g of glowGeos) g.dispose();
+  solid?.computeBoundingSphere();
+  glow?.computeBoundingSphere();
+  return { solid, glow };
+}
+
+// ================================================================ 8 种武器块体蓝图（手持单位：米）
+
+function bazookaParts(): Part[] {
+  return [
+    // 下方胡桃木握把与扳机护座（原点在握把）
+    [0.0, -0.08, 0, 0.09, 0.20, 0.09, P.walnut],
+    [0.02, -0.18, 0, 0.11, 0.04, 0.10, P.brassDark],
+    [0.16, -0.07, 0, 0.07, 0.14, 0.08, P.walnutDark],
+    // 军绿主炮筒（厚重方筒 + 顶部加固护脊）
+    [0.04, 0.09, 0, 0.74, 0.20, 0.20, P.olive],
+    [0.04, 0.20, 0, 0.56, 0.04, 0.14, P.oliveLight],
+    [0.04, -0.01, 0, 0.60, 0.03, 0.16, P.oliveDark],
+    // 前后两道醒目亮黄铜箍环
+    [0.32, 0.09, 0, 0.06, 0.24, 0.24, P.brass],
+    [-0.18, 0.09, 0, 0.06, 0.24, 0.24, P.brass],
+    [0.39, 0.09, 0, 0.04, 0.25, 0.25, P.brassBright],
+    // 尾部黄铜阶梯喇叭尾喷口 + 黑铁内膛
+    [-0.36, 0.09, 0, 0.08, 0.24, 0.24, P.oliveDark],
+    [-0.43, 0.09, 0, 0.08, 0.30, 0.30, P.brass],
+    [-0.48, 0.09, 0, 0.04, 0.34, 0.34, P.brassBright],
+    [-0.50, 0.09, 0, 0.02, 0.22, 0.22, P.ironDark],
+    // 前端探出的赤红圆钝方弹头 + 象牙白警示腰线
+    [0.45, 0.09, 0, 0.10, 0.16, 0.16, P.ivory],
+    [0.54, 0.09, 0, 0.12, 0.14, 0.14, P.red],
+    [0.62, 0.09, 0, 0.07, 0.09, 0.09, P.redBright],
+    // 侧上方黄铜光学方瞄准镜
+    [0.12, 0.25, 0.09, 0.14, 0.09, 0.09, P.brass],
+    [0.18, 0.25, 0.09, 0.03, 0.06, 0.06, P.lensCyan],
+  ];
+}
+
+function grenadeParts(): Part[] {
+  const parts: Part[] = [
+    // 墨绿厚实主雷芯
+    [0.04, 0.04, 0, 0.24, 0.28, 0.24, P.oliveDark],
+    // 上下两层规整铸铁凸块（横平竖直大块菠萝格，无碎点）
+    [-0.06, 0.11, 0, 0.11, 0.10, 0.27, P.olive],
+    [0.14, 0.11, 0, 0.11, 0.10, 0.27, P.olive],
+    [-0.06, -0.03, 0, 0.11, 0.10, 0.27, P.olive],
+    [0.14, -0.03, 0, 0.11, 0.10, 0.27, P.olive],
+    [0.04, 0.11, 0, 0.27, 0.10, 0.11, P.oliveLight],
+    [0.04, -0.03, 0, 0.27, 0.10, 0.11, P.oliveLight],
+    // 顶部钢制引信脖座
+    [0.04, 0.22, 0, 0.12, 0.09, 0.12, P.steel],
+    [0.04, 0.28, 0, 0.15, 0.05, 0.14, P.brassDark],
+    // 黄铜侧压长保险握片
+    [-0.08, 0.27, 0, 0.16, 0.04, 0.07, P.brass],
+    [-0.14, 0.12, 0, 0.04, 0.28, 0.07, P.brass],
+    // 侧面大号亮黄铜方形保险拉环（四边镂空方环）
+    [0.16, 0.27, 0.06, 0.12, 0.03, 0.03, P.brassBright],
+    [0.16, 0.17, 0.06, 0.12, 0.03, 0.03, P.brassBright],
+    [0.11, 0.22, 0.06, 0.03, 0.12, 0.03, P.brassBright],
+    [0.21, 0.22, 0.06, 0.03, 0.12, 0.03, P.brassBright],
+  ];
+  return parts;
+}
+
+function bananaParts(): Part[] {
+  // 三根成串饱满亮黄块状大香蕉 + 顶部赤红炸药捆扎箍
+  const singleBanana = (ox: number, oy: number, oz: number, colMain: number): Part[] => [
+    [ox - 0.02, oy + 0.14, oz, 0.09, 0.12, 0.09, colMain],
+    [ox + 0.04, oy + 0.03, oz, 0.11, 0.15, 0.10, colMain],
+    [ox + 0.09, oy - 0.09, oz, 0.11, 0.13, 0.10, P.bananaMid],
+    [ox + 0.03, oy - 0.18, oz, 0.12, 0.09, 0.09, colMain],
+    [ox - 0.04, oy - 0.22, oz, 0.06, 0.06, 0.06, P.bananaTip],
+  ];
+  return [
+    ...singleBanana(-0.08, 0.02, 0.05, P.bananaBright),
+    ...singleBanana(0.03, 0.03, -0.05, P.bananaBright),
+    ...singleBanana(0.11, 0.01, 0.04, P.bananaMid),
+    // 顶部青黄蕉柄束 + 赤红雷管胶带 + 黄铜引信头
+    [0.0, 0.23, 0, 0.16, 0.08, 0.14, P.bananaStem],
+    [0.0, 0.22, 0, 0.19, 0.05, 0.17, P.red],
+    [0.0, 0.30, 0, 0.07, 0.07, 0.07, P.brassBright],
+  ];
+}
+
+function dynamiteParts(): Part[] {
+  const stick = (ox: number, oz: number, col: number): Part[] => [
+    [ox, 0.06, oz, 0.11, 0.44, 0.11, col],
+    [ox, 0.285, oz, 0.09, 0.02, 0.09, P.ivory],
+    [ox, -0.165, oz, 0.09, 0.02, 0.09, P.ivory],
+  ];
+  return [
+    // 三根粗壮红雷管柱并排捆扎
+    ...stick(-0.06, 0.05, P.red),
+    ...stick(0.07, 0.05, P.redBright),
+    ...stick(0.01, -0.06, P.redDark),
+    // 上下两道黑铁皮箍 + 亮黄铜方扣
+    [0.01, 0.16, 0, 0.28, 0.06, 0.26, P.ironDark],
+    [0.01, -0.05, 0, 0.28, 0.06, 0.26, P.ironDark],
+    [0.01, 0.16, 0.13, 0.10, 0.08, 0.04, P.brassBright],
+    [0.01, -0.05, 0.13, 0.10, 0.08, 0.04, P.brassBright],
+    // 顶部拧合引信绳 + 冒火引信头
+    [0.01, 0.33, 0, 0.05, 0.09, 0.05, P.ivory],
+    [0.05, 0.39, 0, 0.07, 0.05, 0.05, P.ivory],
+    [0.09, 0.43, 0, 0.10, 0.10, 0.10, P.flameOrange, true],
+    [0.10, 0.45, 0, 0.06, 0.06, 0.06, P.flameYellow, true],
+  ];
+}
+
+function shotgunParts(): Part[] {
+  return [
+    // 胡桃木厚实枪托（向左后方下沉延伸）+ 黄铜底托板
+    [-0.22, -0.06, 0, 0.26, 0.13, 0.09, P.walnut],
+    [-0.10, -0.02, 0, 0.16, 0.10, 0.09, P.walnutLight],
+    [-0.35, -0.07, 0, 0.03, 0.15, 0.10, P.brass],
+    // 银灰钢制机匣与扳机护圈
+    [0.03, 0.03, 0, 0.18, 0.12, 0.10, P.steel],
+    [0.01, -0.05, 0, 0.09, 0.06, 0.05, P.iron],
+    [-0.03, 0.10, 0, 0.05, 0.04, 0.06, P.brassBright],
+    // 前方胡桃木护木
+    [0.24, -0.01, 0, 0.26, 0.08, 0.11, P.walnutDark],
+    [0.24, 0.0, 0, 0.24, 0.06, 0.12, P.walnut],
+    // 双管黑铁猎枪长管（左右并排双管，辨识度拉满）
+    [0.35, 0.06, 0.036, 0.52, 0.065, 0.062, P.ironDark],
+    [0.35, 0.06, -0.036, 0.52, 0.065, 0.062, P.ironDark],
+    [0.35, 0.095, 0, 0.48, 0.02, 0.05, P.iron],
+    // 枪口箍与亮黄铜准星珠
+    [0.58, 0.06, 0, 0.05, 0.08, 0.145, P.steel],
+    [0.59, 0.115, 0, 0.03, 0.035, 0.03, P.brassBright],
+  ];
+}
+
+function batParts(): Part[] {
+  return [
+    // 防滑底托圆盘（黄铜包底）
+    [-0.12, 0, 0, 0.05, 0.13, 0.13, P.brass],
+    // 缠柄防滑胶带握把（象牙白 + 赤红条纹，原点在握把）
+    [0.0, 0, 0, 0.20, 0.075, 0.075, P.ivory],
+    [-0.04, 0, 0, 0.04, 0.08, 0.08, P.red],
+    [0.05, 0, 0, 0.04, 0.08, 0.08, P.red],
+    // 渐粗过渡木颈
+    [0.19, 0, 0, 0.18, 0.10, 0.10, P.ashDark],
+    // 粗壮浅木色全垒打棒身 + 十字圆润倒角层 + 红金全垒打色环
+    [0.44, 0, 0, 0.34, 0.15, 0.15, P.ashWood],
+    [0.44, 0, 0, 0.32, 0.18, 0.11, P.ashWood],
+    [0.44, 0, 0, 0.32, 0.11, 0.18, P.ashWood],
+    [0.53, 0, 0, 0.05, 0.185, 0.185, P.red],
+    [0.48, 0, 0, 0.025, 0.182, 0.182, P.brassBright],
+    // 饱满棒头端盖
+    [0.63, 0, 0, 0.05, 0.13, 0.13, P.ashDark],
+  ];
+}
+
+function airstrikeParts(): Part[] {
+  return [
+    // 军绿钢壳无线电呼叫台箱体
+    [0.04, 0.04, 0, 0.28, 0.30, 0.18, P.olive],
+    [0.04, -0.10, 0, 0.30, 0.04, 0.20, P.brassDark],
+    [0.04, 0.18, 0, 0.30, 0.04, 0.20, P.brass],
+    // 正背面银灰仪表金属面板 + 扬声器格栅条 + 黄铜调频旋钮
+    [0.04, 0.04, 0.095, 0.22, 0.22, 0.02, P.steelBright],
+    [0.04, 0.04, -0.095, 0.22, 0.22, 0.02, P.steel],
+    [-0.02, 0.08, 0.11, 0.10, 0.03, 0.02, P.ironDark],
+    [-0.02, 0.02, 0.11, 0.10, 0.03, 0.02, P.ironDark],
+    [-0.02, -0.04, 0.11, 0.10, 0.03, 0.02, P.ironDark],
+    [0.10, -0.02, 0.115, 0.06, 0.06, 0.04, P.brassBright],
+    // 顶部右侧阶梯缩节黄铜长天线
+    [0.12, 0.28, 0, 0.05, 0.16, 0.05, P.brassDark],
+    [0.12, 0.44, 0, 0.035, 0.18, 0.035, P.brass],
+    [0.12, 0.58, 0, 0.022, 0.14, 0.022, P.brassBright],
+    [0.12, 0.67, 0, 0.055, 0.055, 0.055, P.brassBright],
+    // 顶部左侧醒目红色发光呼叫指示灯
+    [-0.06, 0.22, 0, 0.09, 0.05, 0.09, P.iron],
+    [-0.06, 0.28, 0, 0.08, 0.09, 0.08, P.redBright, true],
+  ];
+}
+
+function jetpackParts(): Part[] {
+  const tank = (ox: number): Part[] => [
+    // 钴蓝高压圆润方罐
+    [ox, 0.05, 0, 0.17, 0.36, 0.17, P.tankBlue],
+    [ox, 0.05, 0, 0.13, 0.38, 0.20, P.tankBlueLight],
+    [ox, 0.10, 0, 0.18, 0.05, 0.21, P.ivory],
+    // 罐顶黄铜封帽
+    [ox, 0.26, 0, 0.11, 0.06, 0.11, P.brass],
+    // 底部黑铁黄铜阶梯喷口 + 点火橙芯
+    [ox, -0.16, 0, 0.12, 0.07, 0.12, P.iron],
+    [ox, -0.22, 0, 0.16, 0.06, 0.16, P.brassDark],
+    [ox, -0.255, 0, 0.10, 0.02, 0.10, P.flameOrange, true],
+  ];
+  return [
+    ...tank(-0.11),
+    ...tank(0.11),
+    // 横跨双罐的上下两道亮黄铜联接桥箍 + 中央赤红总阀手轮
+    [0, 0.16, 0, 0.42, 0.055, 0.22, P.brass],
+    [0, -0.04, 0, 0.42, 0.055, 0.22, P.brass],
+    [0, 0.31, 0, 0.16, 0.04, 0.06, P.brassBright],
+    [0, 0.35, 0, 0.12, 0.04, 0.12, P.red],
+  ];
+}
+
+const WEAPON_PARTS: Record<WeaponId, () => Part[]> = {
+  bazooka: bazookaParts,
+  grenade: grenadeParts,
+  banana: bananaParts,
+  dynamite: dynamiteParts,
+  shotgun: shotgunParts,
+  bat: batParts,
+  airstrike: airstrikeParts,
+  jetpack: jetpackParts,
+};
+
+// 细长水平武器在 UI 木箱格子里略带对角仰角展示，饱满度与透视感更强
+const UI_TILT: Partial<Record<WeaponId, number>> = {
+  bazooka: 0.34,
+  shotgun: 0.38,
+  bat: 0.52,
+};
+
+const weaponCache = new Map<string, BuiltGeo>();
+
+/**
+ * 构建 8 种武器的 3D 实物模型。
+ * - 默认（手持模式）：原点位于握把，+X 朝枪口前方，+Y 向上，适配虫子右手挂点。
+ * - `opts?.ui === true`：原点严格居中，最大跨度归一化至约 1.0 单位，使用适配 UiLayer 灯光的 Lambert 材质。
+ */
+export function buildWeaponMesh(id: WeaponId, opts?: { ui?: boolean }): THREE.Group {
+  const isUi = !!opts?.ui;
+  const key = `${id}|${isUi ? 'ui' : 'world'}`;
+  let built = weaponCache.get(key);
+  if (!built) {
+    const fn = WEAPON_PARTS[id] ?? WEAPON_PARTS.bazooka;
+    built = compileParts(fn(), {
+      centerAndNormalize: isUi,
+      tiltZ: isUi ? (UI_TILT[id] ?? 0) : 0,
+      targetSpan: 0.96,
+    });
+    weaponCache.set(key, built);
+  }
+
+  const group = new THREE.Group();
+  group.name = `weapon_${id}`;
+  const solidMat = getSolidMat(isUi);
+  if (built.solid) {
+    // 克隆轻量合并几何体，避免 UI 局部销毁时误释放全局缓存
+    const mesh = new THREE.Mesh(built.solid.clone(), solidMat);
+    mesh.castShadow = !isUi;
+    mesh.receiveShadow = false;
+    group.add(mesh);
+  }
+  if (built.glow) {
+    const gMesh = new THREE.Mesh(built.glow.clone(), getGlowMat());
+    gMesh.castShadow = false;
+    gMesh.receiveShadow = false;
+    group.add(gMesh);
+  }
+  return group;
+}
+
+// ================================================================ 6 种飞行炮弹 3D 模型
+
+function projParts(kind: ProjKind): Part[] {
+  switch (kind) {
+    case 'rocket':
+      // 弹头朝 +X：赤红弹头 + 象牙白环 + 军绿弹身 + 黄铜十字尾翼 + 炽热尾焰
+      return [
+        [0.24, 0, 0, 0.14, 0.15, 0.15, P.red],
+        [0.34, 0, 0, 0.09, 0.10, 0.10, P.redBright],
+        [0.13, 0, 0, 0.08, 0.17, 0.17, P.ivory],
+        [-0.04, 0, 0, 0.26, 0.17, 0.17, P.olive],
+        [-0.19, 0, 0, 0.06, 0.19, 0.19, P.brass],
+        [-0.18, 0, 0, 0.14, 0.34, 0.04, P.brassBright],
+        [-0.18, 0, 0, 0.14, 0.04, 0.34, P.brassBright],
+        [-0.28, 0, 0, 0.14, 0.13, 0.13, P.flameOrange, true],
+        [-0.36, 0, 0, 0.12, 0.08, 0.08, P.flameYellow, true],
+      ];
+    case 'grenade':
+      return [
+        [0, 0, 0, 0.24, 0.28, 0.24, P.oliveDark],
+        [-0.07, 0.06, 0, 0.10, 0.10, 0.27, P.olive],
+        [0.07, 0.06, 0, 0.10, 0.10, 0.27, P.olive],
+        [-0.07, -0.06, 0, 0.10, 0.10, 0.27, P.olive],
+        [0.07, -0.06, 0, 0.10, 0.10, 0.27, P.olive],
+        [0, 0, 0, 0.27, 0.18, 0.12, P.oliveLight],
+        [0, 0.17, 0, 0.12, 0.08, 0.12, P.brass],
+        [0, 0.23, 0, 0.07, 0.06, 0.07, P.redBright, true],
+      ];
+    case 'banana':
+      return bananaParts();
+    case 'miniBanana':
+      return [
+        [-0.04, 0.11, 0, 0.10, 0.11, 0.10, P.bananaBright],
+        [0.03, 0.0, 0, 0.12, 0.14, 0.11, P.bananaBright],
+        [0.05, -0.10, 0, 0.11, 0.11, 0.10, P.bananaMid],
+        [-0.03, -0.16, 0, 0.09, 0.08, 0.09, P.bananaBright],
+        [-0.08, 0.17, 0, 0.06, 0.06, 0.06, P.bananaStem],
+        [-0.08, -0.19, 0, 0.06, 0.06, 0.06, P.bananaTip],
+      ];
+    case 'dynamite': {
+      // 放在地面嗤火倒数的捆绑雷管：底面严格贴地 y = 0，顶端引信头位于 (0.06, 0.39, 0)
+      const dyStick = (ox: number, oz: number, col: number): Part[] => [
+        [ox, 0.18, oz, 0.10, 0.36, 0.10, col],
+        [ox, 0.365, oz, 0.08, 0.02, 0.08, P.ivory],
+      ];
+      return [
+        ...dyStick(-0.055, 0.045, P.red),
+        ...dyStick(0.06, 0.045, P.redBright),
+        ...dyStick(0.005, -0.055, P.redDark),
+        [0.005, 0.26, 0, 0.25, 0.05, 0.23, P.ironDark],
+        [0.005, 0.09, 0, 0.25, 0.05, 0.23, P.ironDark],
+        [0.005, 0.26, 0.12, 0.09, 0.07, 0.035, P.brassBright],
+        [0.005, 0.09, 0.12, 0.09, 0.07, 0.035, P.brassBright],
+        [0.02, 0.38, 0.02, 0.05, 0.06, 0.05, P.ivory],
+        [0.06, 0.41, 0.06, 0.09, 0.09, 0.09, P.flameOrange, true],
+        [0.06, 0.43, 0.08, 0.055, 0.055, 0.055, P.flameYellow, true],
+      ];
+    }
+    case 'missile':
+    default:
+      // 空袭红白相间航弹：弹头朝 +X，黑铁大十字尾翼 + 亮焰尾喷
+      return [
+        [0.28, 0, 0, 0.14, 0.18, 0.18, P.red],
+        [0.38, 0, 0, 0.09, 0.12, 0.12, P.redBright],
+        [0.12, 0, 0, 0.18, 0.20, 0.20, P.ivory],
+        [-0.02, 0, 0, 0.10, 0.21, 0.21, P.red],
+        [-0.16, 0, 0, 0.18, 0.19, 0.19, P.ivory],
+        [-0.26, 0, 0, 0.14, 0.38, 0.05, P.ironDark],
+        [-0.26, 0, 0, 0.14, 0.05, 0.38, P.ironDark],
+        [-0.33, 0, 0, 0.14, 0.14, 0.14, P.flameOrange, true],
+        [-0.42, 0, 0, 0.12, 0.09, 0.09, P.flameYellow, true],
+      ];
+  }
+}
+
+const projCache = new Map<ProjKind, BuiltGeo>();
+
+/** 构建炮弹飞行体 3D 模型（火箭弹与空袭飞弹默认弹头朝 +X，雷管底面贴地 y=0，其余旋转投掷物居中） */
+export function buildProjMesh(kind: ProjKind): THREE.Group {
+  let built = projCache.get(kind);
+  if (!built) {
+    const center = kind === 'banana';
+    built = compileParts(projParts(kind), {
+      centerAndNormalize: center,
+      targetSpan: 0.56,
+    });
+    projCache.set(kind, built);
+  }
+  const group = new THREE.Group();
+  group.name = `proj_${kind}`;
+  if (built.solid) {
+    const mesh = new THREE.Mesh(built.solid.clone(), getSolidMat(false));
+    mesh.castShadow = true;
+    mesh.receiveShadow = false;
+    group.add(mesh);
+  }
+  if (built.glow) {
+    const gMesh = new THREE.Mesh(built.glow.clone(), getGlowMat());
+    gMesh.castShadow = false;
+    gMesh.receiveShadow = false;
+    group.add(gMesh);
+  }
+  return group;
+}

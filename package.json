@@ -1,0 +1,26 @@
+{
+  "name": "worm-shot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "轰虫战纪（暂名）：2.5D 横版体素可破坏地形回合抛射对战（three.js 体素像素风）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "vite build",
+    "font": "node tools/bake-font.mjs",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "three": "0.162.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.162.0",
+    "esbuild": "0.24.0",
+    "typescript": "5.6.3",
+    "vite": "5.4.21",
+    "vite-plugin-singlefile": "2.0.3",
+    "vitest": "2.1.9"
+  }
+}
