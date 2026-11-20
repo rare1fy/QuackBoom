@@ -5,7 +5,7 @@ import { scene, camera } from '../engine/world';
 import { VoxWorld } from '../look/voxkit';
 import { toon, setRim } from '../look/toon';
 import { CELL, GW, GH, HALF_W, type BiomeId } from '../../core/worm/data';
-import type { Terrain } from '../../core/worm/terrain';
+import { FNX, FNY, FSTEP, type Terrain } from '../../core/worm/terrain';
 import type { Sim } from '../../core/worm/sim';
 
 export interface ArenaView {
@@ -372,6 +372,392 @@ function buildCloudMesh(cloudCol: number): THREE.Mesh {
   return mesh;
 }
 
+// ================================================================ 2.5D 连续 SDF 立体挤压地形网格（Marching Squares + 圆弧弹坑烧灼层）
+
+function buildExtrudedSdfTerrainMesh(
+  terrain: Terrain,
+  look: BiomeLook,
+  mat: THREE.Material
+): THREE.Mesh {
+  const Z_HALF = 0.88;
+  const CW = FNX - 1;
+  const CH = FNY - 1;
+  const sdf = terrain.sdf;
+  const fmat = terrain.fmat;
+  const scorch = terrain.scorch;
+  const isMagma = terrain.biome === 'magma';
+
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const col: number[] = [];
+
+  const cTmp = new THREE.Color();
+  const cScorchMid = new THREE.Color(isMagma ? 0x2b151a : 0x4e3022);
+  const cScorchLip = new THREE.Color(isMagma ? 0xd4461a : 0x20191b);
+
+  const sampleScorch = (wx: number, wy: number): number => {
+    const fx = Math.max(0, Math.min(CW - 1e-4, (wx + HALF_W) / FSTEP));
+    const fy = Math.max(0, Math.min(CH - 1e-4, wy / FSTEP));
+    const ix = fx | 0;
+    const iy = fy | 0;
+    const tx = fx - ix;
+    const ty = fy - iy;
+    const r0 = iy * FNX + ix;
+    const r1 = r0 + FNX;
+    const b0 = scorch[r0] + (scorch[r0 + 1] - scorch[r0]) * tx;
+    const b1 = scorch[r1] + (scorch[r1 + 1] - scorch[r1]) * tx;
+    return b0 + (b1 - b0) * ty;
+  };
+
+  const evalColor = (wx: number, wy: number, shade: number, isTopRibbon: boolean): [number, number, number] => {
+    const ix = Math.max(0, Math.min(FNX - 1, Math.round((wx + HALF_W) / FSTEP)));
+    const iy = Math.max(0, Math.min(FNY - 1, Math.round(wy / FSTEP)));
+    const m = fmat[iy * FNX + ix] || 2;
+    const sc = sampleScorch(wx, wy);
+
+    let hex: number;
+    if (m === 1 && sc < 0.25) {
+      if (isTopRibbon || terrain.sampleSdf(wx, wy + 0.24) <= 0) {
+        hex = look.capTop;
+      } else {
+        hex = look.capRim;
+      }
+    } else if (m === 2) {
+      if (look.pillarAccent && ((wx + HALF_W) % 8.4) < 1.4) {
+        hex = look.pillarAccent;
+      } else {
+        hex = look.midBands[Math.max(0, Math.floor(wy / 2.1)) % 3];
+      }
+    } else {
+      if (
+        look.magmaVein &&
+        wy >= 2.1 &&
+        wy <= 2.9 &&
+        ((wx + HALF_W) % 5.6) >= 1.4 &&
+        ((wx + HALF_W) % 5.6) < 3.5 &&
+        terrain.sampleSdf(wx, wy + 1.4) > 0
+      ) {
+        hex = look.magmaVein;
+      } else {
+        hex = look.deepBands[Math.max(0, Math.floor(wy / 2.1)) % 2];
+      }
+    }
+
+    cTmp.setHex(hex);
+    if (sc > 0.02) {
+      if (sc < 0.55) {
+        cTmp.lerp(cScorchMid, (sc / 0.55) * 0.78);
+      } else {
+        cTmp.lerp(cScorchMid, 0.78);
+        cTmp.lerp(cScorchLip, ((sc - 0.55) / 0.45) * (isMagma ? 0.92 : 0.88));
+      }
+    }
+    cTmp.multiplyScalar(shade);
+    return [cTmp.r, cTmp.g, cTmp.b];
+  };
+
+  const pushVert = (
+    x: number,
+    y: number,
+    z: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    rgb: [number, number, number]
+  ) => {
+    pos.push(x, y, z);
+    nrm.push(nx, ny, nz);
+    col.push(rgb[0], rgb[1], rgb[2]);
+  };
+
+  const emitPolyFB = (pts: Array<[number, number]>) => {
+    const n = pts.length;
+    if (n < 3) return;
+    const fCols = pts.map(([px, py]) => evalColor(px, py, 0.96, false));
+    const bCols = fCols.map(([r, g, b]) => [r * 0.82, g * 0.82, b * 0.82] as [number, number, number]);
+    for (let k = 1; k < n - 1; k++) {
+      // 正切面 (z = +Z_HALF, 法线 +Z)
+      pushVert(pts[0][0], pts[0][1], Z_HALF, 0, 0, 1, fCols[0]);
+      pushVert(pts[k][0], pts[k][1], Z_HALF, 0, 0, 1, fCols[k]);
+      pushVert(pts[k + 1][0], pts[k + 1][1], Z_HALF, 0, 0, 1, fCols[k + 1]);
+      // 背切面 (z = -Z_HALF, 法线 -Z)
+      pushVert(pts[0][0], pts[0][1], -Z_HALF, 0, 0, -1, bCols[0]);
+      pushVert(pts[k + 1][0], pts[k + 1][1], -Z_HALF, 0, 0, -1, bCols[k + 1]);
+      pushVert(pts[k][0], pts[k][1], -Z_HALF, 0, 0, -1, bCols[k]);
+    }
+  };
+
+  const emitSideQuad = (a: [number, number], b: [number, number]) => {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) return;
+    const fnx = dy / len;
+    const fny = -dx / len;
+
+    const scA = sampleScorch(a[0], a[1]);
+    const scB = sampleScorch(b[0], b[1]);
+    let nxA = fnx,
+      nyA = fny,
+      nxB = fnx,
+      nyB = fny;
+    // 弹坑弧壁采用平滑连续 SDF 外法线，使圆形碗坑光影圆润顺滑；未炸平直台面保持锐利平面法线
+    if (scA > 0.12) {
+      const gn = terrain.normalWorld(a[0], a[1]);
+      nxA = gn.nx;
+      nyA = gn.ny;
+    }
+    if (scB > 0.12) {
+      const gn = terrain.normalWorld(b[0], b[1]);
+      nxB = gn.nx;
+      nyB = gn.ny;
+    }
+
+    const isTop = fny > 0.65;
+    const shA = 0.88 + 0.16 * nyA;
+    const shB = 0.88 + 0.16 * nyB;
+    const cAF = evalColor(a[0], a[1], shA, isTop);
+    const cBF = evalColor(b[0], b[1], shB, isTop);
+    const cAB: [number, number, number] = [cAF[0] * 0.9, cAF[1] * 0.9, cAF[2] * 0.9];
+    const cBB: [number, number, number] = [cBF[0] * 0.9, cBF[1] * 0.9, cBF[2] * 0.9];
+
+    // 逆时针外向侧壁（F0 -> B0 -> B1 与 F0 -> B1 -> F1，外法线指向 (+dy, -dx, 0)）
+    pushVert(a[0], a[1], Z_HALF, nxA, nyA, 0, cAF);
+    pushVert(a[0], a[1], -Z_HALF, nxA, nyA, 0, cAB);
+    pushVert(b[0], b[1], -Z_HALF, nxB, nyB, 0, cBB);
+
+    pushVert(a[0], a[1], Z_HALF, nxA, nyA, 0, cAF);
+    pushVert(b[0], b[1], -Z_HALF, nxB, nyB, 0, cBB);
+    pushVert(b[0], b[1], Z_HALF, nxB, nyB, 0, cBF);
+  };
+
+  const interp = (va: number, vb: number): number => {
+    const denom = va - vb;
+    if (Math.abs(denom) < 1e-7) return 0.5;
+    const t = va / denom;
+    return t < 0.005 ? 0.005 : t > 0.995 ? 0.995 : t;
+  };
+
+  // 判断内部满格 (mask === 15) 是否可水平贪心合并
+  const mergeKey = (ix: number, iy: number): number => {
+    const r0 = iy * FNX + ix;
+    const r1 = r0 + FNX;
+    if (
+      scorch[r0] > 0.01 ||
+      scorch[r0 + 1] > 0.01 ||
+      scorch[r1] > 0.01 ||
+      scorch[r1 + 1] > 0.01
+    ) {
+      return -1;
+    }
+    const m = fmat[r0] || 2;
+    if (m !== (fmat[r0 + 1] || 2) || m !== (fmat[r1] || 2) || m !== (fmat[r1 + 1] || 2)) {
+      return -1;
+    }
+    const wx = -HALF_W + (ix + 0.5) * FSTEP;
+    const wy = (iy + 0.5) * FSTEP;
+    if (m === 1) {
+      const topLip = terrain.sampleSdf(wx, wy + 0.24) <= 0 ? 1 : 0;
+      return 10 + topLip;
+    }
+    if (m === 2 && look.pillarAccent) {
+      return 20 + (((wx + HALF_W) % 8.4) < 1.4 ? 1 : 0);
+    }
+    if (m === 3 && look.magmaVein && wy >= 2.1 && wy <= 2.9) {
+      return -1;
+    }
+    return m * 100;
+  };
+
+  for (let iy = 0; iy < CH; iy++) {
+    const y0 = iy * FSTEP;
+    const y1 = (iy + 1) * FSTEP;
+    let ix = 0;
+
+    while (ix < CW) {
+      const r0 = iy * FNX + ix;
+      const r1 = r0 + FNX;
+      const v0 = sdf[r0];
+      const v1 = sdf[r0 + 1];
+      const v2 = sdf[r1 + 1];
+      const v3 = sdf[r1];
+
+      const mask =
+        (v0 > 0 ? 1 : 0) |
+        (v1 > 0 ? 2 : 0) |
+        (v2 > 0 ? 4 : 0) |
+        (v3 > 0 ? 8 : 0);
+
+      if (mask === 0) {
+        ix++;
+        continue;
+      }
+
+      if (mask === 15) {
+        const mk = mergeKey(ix, iy);
+        if (mk >= 0) {
+          let end = ix;
+          while (end + 1 < CW) {
+            const nr0 = iy * FNX + (end + 1);
+            const nr1 = nr0 + FNX;
+            if (
+              sdf[nr0] > 0 &&
+              sdf[nr0 + 1] > 0 &&
+              sdf[nr1 + 1] > 0 &&
+              sdf[nr1] > 0 &&
+              mergeKey(end + 1, iy) === mk
+            ) {
+              end++;
+            } else {
+              break;
+            }
+          }
+          const rx0 = -HALF_W + ix * FSTEP;
+          const rx1 = -HALF_W + (end + 1) * FSTEP;
+          const midX = (rx0 + rx1) * 0.5;
+          const midY = (y0 + y1) * 0.5;
+          const fc = evalColor(midX, midY, 0.96, false);
+          const bc: [number, number, number] = [fc[0] * 0.82, fc[1] * 0.82, fc[2] * 0.82];
+
+          pushVert(rx0, y0, Z_HALF, 0, 0, 1, fc);
+          pushVert(rx1, y0, Z_HALF, 0, 0, 1, fc);
+          pushVert(rx1, y1, Z_HALF, 0, 0, 1, fc);
+          pushVert(rx0, y0, Z_HALF, 0, 0, 1, fc);
+          pushVert(rx1, y1, Z_HALF, 0, 0, 1, fc);
+          pushVert(rx0, y1, Z_HALF, 0, 0, 1, fc);
+
+          pushVert(rx0, y0, -Z_HALF, 0, 0, -1, bc);
+          pushVert(rx1, y1, -Z_HALF, 0, 0, -1, bc);
+          pushVert(rx1, y0, -Z_HALF, 0, 0, -1, bc);
+          pushVert(rx0, y0, -Z_HALF, 0, 0, -1, bc);
+          pushVert(rx0, y1, -Z_HALF, 0, 0, -1, bc);
+          pushVert(rx1, y1, -Z_HALF, 0, 0, -1, bc);
+
+          ix = end + 1;
+          continue;
+        }
+
+        const x0 = -HALF_W + ix * FSTEP;
+        const x1 = -HALF_W + (ix + 1) * FSTEP;
+        emitPolyFB([
+          [x0, y0],
+          [x1, y0],
+          [x1, y1],
+          [x0, y1],
+        ]);
+        ix++;
+        continue;
+      }
+
+      const x0 = -HALF_W + ix * FSTEP;
+      const x1 = -HALF_W + (ix + 1) * FSTEP;
+      const c0: [number, number] = [x0, y0];
+      const c1: [number, number] = [x1, y0];
+      const c2: [number, number] = [x1, y1];
+      const c3: [number, number] = [x0, y1];
+
+      // 左右与上下统一固定插值顺序，确保相邻网格共享顶点坐标比特级一致、零裂缝
+      const e0: [number, number] = [x0 + FSTEP * interp(v0, v1), y0];
+      const e1: [number, number] = [x1, y0 + FSTEP * interp(v1, v2)];
+      const e2: [number, number] = [x0 + FSTEP * interp(v3, v2), y1];
+      const e3: [number, number] = [x0, y0 + FSTEP * interp(v0, v3)];
+
+      switch (mask) {
+        case 1:
+          emitPolyFB([c0, e0, e3]);
+          emitSideQuad(e0, e3);
+          break;
+        case 2:
+          emitPolyFB([c1, e1, e0]);
+          emitSideQuad(e1, e0);
+          break;
+        case 3:
+          emitPolyFB([c0, c1, e1, e3]);
+          emitSideQuad(e1, e3);
+          break;
+        case 4:
+          emitPolyFB([c2, e2, e1]);
+          emitSideQuad(e2, e1);
+          break;
+        case 5: {
+          const vc = 0.25 * (v0 + v1 + v2 + v3);
+          if (vc > 0) {
+            emitPolyFB([c0, e0, e1, c2, e2, e3]);
+            emitSideQuad(e0, e1);
+            emitSideQuad(e2, e3);
+          } else {
+            emitPolyFB([c0, e0, e3]);
+            emitSideQuad(e0, e3);
+            emitPolyFB([c2, e2, e1]);
+            emitSideQuad(e2, e1);
+          }
+          break;
+        }
+        case 6:
+          emitPolyFB([c1, c2, e2, e0]);
+          emitSideQuad(e2, e0);
+          break;
+        case 7:
+          emitPolyFB([c0, c1, c2, e2, e3]);
+          emitSideQuad(e2, e3);
+          break;
+        case 8:
+          emitPolyFB([c3, e3, e2]);
+          emitSideQuad(e3, e2);
+          break;
+        case 9:
+          emitPolyFB([c0, e0, e2, c3]);
+          emitSideQuad(e0, e2);
+          break;
+        case 10: {
+          const vc = 0.25 * (v0 + v1 + v2 + v3);
+          if (vc > 0) {
+            emitPolyFB([c1, e1, e2, c3, e3, e0]);
+            emitSideQuad(e1, e2);
+            emitSideQuad(e3, e0);
+          } else {
+            emitPolyFB([c1, e1, e0]);
+            emitSideQuad(e1, e0);
+            emitPolyFB([c3, e3, e2]);
+            emitSideQuad(e3, e2);
+          }
+          break;
+        }
+        case 11:
+          emitPolyFB([c0, c1, e1, e2, c3]);
+          emitSideQuad(e1, e2);
+          break;
+        case 12:
+          emitPolyFB([e3, e1, c2, c3]);
+          emitSideQuad(e3, e1);
+          break;
+        case 13:
+          emitPolyFB([c0, e0, e1, c2, c3]);
+          emitSideQuad(e0, e1);
+          break;
+        case 14:
+          emitPolyFB([e0, c1, c2, c3, e3]);
+          emitSideQuad(e3, e0);
+          break;
+      }
+
+      ix++;
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeBoundingSphere();
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.name = 'sdf_terrain_mesh';
+  return mesh;
+}
+
 // ================================================================ 主场景构建与同步
 
 export function buildArenaView(sim: Sim): ArenaView {
@@ -405,10 +791,10 @@ export function buildArenaView(sim: Sim): ArenaView {
   fill.position.set(14, 8, 16);
   root.add(fill);
 
-  // 2. 地形切面容器（z = -0.5 * CELL，令 vz ∈ [-2..+2] 严格以 z = 0 对称居中，总厚 5 * 0.35 = 1.75m）
+  // 2. 地形切面容器（z ∈ [-0.88, +0.88] 对称居中，总厚 1.76m）
   const terrainGroup = new THREE.Group();
   terrainGroup.name = 'terrain_slab';
-  terrainGroup.position.set(0, 0, -0.5 * CELL);
+  terrainGroup.position.set(0, 0, 0);
   root.add(terrainGroup);
 
   // 3. 远景容器
@@ -584,6 +970,8 @@ export function buildArenaView(sim: Sim): ArenaView {
     foamMesh.count = foamCoords.length;
   }
 
+  const terrainSlabMat = toon(0xffffff, { vertexColors: true, rim: 0.26, self: 0.06 });
+
   function rebuildTerrain(terrain: Terrain) {
     applyBiomeTheme(terrain);
     lastTerrainRef = terrain;
@@ -600,57 +988,8 @@ export function buildArenaView(sim: Sim): ArenaView {
     }
 
     const look = BIOME_LOOKS[terrain.biome] ?? BIOME_LOOKS.meadow;
-    const W = new VoxWorld(CELL);
-    const halfGW = GW >> 1;
-
-    for (let gy = 0; gy < GH; gy++) {
-      const midBandCol = look.midBands[Math.floor(gy / 6) % 3];
-      const deepBandCol = look.deepBands[Math.floor(gy / 6) % 2];
-      for (let gx = 0; gx < GW; gx++) {
-        const mat = terrain.at(gx, gy);
-        if (mat === 0) continue;
-
-        const vx = gx - halfGW;
-        let col = midBandCol;
-        if (mat === 1) {
-          const above = gy + 1 < GH ? terrain.at(gx, gy + 1) : 0;
-          col = above === 0 ? look.capTop : look.capRim;
-        } else if (mat === 2) {
-          if (look.pillarAccent && gx % 24 < 4) {
-            col = look.pillarAccent;
-          } else {
-            col = midBandCol;
-          }
-        } else {
-          col = deepBandCol;
-        }
-
-        // 沿 z ∈ [-2..+2] 构建 5 格厚（1.75m）的立体横截面岩层
-        for (let vz = -2; vz <= 2; vz++) {
-          let isGlow = 0;
-          let cellCol = col;
-          if (
-            mat === 3 &&
-            look.magmaVein &&
-            vz === 2 &&
-            (gy === 6 || gy === 7) &&
-            gx % 16 >= 4 &&
-            gx % 16 < 10 &&
-            gy + 4 < GH &&
-            terrain.at(gx, gy + 4) > 0
-          ) {
-            cellCol = look.magmaVein;
-            isGlow = 1;
-          }
-          W.set(vx, gy, vz, cellCol, isGlow);
-        }
-      }
-    }
-
-    const meshes = W.build({ glow: 1.9, rim: 0.26, self: 0.05, edge: 0.14 });
-    for (const m of meshes) {
-      terrainGroup.add(m);
-    }
+    const mesh = buildExtrudedSdfTerrainMesh(terrain, look, terrainSlabMat);
+    terrainGroup.add(mesh);
 
     rebuildFoamBand(terrain, shownWaterY);
   }

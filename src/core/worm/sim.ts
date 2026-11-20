@@ -1,7 +1,6 @@
 // 回合抛射物理核心模拟：8 种武器、虫体爬跳物理、风偏重力、油桶地雷空投、涨水决死与胜负判定
 import { WormAi } from './ai';
 import {
-  CELL,
   HALF_W,
   SIM_CFG,
   WEAPON_IDS,
@@ -715,12 +714,11 @@ export class Sim {
         const stepX = w.x + clamp(intent.moveX, -1, 1) * 3.6 * dt;
         if (!this.wormCollides(stepX, w.y)) {
           w.x = stepX;
-          // 顺滑贴合小下坡（<= 1 宏块）
+          // 顺滑贴合圆弧弹坑下坡与矮阶
           let snapped = false;
-          for (let drop = 0.05; drop <= 0.72; drop += 0.07) {
+          for (let drop = 0.03; drop <= 0.72; drop += 0.03) {
             if (this.wormCollides(w.x, w.y - drop)) {
-              w.y = w.y - drop + 0.07;
-              w.y = Math.round(w.y / CELL) * CELL;
+              w.y = w.y - drop + 0.03;
               snapped = true;
               break;
             }
@@ -729,14 +727,14 @@ export class Sim {
             w.grounded = false;
           }
         } else {
-          // 自动攀爬 1 个宏块高（0.70m）以内的正交矮阶
-          for (let climb = 0.12; climb <= 0.76; climb += 0.08) {
+          // 顺滑攀爬圆弧弹坑斜壁与 <= 0.72m 的矮台阶
+          for (let climb = 0.03; climb <= 0.76; climb += 0.03) {
             if (
               !this.wormCollides(w.x, w.y + climb) &&
               !this.wormCollides(stepX, w.y + climb)
             ) {
               w.x = stepX;
-              w.y = Math.round((w.y + climb) / CELL) * CELL;
+              w.y = w.y + climb;
               break;
             }
           }
@@ -1145,7 +1143,9 @@ export class Sim {
         if (this.terrain.solidWorld(nx, ny)) {
           p.vy = 0;
           p.vx = 0;
-          ny = Math.ceil(ny / CELL) * CELL;
+          for (let k = 0; k < 20 && this.terrain.solidWorld(nx, ny); k++) {
+            ny += 0.025;
+          }
         }
         p.x = nx;
         p.y = ny;
@@ -1165,24 +1165,39 @@ export class Sim {
       }
 
       if (p.kind === 'grenade') {
-        let bounced = false;
         const preSpeed = Math.hypot(p.vx, p.vy);
-        if (this.terrain.solidWorld(nx, p.y)) {
-          p.vx = -p.vx * 0.62;
-          nx = p.x;
-          bounced = true;
-        }
         if (this.terrain.solidWorld(nx, ny)) {
-          p.vy = -p.vy * 0.55;
-          p.vx *= 0.78;
+          // 沿圆弧弹坑壁或岩面的连续外法线反射与滚动聚底
+          const { nx: gx, ny: gy } = this.terrain.normalWorld(
+            (p.x + nx) * 0.5,
+            (p.y + ny) * 0.5
+          );
+          const vn = p.vx * gx + p.vy * gy;
+          if (vn < 0) {
+            const tx = -gy;
+            const ty = gx;
+            const vt = p.vx * tx + p.vy * ty;
+            const bounce = Math.abs(vn) > 1.3 ? 0.58 : 0.15;
+            p.vx = -vn * bounce * gx + vt * 0.82 * tx;
+            p.vy = -vn * bounce * gy + vt * 0.82 * ty;
+            if (preSpeed > 2.0 && Math.abs(vn) > 1.3) {
+              evs.push({ type: 'bounce', x: p.x, y: p.y, speed: preSpeed });
+            }
+          } else {
+            p.vx = -p.vx * 0.5;
+            p.vy = -p.vy * 0.5;
+          }
+          nx = p.x;
           ny = p.y;
-          bounced = true;
-        }
-        if (bounced && preSpeed > 2.0) {
-          evs.push({ type: 'bounce', x: nx, y: ny, speed: preSpeed });
-        }
-        if (Math.abs(p.vy) < 0.7 && this.terrain.solidWorld(nx, ny - 0.08)) {
-          p.vx *= Math.max(0, 1 - 6 * dt);
+          for (let k = 0; k < 12 && this.terrain.solidWorld(nx, ny); k++) {
+            nx += gx * 0.03;
+            ny += gy * 0.03;
+          }
+        } else if (Math.abs(p.vy) < 0.7 && this.terrain.solidWorld(nx, ny - 0.07)) {
+          // 在坑底顺坡缓慢停稳
+          const { nx: gx, ny: gy } = this.terrain.normalWorld(nx, ny - 0.04);
+          p.vx += gx * 3.5 * dt;
+          p.vx *= Math.max(0, 1 - (gy > 0.92 ? 6.5 : 2.5) * dt);
         }
         p.x = nx;
         p.y = ny;
@@ -1288,10 +1303,10 @@ export class Sim {
   private stepBarrels(dt: number, evs: WormEv[]): void {
     for (const b of this.barrels) {
       if (!b.alive) continue;
-      if (!this.terrain.solidWorld(b.x, b.y - 0.06)) {
+      if (!this.terrain.solidWorld(b.x, b.y - 0.04)) {
         b.y -= 10 * dt;
-        if (this.terrain.solidWorld(b.x, b.y)) {
-          b.y = Math.ceil(b.y / CELL) * CELL;
+        for (let k = 0; k < 20 && this.terrain.solidWorld(b.x, b.y); k++) {
+          b.y += 0.025;
         }
       }
       if (b.y <= this.waterY) {
@@ -1305,24 +1320,30 @@ export class Sim {
     for (const m of this.mines) {
       if (!m.alive) continue;
 
-      // 地雷重力与弹跳物理
-      if (!this.terrain.solidWorld(m.x, m.y - 0.06) || Math.hypot(m.vx, m.vy) > 0.1) {
+      // 地雷重力与弧面弹跳物理
+      if (!this.terrain.solidWorld(m.x, m.y - 0.04) || Math.hypot(m.vx, m.vy) > 0.1) {
         m.vy -= SIM_CFG.gravity * dt;
         let nx = m.x + m.vx * dt;
         let ny = m.y + m.vy * dt;
-        if (this.terrain.solidWorld(nx, m.y)) {
-          m.vx = -m.vx * 0.5;
-          nx = m.x;
-        }
         if (this.terrain.solidWorld(nx, ny)) {
-          if (Math.abs(m.vy) > 2.2) {
-            m.vy = -m.vy * 0.4;
-            m.vx *= 0.65;
+          const { nx: gx, ny: gy } = this.terrain.normalWorld(m.x, m.y);
+          const vn = m.vx * gx + m.vy * gy;
+          if (vn < 0 && Math.abs(vn) > 2.0) {
+            const tx = -gy,
+              ty = gx;
+            const vt = m.vx * tx + m.vy * ty;
+            m.vx = -vn * 0.42 * gx + vt * 0.7 * tx;
+            m.vy = -vn * 0.42 * gy + vt * 0.7 * ty;
           } else {
             m.vy = 0;
             m.vx *= Math.max(0, 1 - 8 * dt);
           }
-          ny = Math.ceil(ny / CELL) * CELL;
+          nx = m.x;
+          ny = m.y;
+          for (let k = 0; k < 14 && this.terrain.solidWorld(nx, ny); k++) {
+            nx += gx * 0.025;
+            ny += gy * 0.025;
+          }
         }
         m.x = nx;
         m.y = ny;
@@ -1379,18 +1400,24 @@ export class Sim {
         const ny = c.y + c.vy * dt;
         if (this.terrain.solidWorld(nx, ny)) {
           c.x = nx;
-          c.y = Math.ceil(ny / CELL) * CELL;
+          c.y = ny;
+          for (let k = 0; k < 20 && this.terrain.solidWorld(c.x, c.y); k++) {
+            c.y += 0.025;
+          }
           c.vy = 0;
           c.chute = false;
         } else {
           c.x = nx;
           c.y = ny;
         }
-      } else if (!this.terrain.solidWorld(c.x, c.y - 0.06)) {
+      } else if (!this.terrain.solidWorld(c.x, c.y - 0.04)) {
         c.vy = Math.max(c.vy - SIM_CFG.gravity * dt, -14);
         const ny = c.y + c.vy * dt;
         if (this.terrain.solidWorld(c.x, ny)) {
-          c.y = Math.ceil(ny / CELL) * CELL;
+          c.y = ny;
+          for (let k = 0; k < 24 && this.terrain.solidWorld(c.x, c.y); k++) {
+            c.y += 0.025;
+          }
           c.vy = 0;
         } else {
           c.y = ny;
@@ -1472,15 +1499,12 @@ export class Sim {
           w.y = ny;
         } else if (w.vy <= 0) {
           const impactVy = -w.vy;
-          // 向上精确对齐表面高度
+          // 向上连续贴合弧形弹坑表面高度
           let snapY = ny;
-          for (let k = 0; k < 16 && this.wormCollides(w.x, snapY); k++) {
-            snapY += 0.05;
+          for (let k = 0; k < 28 && this.wormCollides(w.x, snapY); k++) {
+            snapY += 0.025;
           }
-          w.y = Math.round(snapY / CELL) * CELL;
-          if (this.wormCollides(w.x, w.y)) {
-            w.y += CELL;
-          }
+          w.y = snapY;
 
           // 高处重摔扣血
           if (impactVy > 14.0 && !w.jetpack) {
@@ -1860,13 +1884,13 @@ export class Sim {
 
   private depenetrateWorm(w: Worm): void {
     if (!this.wormCollides(w.x, w.y)) return;
-    for (let dy = 0.08; dy <= 0.8; dy += 0.08) {
+    for (let dy = 0.04; dy <= 0.84; dy += 0.04) {
       if (!this.wormCollides(w.x, w.y + dy)) {
-        w.y = Math.round((w.y + dy) / CELL) * CELL;
+        w.y += dy;
         return;
       }
     }
-    for (const dx of [-0.35, 0.35, -0.7, 0.7]) {
+    for (const dx of [-0.25, 0.25, -0.5, 0.5]) {
       if (!this.wormCollides(w.x + dx, w.y)) {
         w.x += dx;
         return;

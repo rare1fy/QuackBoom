@@ -1,4 +1,4 @@
-// 横平竖直 2×2 宏块可破坏体素地形（严禁斜线阶梯与单格碎点）
+// 连续符号距离场（SDF）可破坏地形：干净层叠岛礁结构 + 真实圆弧碗状爆炸弹坑与烧灼坑沿
 import { BIOME_IDS, CELL, GH, GW, HALF_W, type BiomeId } from './data';
 import { Rng } from './rng';
 
@@ -9,17 +9,49 @@ export interface CraterCut {
   chips: Array<{ x: number; y: number; mat: number }>;
 }
 
-const MW = GW >> 1; // 80 个宏块宽（每宏块 2×2 格 = 0.70m × 0.70m）
-const MH = GH >> 1; // 40 个宏块高
-const MCELL = CELL * 2; // 0.70m
+/** 高精度距离场网格：0.14m 步长，401×201 采样点精确覆盖 [-28, +28] × [0, 28] */
+export const FSTEP = 0.14;
+export const FNX = 401;
+export const FNY = 201;
+
+const MCELL = 0.7; // 初始岛礁构造模数（5 * 0.14m）
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** 轴对齐矩形的有符号内部距离（矩形内 > 0，矩形外 < 0） */
+function boxInsideSdf(
+  px: number,
+  py: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): number {
+  const inX = Math.min(px - x0, x1 - px);
+  const inY = Math.min(py - y0, y1 - py);
+  if (inX > 0 && inY > 0) {
+    return Math.min(inX, inY);
+  }
+  const ox = Math.max(x0 - px, 0, px - x1);
+  const oy = Math.max(y0 - py, 0, py - y1);
+  return -Math.hypot(ox, oy);
+}
 
 export class Terrain {
   seed: number;
   biome: BiomeId;
   archetype: 0 | 1 | 2;
+  /** 兼容粗网格读取（160×80，0=空气，1=表层盖板，2=中层岩土，3=深层基岩） */
   cells: Uint8Array;
+  /** 401×201 连续有符号距离场：> 0 为实体内部，<= 0 为空气 */
+  sdf: Float32Array;
+  /** 401×201 材质场：1=表层草盖/钢板/黑曜壳，2=中层岩土，3=深层基岩 */
+  fmat: Uint8Array;
+  /** 401×201 爆炸烧灼度场（0..1，用于渲染弹坑边缘焦黑炭化与余烬层） */
+  scorch: Float32Array;
   version: number;
-  private macro: Uint8Array;
 
   constructor(seed: number) {
     this.seed = seed | 0;
@@ -27,195 +59,246 @@ export class Terrain {
     this.biome = BIOME_IDS[s % 3];
     this.archetype = ((Math.floor(s / 3) + s) % 3) as 0 | 1 | 2;
     this.cells = new Uint8Array(GW * GH);
-    this.macro = new Uint8Array(MW * MH);
+    this.sdf = new Float32Array(FNX * FNY);
+    this.fmat = new Uint8Array(FNX * FNY);
+    this.scorch = new Float32Array(FNX * FNY);
     this.version = 1;
 
     const rng = new Rng(this.seed);
     this.generateArchipelago(rng);
-    this.syncAllCells();
+    this.syncCoarseCells();
   }
 
-  private mIdx(mx: number, my: number): number {
-    return my * MW + mx;
-  }
+  /** 将宏块索引矩形对齐到半步长偏移坐标，避免网格顶点恰好落在 sdf === 0 上 */
+  private addSolidRectM(mx0: number, my0: number, mx1: number, my1: number): void {
+    const x0 = -HALF_W + mx0 * MCELL - 0.07;
+    const x1 = -HALF_W + (mx1 + 1) * MCELL - 0.07;
+    const y0 = my0 === 0 ? -0.5 : my0 * MCELL - 0.07;
+    const y1 = (my1 + 1) * MCELL - 0.07;
 
-  private getM(mx: number, my: number): number {
-    if (mx < 0 || mx >= MW || my < 0 || my >= MH) return 0;
-    return this.macro[my * MW + mx];
-  }
+    const ix0 = Math.max(1, Math.floor((x0 + HALF_W - 1.6) / FSTEP));
+    const ix1 = Math.min(FNX - 2, Math.ceil((x1 + HALF_W + 1.6) / FSTEP));
+    const iy0 = Math.max(0, Math.floor((y0 - 1.6) / FSTEP));
+    const iy1 = Math.min(FNY - 2, Math.ceil((y1 + 1.6) / FSTEP));
 
-  private setM(mx: number, my: number, mat: number): void {
-    if (mx < 0 || mx >= MW || my < 0 || my >= MH) return;
-    this.macro[my * MW + mx] = mat;
-  }
-
-  private fillRectM(x0: number, y0: number, x1: number, y1: number, mat: number): void {
-    const ax0 = Math.max(0, Math.min(x0, x1));
-    const ax1 = Math.min(MW - 1, Math.max(x0, x1));
-    const ay0 = Math.max(0, Math.min(y0, y1));
-    const ay1 = Math.min(MH - 1, Math.max(y0, y1));
-    for (let my = ay0; my <= ay1; my++) {
-      const row = my * MW;
-      for (let mx = ax0; mx <= ax1; mx++) {
-        this.macro[row + mx] = mat;
+    for (let iy = iy0; iy <= iy1; iy++) {
+      const wy = iy * FSTEP;
+      const row = iy * FNX;
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const wx = -HALF_W + ix * FSTEP;
+        const d = boxInsideSdf(wx, wy, x0, y0, x1, y1);
+        if (d > this.sdf[row + ix]) {
+          this.sdf[row + ix] = Math.min(1.6, d);
+        }
       }
     }
   }
 
-  /** 按 3 种群岛原型构建纯正交轴对齐大块体地形 */
+  private cutHoleRectM(mx0: number, my0: number, mx1: number, my1: number): void {
+    const x0 = -HALF_W + mx0 * MCELL - 0.07;
+    const x1 = -HALF_W + (mx1 + 1) * MCELL - 0.07;
+    const y0 = my0 * MCELL - 0.07;
+    const y1 = (my1 + 1) * MCELL - 0.07;
+
+    const ix0 = Math.max(1, Math.floor((x0 + HALF_W - 1.6) / FSTEP));
+    const ix1 = Math.min(FNX - 2, Math.ceil((x1 + HALF_W + 1.6) / FSTEP));
+    const iy0 = Math.max(0, Math.floor((y0 - 1.6) / FSTEP));
+    const iy1 = Math.min(FNY - 2, Math.ceil((y1 + 1.6) / FSTEP));
+
+    for (let iy = iy0; iy <= iy1; iy++) {
+      const wy = iy * FSTEP;
+      const row = iy * FNX;
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const wx = -HALF_W + ix * FSTEP;
+        const dHole = -boxInsideSdf(wx, wy, x0, y0, x1, y1);
+        if (dHole < this.sdf[row + ix]) {
+          this.sdf[row + ix] = Math.max(-1.6, dHole);
+        }
+      }
+    }
+  }
+
+  /** 按 3 种群岛原型生成干净利落的初始岛礁结构 */
   private generateArchipelago(rng: Rng): void {
-    this.macro.fill(0);
+    this.sdf.fill(-1.6);
+    this.scorch.fill(0);
 
     if (this.archetype === 0) {
-      // 原型 0：双岛高空方桥 + 掩体洞室
-      const gapHalf = rng.int(4, 6); // 中央海沟半宽（4..6 宏块）
+      // 原型 0：双岛高空长桥 + 掩体洞室
+      const gapHalf = rng.int(4, 6);
       const leftEnd = 40 - gapHalf - 1;
       const rightStart = 40 + gapHalf;
       const baseH = rng.int(9, 10);
       const midH = baseH + 6;
       const topH = midH + 4;
 
-      // 左岛三层正交阶台
-      this.fillRectM(5, 0, leftEnd, baseH, 2);
-      this.fillRectM(8, baseH + 1, leftEnd - 4, midH, 2);
-      this.fillRectM(11, midH + 1, leftEnd - 9, topH, 2);
-      // 左岛内侧掩体洞室（向右开口，顶板厚实）
-      this.fillRectM(16, baseH + 1, leftEnd - 4, baseH + 4, 0);
+      this.addSolidRectM(5, 0, leftEnd, baseH);
+      this.addSolidRectM(8, baseH + 1, leftEnd - 4, midH);
+      this.addSolidRectM(11, midH + 1, leftEnd - 9, topH);
+      this.cutHoleRectM(16, baseH + 1, leftEnd - 4, baseH + 4);
 
-      // 右岛三层正交阶台
-      this.fillRectM(rightStart, 0, 74, baseH, 2);
-      this.fillRectM(rightStart + 4, baseH + 1, 71, midH, 2);
-      this.fillRectM(rightStart + 9, midH + 1, 68, topH, 2);
-      // 右岛内侧掩体洞室（向左开口）
-      this.fillRectM(rightStart + 4, baseH + 1, 63, baseH + 4, 0);
+      this.addSolidRectM(rightStart, 0, 74, baseH);
+      this.addSolidRectM(rightStart + 4, baseH + 1, 71, midH);
+      this.addSolidRectM(rightStart + 9, midH + 1, 68, topH);
+      this.cutHoleRectM(rightStart + 4, baseH + 1, 63, baseH + 4);
 
-      // 高空方桥（双立柱 + 厚横梁 + 中央岗亭台）
       const pierL0 = 19,
         pierL1 = 22;
       const pierR0 = 57,
         pierR1 = 60;
       const bridgeY0 = topH + 3;
       const bridgeY1 = bridgeY0 + 2;
-      this.fillRectM(pierL0, topH + 1, pierL1, bridgeY1, 2);
-      this.fillRectM(pierR0, topH + 1, pierR1, bridgeY1, 2);
-      this.fillRectM(pierL0, bridgeY0, pierR1, bridgeY1, 2);
-      this.fillRectM(36, bridgeY1 + 1, 43, bridgeY1 + 2, 2);
+      this.addSolidRectM(pierL0, topH + 1, pierL1, bridgeY1);
+      this.addSolidRectM(pierR0, topH + 1, pierR1, bridgeY1);
+      this.addSolidRectM(pierL0, bridgeY0, pierR1, bridgeY1);
+      this.addSolidRectM(36, bridgeY1 + 1, 43, bridgeY1 + 2);
     } else if (this.archetype === 1) {
       // 原型 1：三屿断水道 + 高塔台
       const baseL = rng.int(8, 9);
       const baseC = rng.int(10, 11);
       const baseR = rng.int(8, 9);
 
-      // 左屿 + 锤头高塔台（水道 mx = 25..29）
-      this.fillRectM(5, 0, 24, baseL, 2);
-      this.fillRectM(5, baseL + 1, 18, baseL + 4, 2);
-      this.fillRectM(8, baseL + 5, 14, baseL + 12, 2);
-      this.fillRectM(6, baseL + 11, 17, baseL + 13, 2);
+      this.addSolidRectM(5, 0, 24, baseL);
+      this.addSolidRectM(5, baseL + 1, 18, baseL + 4);
+      this.addSolidRectM(8, baseL + 5, 14, baseL + 12);
+      this.addSolidRectM(6, baseL + 11, 17, baseL + 13);
 
-      // 中屿 + 穿心方拱台（水道 mx = 50..54）
-      this.fillRectM(30, 0, 49, baseC, 2);
-      this.fillRectM(33, baseC + 1, 46, baseC + 7, 2);
-      this.fillRectM(31, baseC + 6, 48, baseC + 8, 2);
-      // 中屿穿心拱门（左右保留各 4 宏块厚立柱，顶部 4 宏块厚盖梁）
-      this.fillRectM(37, baseC + 1, 42, baseC + 4, 0);
+      this.addSolidRectM(30, 0, 49, baseC);
+      this.addSolidRectM(33, baseC + 1, 46, baseC + 7);
+      this.addSolidRectM(31, baseC + 6, 48, baseC + 8);
+      this.cutHoleRectM(37, baseC + 1, 42, baseC + 4);
 
-      // 右屿 + 锤头高塔台
-      this.fillRectM(55, 0, 74, baseR, 2);
-      this.fillRectM(61, baseR + 1, 74, baseR + 4, 2);
-      this.fillRectM(65, baseR + 5, 71, baseR + 12, 2);
-      this.fillRectM(62, baseR + 11, 73, baseR + 13, 2);
+      this.addSolidRectM(55, 0, 74, baseR);
+      this.addSolidRectM(61, baseR + 1, 74, baseR + 4);
+      this.addSolidRectM(65, baseR + 5, 71, baseR + 12);
+      this.addSolidRectM(62, baseR + 11, 73, baseR + 13);
     } else {
-      // 原型 2：中央多层方堡垒 + 两侧下沉庭院
+      // 原型 2：中央多层堡垒 + 两侧庭院
       const sideH = rng.int(8, 9);
       const wallH = sideH + 5;
       const fortBase = rng.int(10, 11);
 
-      // 左侧庭院岛（外侧厚垛墙 + 内侧宽阔庭院，护城水道 mx = 23..26）
-      this.fillRectM(5, 0, 22, sideH, 2);
-      this.fillRectM(5, sideH + 1, 10, wallH, 2);
+      this.addSolidRectM(5, 0, 22, sideH);
+      this.addSolidRectM(5, sideH + 1, 10, wallH);
 
-      // 中央多层方堡垒（双厚柱大殿 + 二层宽露台 + 三层冠顶台）
-      this.fillRectM(27, 0, 52, fortBase, 2);
-      this.fillRectM(27, fortBase + 1, 31, fortBase + 6, 2);
-      this.fillRectM(48, fortBase + 1, 52, fortBase + 6, 2);
-      this.fillRectM(37, fortBase + 1, 42, fortBase + 2, 2);
-      this.fillRectM(27, fortBase + 7, 52, fortBase + 9, 2);
-      this.fillRectM(34, fortBase + 10, 45, fortBase + 13, 2);
+      this.addSolidRectM(27, 0, 52, fortBase);
+      this.addSolidRectM(27, fortBase + 1, 31, fortBase + 6);
+      this.addSolidRectM(48, fortBase + 1, 52, fortBase + 6);
+      this.addSolidRectM(37, fortBase + 1, 42, fortBase + 2);
+      this.addSolidRectM(27, fortBase + 7, 52, fortBase + 9);
+      this.addSolidRectM(34, fortBase + 10, 45, fortBase + 13);
 
-      // 右侧庭院岛（护城水道 mx = 53..56）
-      this.fillRectM(57, 0, 74, sideH, 2);
-      this.fillRectM(69, sideH + 1, 74, wallH, 2);
+      this.addSolidRectM(57, 0, 74, sideH);
+      this.addSolidRectM(69, sideH + 1, 74, wallH);
     }
 
-    // 分配材质层：3 = 深层基岩，2 = 中层岩土，1 = 表层厚盖板（>=2格厚，>=6格宽）
-    const bedrockTop = 4; // my = 0..4（y = 0..3.5m）为深海基岩底座
-    for (let my = 0; my < MH; my++) {
-      for (let mx = 0; mx < MW; mx++) {
-        if (this.getM(mx, my) === 0) continue;
-        if (my <= bedrockTop || (my <= bedrockTop + 2 && this.getM(mx - 2, my) > 0 && this.getM(mx + 2, my) > 0 && this.getM(mx, my + 2) > 0)) {
-          this.setM(mx, my, 3);
+    // 外圈左右与顶边封为空气，保证等值面闭合干净
+    for (let iy = 0; iy < FNY; iy++) {
+      this.sdf[iy * FNX] = -1.0;
+      this.sdf[iy * FNX + (FNX - 1)] = -1.0;
+    }
+    for (let ix = 0; ix < FNX; ix++) {
+      this.sdf[(FNY - 1) * FNX + ix] = -1.0;
+    }
+
+    // 防止极个别采样恰好为 0
+    for (let i = 0; i < this.sdf.length; i++) {
+      if (Math.abs(this.sdf[i]) < 1e-4) this.sdf[i] = -1e-4;
+    }
+
+    // 分配材质层：3 = 深层基岩（y <= 3.5m），2 = 中层岩土，1 = 裸露水平顶面厚草盖/钢板（约 0.72m 厚）
+    this.fmat.fill(2);
+    for (let iy = 0; iy < FNY; iy++) {
+      const wy = iy * FSTEP;
+      const row = iy * FNX;
+      for (let ix = 0; ix < FNX; ix++) {
+        if (wy <= 3.5) {
+          this.fmat[row + ix] = 3;
         } else {
-          this.setM(mx, my, 2);
+          this.fmat[row + ix] = 2;
         }
       }
     }
 
-    // 扫描每一行水平裸露顶面，宽度 >= 3 宏块（>= 6 格 = 2.1m）才铺设表层厚盖板（1 宏块高 = 2 格厚）
-    for (let my = 2; my < MH; my++) {
-      let mx = 0;
-      while (mx < MW) {
-        const exposed = this.getM(mx, my) > 0 && this.getM(mx, my + 1) === 0;
-        if (!exposed) {
-          mx++;
+    // 在每列实体朝向天空的顶面以下 5 个步长（0.70m）铺设表层厚盖板（宽 >= 2.0m 才铺设）
+    const capThickness = 5;
+    for (let iy = 12; iy < FNY - 2; iy++) {
+      let ix = 1;
+      while (ix < FNX - 1) {
+        const isTop =
+          this.sdf[iy * FNX + ix] > 0 && this.sdf[(iy + 1) * FNX + ix] <= 0;
+        if (!isTop) {
+          ix++;
           continue;
         }
-        let end = mx;
-        while (end + 1 < MW && this.getM(end + 1, my) > 0 && this.getM(end + 1, my + 1) === 0) {
+        let end = ix;
+        while (
+          end + 1 < FNX - 1 &&
+          this.sdf[iy * FNX + (end + 1)] > 0 &&
+          this.sdf[(iy + 1) * FNX + (end + 1)] <= 0
+        ) {
           end++;
         }
-        const span = end - mx + 1;
-        if (span >= 3) {
-          for (let k = mx; k <= end; k++) {
-            this.setM(k, my, 1);
+        if ((end - ix + 1) * FSTEP >= 1.9) {
+          for (let k = ix; k <= end; k++) {
+            for (let dy = -capThickness + 1; dy <= 1; dy++) {
+              const ty = iy + dy;
+              if (ty >= 0 && ty < FNY) {
+                this.fmat[ty * FNX + k] = 1;
+              }
+            }
           }
         }
-        mx = end + 1;
+        ix = end + 1;
       }
     }
   }
 
-  /** 将 80×40 宏块同步写入 160×80 单元格数组（严格保证 2×2 偶数对齐） */
-  private syncAllCells(): void {
-    for (let my = 0; my < MH; my++) {
-      const gy0 = my << 1;
-      const gy1 = gy0 + 1;
-      const row0 = gy0 * GW;
-      const row1 = gy1 * GW;
-      const mRow = my * MW;
-      for (let mx = 0; mx < MW; mx++) {
-        const mat = this.macro[mRow + mx];
-        const gx0 = mx << 1;
-        this.cells[row0 + gx0] = mat;
-        this.cells[row0 + gx0 + 1] = mat;
-        this.cells[row1 + gx0] = mat;
-        this.cells[row1 + gx0 + 1] = mat;
+  /** 同步更新 160×80 兼容粗网格 */
+  private syncCoarseCells(): void {
+    for (let gy = 0; gy < GH; gy++) {
+      const wy = (gy + 0.5) * CELL;
+      const iy = clamp(Math.round(wy / FSTEP), 0, FNY - 1);
+      const row = gy * GW;
+      const fRow = iy * FNX;
+      for (let gx = 0; gx < GW; gx++) {
+        const wx = -HALF_W + (gx + 0.5) * CELL;
+        const ix = clamp(Math.round((wx + HALF_W) / FSTEP), 0, FNX - 1);
+        if (this.sampleSdf(wx, wy) > 0) {
+          this.cells[row + gx] = this.fmat[fRow + ix] || 2;
+        } else {
+          this.cells[row + gx] = 0;
+        }
       }
     }
   }
 
-  private writeMacroCell(mx: number, my: number, mat: number): void {
-    this.macro[my * MW + mx] = mat;
-    const gx0 = mx << 1;
-    const gy0 = my << 1;
-    const r0 = gy0 * GW;
-    const r1 = (gy0 + 1) * GW;
-    this.cells[r0 + gx0] = mat;
-    this.cells[r0 + gx0 + 1] = mat;
-    this.cells[r1 + gx0] = mat;
-    this.cells[r1 + gx0 + 1] = mat;
+  /** 双线性插值采样世界坐标 (x, y) 处的连续有符号距离（> 0 为实体，<= 0 为空气） */
+  sampleSdf(x: number, y: number): number {
+    if (y < 0 || y >= GH * CELL) return -1;
+    const fx = (x + HALF_W) / FSTEP;
+    if (fx <= 0 || fx >= FNX - 1) return -1;
+    const fy = y / FSTEP;
+    if (fy < 0 || fy >= FNY - 1) return -1;
+
+    const ix = Math.floor(fx);
+    const iy = Math.floor(fy);
+    const tx = fx - ix;
+    const ty = fy - iy;
+
+    const r0 = iy * FNX + ix;
+    const r1 = r0 + FNX;
+    const v00 = this.sdf[r0];
+    const v10 = this.sdf[r0 + 1];
+    const v01 = this.sdf[r1];
+    const v11 = this.sdf[r1 + 1];
+
+    const b0 = v00 + (v10 - v00) * tx;
+    const b1 = v01 + (v11 - v01) * tx;
+    return b0 + (b1 - b0) * ty;
   }
 
-  /** 读取单格材质（越界及 y >= 28m 高空一律返回 0 空气） */
+  /** 读取粗网格材质（越界及高空返回 0） */
   at(gx: number, gy: number): number {
     const ix = gx | 0;
     const iy = gy | 0;
@@ -223,263 +306,255 @@ export class Terrain {
     return this.cells[iy * GW + ix];
   }
 
-  /** 世界坐标碰撞判据（y >= 28m 为无阻挡高空） */
+  /** 世界坐标碰撞判据（与 Marching Squares 渲染等值面 100% 重合；y >= 28m 为无阻挡高空） */
   solidWorld(x: number, y: number): boolean {
-    if (y < 0 || y >= GH * CELL) return false;
-    const gx = Math.floor((x + HALF_W) / CELL);
-    if (gx < 0 || gx >= GW) return false;
-    const gy = Math.floor(y / CELL);
-    return this.cells[gy * GW + gx] > 0;
+    return this.sampleSdf(x, y) > 0;
   }
 
-  /** 查询世界坐标 x 处最高实体顶面高度（无陆地返回 0） */
+  /** 计算 (x, y) 处指向空气外侧的平滑单位法线（供手雷、地雷与虫体沿圆弧弹坑壁反弹滚动） */
+  normalWorld(x: number, y: number): { nx: number; ny: number } {
+    const e = 0.14;
+    const dx = this.sampleSdf(x + e, y) - this.sampleSdf(x - e, y);
+    const dy = this.sampleSdf(x, y + e) - this.sampleSdf(x, y - e);
+    // sdf 在固体内 > 0、空气中 < 0，外法线为负梯度方向 (-dx, -dy)
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) return { nx: 0, ny: 1 };
+    return { nx: -dx / len, ny: -dy / len };
+  }
+
+  /** 查询世界坐标 x 处最高实体顶面精确高度（无陆地返回 0） */
   surfaceY(x: number): number {
-    const gx = Math.floor((x + HALF_W) / CELL);
-    if (gx < 0 || gx >= GW) return 0;
-    for (let gy = GH - 1; gy >= 0; gy--) {
-      if (this.cells[gy * GW + gx] > 0) {
-        return (gy + 1) * CELL;
+    const fx = (x + HALF_W) / FSTEP;
+    if (fx <= 0 || fx >= FNX - 1) return 0;
+    const ix = Math.floor(fx);
+    const tx = fx - ix;
+
+    const valAt = (iy: number) => {
+      const idx = iy * FNX + ix;
+      return this.sdf[idx] + (this.sdf[idx + 1] - this.sdf[idx]) * tx;
+    };
+
+    let prev = valAt(FNY - 1);
+    for (let iy = FNY - 2; iy >= 0; iy--) {
+      const cur = valAt(iy);
+      if (cur > 0) {
+        if (prev <= 0) {
+          const t = cur / (cur - prev);
+          return (iy + t) * FSTEP;
+        }
+        return (iy + 1) * FSTEP;
       }
+      prev = cur;
     }
     return 0;
   }
 
-  /** 收集所有可供虫子/油桶/地雷安全站立的水平平台段（要求上方至少 4 格净空） */
+  /** 收集所有可供虫子/油桶/地雷安全站立的平缓台段 */
   collectStandSpans(minY: number): Array<{ x0: number; x1: number; y: number }> {
     const spans: Array<{ x0: number; x1: number; y: number }> = [];
-    const minMy = Math.max(1, Math.ceil(minY / MCELL) - 1);
-    for (let my = minMy; my < MH - 2; my++) {
-      let mx = 1;
-      while (mx < MW - 1) {
-        const ok = (k: number) =>
-          this.getM(k, my) > 0 &&
-          this.getM(k, my + 1) === 0 &&
-          this.getM(k, my + 2) === 0;
-        if (!ok(mx)) {
-          mx++;
+    const stepX = 0.35;
+    let runStart = -999;
+    let runY = 0;
+    let lastX = -999;
+
+    // 扫描整幅横截面上所有局部顶面（含拱洞内下层与桥面顶层）
+    const minIy = Math.max(4, Math.ceil(minY / FSTEP));
+    for (let iy = minIy; iy < FNY - 10; iy++) {
+      let ix = 4;
+      while (ix < FNX - 4) {
+        const isSurface =
+          this.sdf[iy * FNX + ix] > 0 &&
+          this.sdf[(iy + 1) * FNX + ix] <= 0 &&
+          this.sdf[(iy + 5) * FNX + ix] <= 0 &&
+          this.sdf[(iy + 8) * FNX + ix] <= 0;
+        if (!isSurface) {
+          ix++;
           continue;
         }
-        let end = mx;
-        while (end + 1 < MW - 1 && ok(end + 1)) {
+        let end = ix;
+        while (
+          end + 1 < FNX - 4 &&
+          this.sdf[iy * FNX + (end + 1)] > 0 &&
+          this.sdf[(iy + 1) * FNX + (end + 1)] <= 0 &&
+          this.sdf[(iy + 5) * FNX + (end + 1)] <= 0 &&
+          this.sdf[(iy + 8) * FNX + (end + 1)] <= 0
+        ) {
           end++;
         }
-        if (end - mx + 1 >= 2) {
-          const x0 = -HALF_W + mx * MCELL + 0.45;
-          const x1 = -HALF_W + (end + 1) * MCELL - 0.45;
-          const y = (my + 1) * MCELL;
+        const width = (end - ix) * FSTEP;
+        if (width >= 1.35) {
+          const x0 = -HALF_W + ix * FSTEP + 0.42;
+          const x1 = -HALF_W + end * FSTEP - 0.42;
+          const midIx = (ix + end) >> 1;
+          const v0 = this.sdf[iy * FNX + midIx];
+          const v1 = this.sdf[(iy + 1) * FNX + midIx];
+          const t = v1 <= 0 ? v0 / (v0 - v1) : 0.5;
+          const y = (iy + t) * FSTEP;
           if (x1 > x0 && y > minY) {
             spans.push({ x0, x1, y });
           }
         }
-        mx = end + 1;
+        ix = end + 1;
       }
     }
+
+    // 若爆炸后多为弧形坑底，补充表层平滑坡段候选
+    if (spans.length === 0) {
+      for (let x = -HALF_W + 2; x <= HALF_W - 2; x += stepX) {
+        const sy = this.surfaceY(x);
+        if (sy > minY) {
+          if (runStart < -900 || Math.abs(sy - runY) > 0.45) {
+            if (lastX - runStart >= 0.8) {
+              spans.push({ x0: runStart, x1: lastX, y: runY });
+            }
+            runStart = x;
+            runY = sy;
+          }
+          lastX = x;
+        } else {
+          if (runStart > -900 && lastX - runStart >= 0.8) {
+            spans.push({ x0: runStart, x1: lastX, y: runY });
+          }
+          runStart = -999;
+        }
+      }
+    }
+
     return spans;
   }
 
   /**
-   * 爆炸正交矩形十字挖坑（严格 2×2 宏块偶数格对齐，绝不产生 1 格 45° 斜线阶梯）
-   * 挖除后自动清理悬空的 <= 3 宏块（<= 12 格）孤立碎渣并记入 chips
+   * 圆形爆炸挖坑（CSG 连续圆弧减法 + 坑口焦黑烧灼带 + 悬空碎渣剥离飞石）
    */
   carve(cx: number, cy: number, radius: number): CraterCut {
     const chips: Array<{ x: number; y: number; mat: number }> = [];
-    if (radius <= 0.25) return { cx, cy, radius, chips };
+    if (radius <= 0.2) return { cx, cy, radius, chips };
 
-    const px = Math.round((cx + HALF_W) / MCELL);
-    const py = Math.round(cy / MCELL);
+    const scorchBand = Math.min(0.56, Math.max(0.34, radius * 0.2));
+    const margin = radius + scorchBand + 1.2;
 
-    const cutBox = (mx0: number, my0: number, mx1: number, my1: number) => {
-      const ax0 = Math.max(0, mx0);
-      const ax1 = Math.min(MW - 1, mx1);
-      const ay0 = Math.max(0, my0);
-      const ay1 = Math.min(MH - 1, my1);
-      for (let my = ay0; my <= ay1; my++) {
-        for (let mx = ax0; mx <= ax1; mx++) {
-          const mat = this.macro[my * MW + mx];
-          if (mat > 0) {
-            this.writeMacroCell(mx, my, 0);
-            chips.push({
-              x: -HALF_W + (mx + 0.5) * MCELL,
-              y: (my + 0.5) * MCELL,
-              mat,
-            });
+    const ix0 = Math.max(1, Math.floor((cx + HALF_W - margin) / FSTEP));
+    const ix1 = Math.min(FNX - 2, Math.ceil((cx + HALF_W + margin) / FSTEP));
+    const iy0 = Math.max(0, Math.floor((cy - margin) / FSTEP));
+    const iy1 = Math.min(FNY - 2, Math.ceil((cy + margin) / FSTEP));
+
+    let carvedAny = false;
+    const chipStride = radius > 2.6 ? 4 : 3;
+
+    for (let iy = iy0; iy <= iy1; iy++) {
+      const wy = iy * FSTEP;
+      const dy = wy - cy;
+      const row = iy * FNX;
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const wx = -HALF_W + ix * FSTEP;
+        const dx = wx - cx;
+        const dist = Math.hypot(dx, dy);
+        const idx = row + ix;
+        const old = this.sdf[idx];
+
+        let dCircle = dist - radius;
+        if (Math.abs(dCircle) < 1e-4) dCircle = -1e-4;
+
+        if (dCircle < old) {
+          if (old > 0 && dCircle < 0) {
+            carvedAny = true;
+            if (ix % chipStride === 0 && iy % chipStride === 0 && chips.length < 48) {
+              chips.push({ x: wx, y: wy, mat: this.fmat[idx] || 2 });
+            }
+          }
+          this.sdf[idx] = Math.max(-1.6, dCircle);
+        }
+
+        // 在新弹坑壁周围写入烧灼层，并剥去被炸开的草皮表层使坑内露出焦土岩石
+        if (dist <= radius + scorchBand) {
+          const s = clamp(1 - Math.max(0, dist - (radius - 0.08)) / (scorchBand + 0.08), 0, 1);
+          if (s > this.scorch[idx]) {
+            this.scorch[idx] = s;
+          }
+          if (dist <= radius + 0.24 && this.fmat[idx] === 1) {
+            this.fmat[idx] = 2;
           }
         }
       }
-    };
-
-    // 按爆炸半径选取最多两级大跨度正交矩形十字切口（去掉中间过渡方框，每级台阶落差 >= 2 宏块 = 1.40m，杜绝 45° 斜阶梯）
-    if (radius < 0.95) {
-      cutBox(px - 1, py - 1, px, py);
-    } else if (radius < 1.65) {
-      cutBox(px - 2, py - 1, px + 1, py);
-    } else if (radius < 2.3) {
-      cutBox(px - 3, py - 1, px + 2, py);
-      cutBox(px - 1, py - 3, px, py + 2);
-    } else if (radius < 3.05) {
-      cutBox(px - 4, py - 2, px + 3, py + 1);
-      cutBox(px - 2, py - 4, px + 1, py + 3);
-    } else {
-      const R = Math.max(5, Math.round(radius / MCELL));
-      const rCore = Math.max(2, Math.min(R - 2, Math.round(R * 0.42)));
-      cutBox(px - R, py - rCore, px + R - 1, py + rCore - 1);
-      cutBox(px - rCore, py - R, px + rCore - 1, py + R - 1);
     }
 
-    if (chips.length > 0) {
-      this.cleanPinchAndFloating(chips);
+    if (carvedAny) {
+      this.cleanFloatingFragments(chips);
+      this.syncCoarseCells();
       this.version++;
     }
 
     return { cx, cy, radius, chips };
   }
 
-  /** 判断宏块 (mx, my) 是否为 1×1 宏块宽高的 45° 斜阶梯凸齿 */
-  private isMacroStairTooth(mx: number, my: number): boolean {
-    if (this.getM(mx, my) === 0) return false;
-    for (const sx of [-1, 1] as const) {
-      for (const sy of [-1, 1] as const) {
-        if (
-          this.getM(mx + sx, my) === 0 &&
-          this.getM(mx, my + sy) === 0 &&
-          this.getM(mx - sx, my) > 0 &&
-          this.getM(mx, my - sy) > 0 &&
-          this.getM(mx - sx, my + sy) > 0 &&
-          this.getM(mx + sx, my - sy) > 0
-        ) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
+  /** 清理连环圆坑切出的细碎悬空残片（<= 48 个采样点 ≈ 0.9m²），转化为飞石粒子 */
+  private cleanFloatingFragments(chips: Array<{ x: number; y: number; mat: number }>): void {
+    const N = FNX * FNY;
+    const visited = new Uint8Array(N);
+    const queue = new Int32Array(N);
+    const comp: number[] = [];
 
-  /** 消除对角粘连、单宏块薄刺、连续 1×1 宏块 45° 斜阶梯齿，并清理悬空 <= 3 宏块的孤立碎渣 */
-  private cleanPinchAndFloating(chips: Array<{ x: number; y: number; mat: number }>): void {
-    const toRemove: number[] = [];
+    for (let start = 0; start < N; start++) {
+      if (this.sdf[start] <= 0 || visited[start]) continue;
+      visited[start] = 1;
+      let qHead = 0,
+        qTail = 0;
+      queue[qTail++] = start;
+      comp.length = 0;
+      let grounded = false;
 
-    for (let pass = 0; pass < 6; pass++) {
-      let changed = false;
+      while (qHead < qTail) {
+        const cur = queue[qHead++];
+        comp.push(cur);
+        const iy = Math.floor(cur / FNX);
+        const ix = cur - iy * FNX;
+        if (iy <= 1) grounded = true;
 
-      // 1. 消除宏块棋盘格对角尖角粘连
-      for (let my = 0; my < MH - 1; my++) {
-        for (let mx = 0; mx < MW - 1; mx++) {
-          const a = this.macro[my * MW + mx];
-          const b = this.macro[my * MW + mx + 1];
-          const c = this.macro[(my + 1) * MW + mx];
-          const d = this.macro[(my + 1) * MW + mx + 1];
-          if (a > 0 && d > 0 && b === 0 && c === 0) {
-            this.writeMacroCell(mx + 1, my + 1, 0);
-            chips.push({ x: -HALF_W + (mx + 1.5) * MCELL, y: (my + 1.5) * MCELL, mat: d });
-            changed = true;
-          } else if (b > 0 && c > 0 && a === 0 && d === 0) {
-            this.writeMacroCell(mx, my + 1, 0);
-            chips.push({ x: -HALF_W + (mx + 0.5) * MCELL, y: (my + 1.5) * MCELL, mat: c });
-            changed = true;
+        if (ix > 0) {
+          const n = cur - 1;
+          if (this.sdf[n] > 0 && !visited[n]) {
+            visited[n] = 1;
+            queue[qTail++] = n;
           }
         }
-      }
-
-      // 2. 消除 1×1 宏块孤立凸刺（三面悬空）与 1×1 宏块 45° 斜线阶梯齿
-      toRemove.length = 0;
-      for (let my = 1; my < MH; my++) {
-        for (let mx = 0; mx < MW; mx++) {
-          const mat = this.macro[my * MW + mx];
-          if (mat === 0) continue;
-          const nSolid =
-            (this.getM(mx - 1, my) > 0 ? 1 : 0) +
-            (this.getM(mx + 1, my) > 0 ? 1 : 0) +
-            (this.getM(mx, my - 1) > 0 ? 1 : 0) +
-            (this.getM(mx, my + 1) > 0 ? 1 : 0);
-          if (nSolid <= 1 || this.isMacroStairTooth(mx, my)) {
-            toRemove.push(my * MW + mx);
+        if (ix + 1 < FNX) {
+          const n = cur + 1;
+          if (this.sdf[n] > 0 && !visited[n]) {
+            visited[n] = 1;
+            queue[qTail++] = n;
+          }
+        }
+        if (iy > 0) {
+          const n = cur - FNX;
+          if (this.sdf[n] > 0 && !visited[n]) {
+            visited[n] = 1;
+            queue[qTail++] = n;
+          }
+        }
+        if (iy + 1 < FNY) {
+          const n = cur + FNX;
+          if (this.sdf[n] > 0 && !visited[n]) {
+            visited[n] = 1;
+            queue[qTail++] = n;
           }
         }
       }
-      if (toRemove.length > 0) {
-        changed = true;
-        for (const idx of toRemove) {
-          const mat = this.macro[idx];
-          if (mat === 0) continue;
-          const my = Math.floor(idx / MW);
-          const mx = idx - my * MW;
-          this.writeMacroCell(mx, my, 0);
-          chips.push({
-            x: -HALF_W + (mx + 0.5) * MCELL,
-            y: (my + 0.5) * MCELL,
-            mat,
-          });
-        }
-      }
 
-      // 3. 4-连通扫描，清理不接触海底（my === 0）且体积 <= 3 宏块的悬空碎石
-      const visited = new Uint8Array(MW * MH);
-      const queue = new Int32Array(MW * MH);
-      const comp: number[] = [];
-
-      for (let start = 0; start < MW * MH; start++) {
-        if (this.macro[start] === 0 || visited[start]) continue;
-        visited[start] = 1;
-        let qHead = 0,
-          qTail = 0;
-        queue[qTail++] = start;
-        comp.length = 0;
-        let grounded = false;
-
-        while (qHead < qTail) {
-          const cur = queue[qHead++];
-          comp.push(cur);
-          const my = Math.floor(cur / MW);
-          const mx = cur - my * MW;
-          if (my === 0) grounded = true;
-
-          if (mx > 0) {
-            const n = cur - 1;
-            if (this.macro[n] > 0 && !visited[n]) {
-              visited[n] = 1;
-              queue[qTail++] = n;
-            }
-          }
-          if (mx + 1 < MW) {
-            const n = cur + 1;
-            if (this.macro[n] > 0 && !visited[n]) {
-              visited[n] = 1;
-              queue[qTail++] = n;
-            }
-          }
-          if (my > 0) {
-            const n = cur - MW;
-            if (this.macro[n] > 0 && !visited[n]) {
-              visited[n] = 1;
-              queue[qTail++] = n;
-            }
-          }
-          if (my + 1 < MH) {
-            const n = cur + MW;
-            if (this.macro[n] > 0 && !visited[n]) {
-              visited[n] = 1;
-              queue[qTail++] = n;
-            }
-          }
-        }
-
-        if (!grounded && comp.length <= 3) {
-          changed = true;
-          for (const idx of comp) {
-            const mat = this.macro[idx];
-            const my = Math.floor(idx / MW);
-            const mx = idx - my * MW;
-            this.writeMacroCell(mx, my, 0);
+      if (!grounded && comp.length <= 48) {
+        for (let k = 0; k < comp.length; k++) {
+          const idx = comp[k];
+          const iy = Math.floor(idx / FNX);
+          const ix = idx - iy * FNX;
+          if (k % 4 === 0 && chips.length < 64) {
             chips.push({
-              x: -HALF_W + (mx + 0.5) * MCELL,
-              y: (my + 0.5) * MCELL,
-              mat,
+              x: -HALF_W + ix * FSTEP,
+              y: iy * FSTEP,
+              mat: this.fmat[idx] || 2,
             });
           }
+          this.sdf[idx] = -0.22;
         }
       }
-
-      if (!changed) break;
     }
   }
 
