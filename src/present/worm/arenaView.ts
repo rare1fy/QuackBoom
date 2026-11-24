@@ -7,7 +7,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { scene, camera } from '../engine/world';
-import { toon, setRim } from '../look/toon';
+import { setRim } from '../look/toon';
+import {
+  applyBiomePbrEnv,
+  getContactShadowTex,
+  getSharedPbrMat,
+  inferPbrFromColor,
+} from '../look/pbr';
 import { CELL, GW, GH, HALF_W, type BiomeId } from '../../core/worm/data';
 import { FNX, FNY, FSTEP, type Terrain } from '../../core/worm/terrain';
 import type { Sim } from '../../core/worm/sim';
@@ -178,7 +184,12 @@ let sharedGlowMat: THREE.Material | null = null;
 
 function getLowPolyMat(): THREE.Material {
   if (!sharedLowPolyMat) {
-    sharedLowPolyMat = toon(0xffffff, { vertexColors: true, rim: 0.26, self: 0.08 });
+    sharedLowPolyMat = getSharedPbrMat({
+      envMapIntensity: 1.15,
+      rimStrength: 0.24,
+      defaultRoughness: 0.56,
+      defaultMetalness: 0.08,
+    });
   }
   return sharedLowPolyMat;
 }
@@ -271,6 +282,15 @@ function pushLowPolyPart(
   }
 
   g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+  if (!opts.glow) {
+    const [pr, pm] = inferPbrFromColor(opts.color);
+    const pbrArr = new Float32Array(count * 2);
+    for (let i = 0; i < count; i++) {
+      pbrArr[i * 2] = pr;
+      pbrArr[i * 2 + 1] = pm;
+    }
+    g.setAttribute('aPbr', new THREE.BufferAttribute(pbrArr, 2));
+  }
   srcGeo.dispose();
   if (opts.glow) bucket.glow.push(g);
   else bucket.solid.push(g);
@@ -1313,6 +1333,30 @@ function buildExtrudedSdfTerrainMesh(
   const pos: number[] = [];
   const nrm: number[] = [];
   const col: number[] = [];
+  const pbr: number[] = [];
+
+  const evalPbr = (wx: number, wy: number): [number, number] => {
+    const ix = Math.max(0, Math.min(FNX - 1, Math.round((wx + HALF_W) / FSTEP)));
+    const iy = Math.max(0, Math.min(FNY - 1, Math.round(wy / FSTEP)));
+    const m = fmat[iy * FNX + ix] || 2;
+    const sc = sampleScorch(wx, wy);
+    if (sc > 0.35) {
+      return isMagma ? [0.26, 0.22] : [0.84, 0.04];
+    }
+    // 贴近海平面的湿润礁石泛着海水光泽
+    if (wy < 3.05) {
+      return [0.22, 0.12];
+    }
+    if (m === 1) {
+      if (terrain.biome === 'rust') return [0.34, 0.68];
+      if (isMagma) return [0.32, 0.24];
+      return [0.74, 0.02];
+    }
+    if (m === 2 && terrain.biome === 'rust' && ((wx + HALF_W) % 8.4) < 1.4) {
+      return [0.38, 0.62];
+    }
+    return isMagma ? [0.56, 0.1] : [0.64, 0.05];
+  };
 
   const cTmp = new THREE.Color();
   const cScorchMid = new THREE.Color(isMagma ? 0x2b151a : 0x4e3022);
@@ -1420,6 +1464,8 @@ function buildExtrudedSdfTerrainMesh(
     pos.push(x, y, z);
     nrm.push(nx, ny, nz);
     col.push(rgb[0], rgb[1], rgb[2]);
+    const rm = evalPbr(x, y);
+    pbr.push(rm[0], rm[1]);
   };
 
   const emitTriFrontBack = (
@@ -1730,6 +1776,7 @@ function buildExtrudedSdfTerrainMesh(
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('aPbr', new THREE.Float32BufferAttribute(pbr, 2));
   geo.computeBoundingSphere();
 
   const mesh = new THREE.Mesh(geo, mat);
@@ -1748,17 +1795,19 @@ function createLowPolyOceanMesh(look: BiomeLook, waterY: number): {
     uShallow: { value: THREE.Color };
     uDeep: { value: THREE.Color };
     uSpec: { value: THREE.Color };
+    uSkyHorizon: { value: THREE.Color };
     uFogCol: { value: THREE.Color };
     uFogDen: { value: number };
   };
 } {
-  const geo = new THREE.PlaneGeometry(280, 120, 92, 36);
+  const geo = new THREE.PlaneGeometry(280, 120, 96, 40);
   geo.rotateX(-Math.PI / 2);
   const uniforms = {
     uTime: { value: 0 },
     uShallow: { value: new THREE.Color(look.waterShallow) },
     uDeep: { value: new THREE.Color(look.waterDeep) },
     uSpec: { value: new THREE.Color(look.waterSpec) },
+    uSkyHorizon: { value: new THREE.Color(look.skyHorizon) },
     uFogCol: { value: new THREE.Color(look.fog) },
     uFogDen: { value: look.fogDensity },
   };
@@ -1766,18 +1815,16 @@ function createLowPolyOceanMesh(look: BiomeLook, waterY: number): {
     uniforms,
     transparent: true,
     depthWrite: false,
-    extensions: { derivatives: true },
     vertexShader: `
       uniform float uTime;
       varying vec3 vWPos;
       varying float vWave;
       void main() {
         vec3 p = position;
-        float w1 = sin(p.x * 0.36 + uTime * 1.65 + p.z * 0.18) * 0.14;
-        float w2 = cos(p.x * 0.19 - uTime * 1.2 + p.z * 0.42) * 0.11;
-        float w3 = sin((p.x + p.z) * 0.62 + uTime * 2.3) * 0.05;
-        // 前景横截面处收束波幅，保证贴岸浪花干净利落
-        float mask = smoothstep(0.4, 4.5, abs(p.z + 18.0 - 18.0));
+        float w1 = sin(p.x * 0.34 + uTime * 1.6 + p.z * 0.18) * 0.13;
+        float w2 = cos(p.x * 0.19 - uTime * 1.15 + p.z * 0.40) * 0.10;
+        float w3 = sin((p.x + p.z) * 0.58 + uTime * 2.2) * 0.045;
+        float mask = smoothstep(0.4, 4.5, abs(p.z));
         p.y += (w1 + w2 + w3) * (0.25 + 0.75 * mask);
         vWave = w1 + w2;
         vec4 wp = modelMatrix * vec4(p, 1.0);
@@ -1787,35 +1834,43 @@ function createLowPolyOceanMesh(look: BiomeLook, waterY: number): {
     `,
     fragmentShader: `
       precision highp float;
-      uniform vec3 uShallow, uDeep, uSpec, uFogCol;
+      uniform float uTime;
+      uniform vec3 uShallow, uDeep, uSpec, uSkyHorizon, uFogCol;
       uniform float uFogDen;
       varying vec3 vWPos;
       varying float vWave;
       void main() {
-        vec3 dx = dFdx(vWPos);
-        vec3 dy = dFdy(vWPos);
-        vec3 n = normalize(cross(dx, dy));
-        if (n.y < 0.0) n = -n;
+        // 连续解析微波法线：呈现《逃离鸭科夫》般清透丝滑的次世代 PBR 水面反射与波光粼粼感
+        float nx1 = cos(vWPos.x * 0.42 + uTime * 1.7 + vWPos.z * 0.22) * 0.085;
+        float nx2 = sin(vWPos.x * 1.35 - uTime * 2.6 + vWPos.z * 0.95) * 0.038;
+        float nz1 = -sin(vWPos.z * 0.48 - uTime * 1.3 + vWPos.x * 0.21) * 0.085;
+        float nz2 = cos(vWPos.z * 1.55 + uTime * 2.9 - vWPos.x * 1.1) * 0.036;
+        vec3 n = normalize(vec3(-(nx1 + nx2), 1.0, -(nz1 + nz2)));
 
-        // 近岸清透浅海 -> 远方深海色阶
-        float distZ = clamp((-vWPos.z + 2.0) / 55.0, 0.0, 1.0);
-        vec3 base = mix(uShallow, uDeep, smoothstep(0.0, 0.85, distZ));
+        float distZ = clamp((-vWPos.z + 2.0) / 52.0, 0.0, 1.0);
+        vec3 base = mix(uShallow, uDeep, smoothstep(0.0, 0.86, distZ));
 
-        // Low-Poly 折面受光与碎金高光
-        vec3 lightDir = normalize(vec3(-0.35, 0.82, 0.45));
+        vec3 lightDir = normalize(vec3(-0.36, 0.78, 0.51));
         vec3 viewDir = normalize(cameraPosition - vWPos);
-        float diff = clamp(dot(n, lightDir), 0.0, 1.0);
+        float ndv = clamp(dot(n, viewDir), 0.0, 1.0);
+        // 菲涅尔天光反射（远海平滑映出暖亮天际线）
+        float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.2);
+
         vec3 halfV = normalize(lightDir + viewDir);
-        float spec = pow(clamp(dot(n, halfV), 0.0, 1.0), 28.0);
+        float ndh = clamp(dot(n, halfV), 0.0, 1.0);
+        float specTight = pow(ndh, 140.0) * 1.65;
+        float specBroad = pow(ndh, 22.0) * 0.28;
+        // 浪尖次表面透光翡翠感
+        float sss = clamp(vWave * 2.8 + 0.25, 0.0, 1.0) * (1.0 - distZ * 0.65) * 0.18;
 
-        vec3 col = base * (0.78 + 0.34 * diff) + uSpec * (spec * 0.55 + max(0.0, vWave) * 0.08);
+        vec3 col = mix(base + uShallow * sss, uSkyHorizon * 0.96, fresnel * 0.58);
+        col += uSpec * (specTight + specBroad);
 
-        // 大气指数平方雾融合远海天际线
         float camDist = length(cameraPosition - vWPos);
-        float fogF = 1.0 - exp(-uFogDen * uFogDen * camDist * camDist * 0.65);
+        float fogF = 1.0 - exp(-uFogDen * uFogDen * camDist * camDist * 0.62);
         col = mix(col, uFogCol, clamp(fogF, 0.0, 0.92));
 
-        gl_FragColor = vec4(col, 0.82);
+        gl_FragColor = vec4(col, 0.88);
       }
     `,
   });
@@ -1836,11 +1891,11 @@ export function buildArenaView(sim: Sim): ArenaView {
 
   const initLook = BIOME_LOOKS[sim.terrain.biome] ?? BIOME_LOOKS.meadow;
 
-  // 1. 灯光组：温暖太阳投影光 + 清透半球天光 + 柔和冷补光
-  const hemi = new THREE.HemisphereLight(initLook.hemiSky, initLook.hemiGround, 1.18);
+  // 1. 灯光组：《逃离鸭科夫》级主阳投影光 + 半球漫射天光 + 暖侧补光 + 立体冷逆轮廓光（Rim Backlight）
+  const hemi = new THREE.HemisphereLight(initLook.hemiSky, initLook.hemiGround, 0.95);
   root.add(hemi);
 
-  const sun = new THREE.DirectionalLight(initLook.sunColor, initLook.sunIntensity);
+  const sun = new THREE.DirectionalLight(initLook.sunColor, initLook.sunIntensity * 1.12);
   sun.castShadow = true;
   let isPhone = false;
   try {
@@ -1852,15 +1907,20 @@ export function buildArenaView(sim: Sim): ArenaView {
   const mapSz = isPhone ? 1024 : 2048;
   sun.shadow.mapSize.set(mapSz, mapSz);
   Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 18, bottom: -16, near: 1, far: 95 });
-  sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.026;
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.024;
+  sun.shadow.radius = 2.2;
   sun.position.set(-12, 26, 18);
   root.add(sun);
   root.add(sun.target);
 
-  const fill = new THREE.DirectionalLight(initLook.fillColor, 0.58);
+  const fill = new THREE.DirectionalLight(initLook.fillColor, 0.52);
   fill.position.set(14, 9, 16);
   root.add(fill);
+
+  const rimBack = new THREE.DirectionalLight(initLook.rimColor, 0.92);
+  rimBack.position.set(10, 18, -18);
+  root.add(rimBack);
 
   // 2. 大气渐变天穹背景
   const skyBg = buildSkyBackdrop(initLook);
@@ -1965,15 +2025,38 @@ export function buildArenaView(sim: Sim): ArenaView {
   const cratePool = new Map<number, { grp: THREE.Group; chute: THREE.Mesh; kind: 'heal' | 'ammo' }>();
   const graveList: Array<{ grp: THREE.Group; spawnT: number }> = [];
 
+  const MAX_SHADOWS = 28;
+  const shadowGeo = new THREE.PlaneGeometry(1, 1);
+  shadowGeo.rotateX(-Math.PI / 2);
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: getContactShadowTex(),
+    transparent: true,
+    opacity: 0.82,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const contactShadowInst = new THREE.InstancedMesh(shadowGeo, shadowMat, MAX_SHADOWS);
+  contactShadowInst.count = 0;
+  contactShadowInst.renderOrder = 5;
+  contactShadowInst.frustumCulled = false;
+  propsGroup.add(contactShadowInst);
+
   let curBiome: BiomeId | null = null;
   let curSeed = -999999;
   let lastTerrainRef: Terrain | null = null;
   let lastTerrainVersion = -1;
   let shownWaterY = sim.waterY;
 
-  const terrainSlabMat = toon(0xffffff, { vertexColors: true, rim: 0.26, self: 0.07 });
+  const terrainSlabMat = getSharedPbrMat({
+    envMapIntensity: 1.05,
+    rimStrength: 0.16,
+    defaultRoughness: 0.65,
+    defaultMetalness: 0.05,
+  });
 
   function applyBiomeTheme(terrain: Terrain) {
+    applyBiomePbrEnv(scene, terrain.biome);
     if (curBiome === terrain.biome && curSeed === terrain.seed) return;
     curBiome = terrain.biome;
     curSeed = terrain.seed;
@@ -1984,14 +2067,16 @@ export function buildArenaView(sim: Sim): ArenaView {
     hemi.color.setHex(look.hemiSky);
     hemi.groundColor.setHex(look.hemiGround);
     sun.color.setHex(look.sunColor);
-    sun.intensity = look.sunIntensity;
+    sun.intensity = look.sunIntensity * 1.12;
     fill.color.setHex(look.fillColor);
+    rimBack.color.setHex(look.rimColor);
     setRim(look.rimColor, 0.38);
 
     skyBg.setLook(look);
     ocean.uniforms.uShallow.value.setHex(look.waterShallow);
     ocean.uniforms.uDeep.value.setHex(look.waterDeep);
     ocean.uniforms.uSpec.value.setHex(look.waterSpec);
+    ocean.uniforms.uSkyHorizon.value.setHex(look.skyHorizon);
     ocean.uniforms.uFogCol.value.setHex(look.fog);
     ocean.uniforms.uFogDen.value = look.fogDensity;
 
@@ -2281,6 +2366,37 @@ export function buildArenaView(sim: Sim): ArenaView {
       item.grp.position.set(gData.x, gData.y, -0.05);
       item.grp.scale.set(1, Math.max(0.05, pop), 1);
     }
+
+    // 8. 同步全场角色与油桶的贴地软接触 AO 阴影（单 InstancedMesh = 1 Draw Call，物理落地质感倍增！）
+    let shCount = 0;
+    _quat.identity();
+    for (const w of curSim.worms) {
+      if (!w.alive || shCount >= MAX_SHADOWS) continue;
+      const gy = curSim.terrain.surfaceY(w.x);
+      if (gy <= shownWaterY + 0.05) continue;
+      const airH = Math.max(0, w.y - gy);
+      if (airH > 4.2) continue;
+      const fade = Math.max(0.22, 1 - airH * 0.2);
+      const r = 0.72 * (w.bodyScale || 1) * fade;
+      _pos.set(w.x, gy + 0.03, 0.02);
+      _scl.set(r, 1, r * 0.78);
+      _m4.compose(_pos, _quat, _scl);
+      contactShadowInst.setMatrixAt(shCount++, _m4);
+    }
+    for (const b of curSim.barrels) {
+      if (!b.alive || shCount >= MAX_SHADOWS) continue;
+      const gy = curSim.terrain.surfaceY(b.x);
+      if (gy <= shownWaterY + 0.05 || Math.abs(b.y - gy) > 1.8) continue;
+      _pos.set(b.x, gy + 0.028, -0.04);
+      _scl.set(0.66, 1, 0.56);
+      _m4.compose(_pos, _quat, _scl);
+      contactShadowInst.setMatrixAt(shCount++, _m4);
+    }
+    contactShadowInst.count = shCount;
+    contactShadowInst.visible = shCount > 0;
+    if (shCount > 0) {
+      contactShadowInst.instanceMatrix.needsUpdate = true;
+    }
   }
 
   function dispose() {
@@ -2315,6 +2431,8 @@ export function buildArenaView(sim: Sim): ArenaView {
     ammoChuteGeo.dispose();
     graveGeo0.dispose();
     graveGeo1.dispose();
+    shadowGeo.dispose();
+    shadowMat.dispose();
     cratePool.clear();
     graveList.length = 0;
   }

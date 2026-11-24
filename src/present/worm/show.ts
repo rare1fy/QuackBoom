@@ -1,12 +1,13 @@
 // 总导演 WormShow：驱动确定性物理规则层 Sim、装配 2.5D 体素礁岛 ArenaView 与软萌虫兵 WormActor、
 // 调度正面微俯智能跟随镜头、合成键鼠/触屏/手柄三端操控、引爆打击感特效与层叠音效、暴露 window.__dh 验收接口。
 import * as THREE from 'three';
-import { V3, R, onUpdate, scene, camera, view } from '../engine/world';
+import { V3, R, onUpdate, scene, camera, view, GL, precompile } from '../engine/world';
 import { hitstop, shake, clock, damp, clamp } from '../engine/clock';
 import { CAM } from '../engine/gfx';
 import { addDebris, floor, debrisHooks } from '../engine/prims';
 import { GRADE } from '../look/post';
 import { PX, setPixel } from '../look/pixel';
+import { applyBiomePbrEnv } from '../look/pbr';
 import { UiLayer } from '../ui3d/layer';
 import { fxImpact, fxFlare, fxSparks, fxRing, fxSmoke, fxGlow, fxHeal, trailSeg } from '../fx/fx';
 import { popPix } from '../v2/pix';
@@ -14,15 +15,27 @@ import type { Platform } from '../../platform/index';
 import { dh } from '../../debug/dh';
 
 import {
+  CAMPAIGN_STAGES,
+  getStageSpec,
+  loadSave,
+  playerAtkMultiplier,
+  playerDuckMaxHp,
+  upgradeCost,
+  writeSave,
+  type SaveData,
+  type StageSpec,
+} from '../../core/worm/campaign';
+import {
   HALF_W,
   MOVE_STYLES,
+  MUTATOR_IDS,
   PLAY_RULES,
   SPECIES_IDS,
-  TAP_MOVE_RANGE,
   WEAPON_IDS,
   WEAPONS,
   type BiomeId,
   type MoveStyle,
+  type MutatorId,
   type PlayRule,
   type SpeciesId,
   type WeaponId,
@@ -31,17 +44,18 @@ import {
   BIOME_NAME,
   CALLOUTS,
   MOVE_TEXT,
+  MUTATOR_TEXT,
   RULE_TEXT,
   SPECIES_TEXT,
   TEAM_NAMES,
   TITLE,
-  TITLES,
   WEAPON_TEXT,
 } from '../../core/worm/names';
 import {
   Sim,
   emptyIntent,
   type Mode,
+  type SimOpts,
   type WormEv,
   type TurnIntent,
   type Proj,
@@ -52,7 +66,8 @@ import { buildProjMesh } from './weapons3d';
 import { buildArenaView, type ArenaView } from './arenaView';
 import { WormActor, AimGuide, type SlingPullVisual } from './wormActor';
 import { WormHud } from './hud';
-import { WormResult } from './result';
+import { WormLobby } from './lobby3d';
+import { WormResult, type ResultRewardView } from './result';
 import { TUNE, syncSim } from './tune';
 import { installWormTune, refreshWormTune } from './tunePanel';
 import { WormInput } from './input';
@@ -169,8 +184,11 @@ export class WormShow {
   L = new UiLayer();
   inp = new WormInput();
   sfx = new WormSfx();
+  lobby: WormLobby;
   hud: WormHud;
   result: WormResult;
+  save: SaveData = loadSave();
+  appScreen: 'lobby' | 'slot' | 'play' = 'lobby';
 
   sim!: Sim;
   arenaView!: ArenaView;
@@ -184,11 +202,13 @@ export class WormShow {
   private botOn = false;
   private overviewOn = false;
   private lastTerrainVer = -1;
+  private activeBrawlMutators: MutatorId[] = [];
+  private lastReward: ResultRewardView | undefined;
 
-  // 实验室默认主打组合：战术肥鸭 + 点地翻滚 + 击飞乱斗
+  // 默认主打组合：战术肥鸭帮 + 全岛不限距点地跑 + 闯关决战
   private labSpecies: SpeciesId = 'duck';
   private labMove: MoveStyle = 'tap';
-  private labRule: PlayRule = 'smash';
+  private labRule: PlayRule = 'classic';
 
   // 智能镜头状态与拖拽巡看状态
   private camX = 0;
@@ -245,6 +265,37 @@ export class WormShow {
   };
 
   constructor(private platform: Platform, getPerfText?: () => string) {
+    this.lobby = new WormLobby(this.L, {
+      onSelectStage: stageId => {
+        this.save.selectedStage = stageId;
+        writeSave(this.save);
+        this.sfx.uiTap(1.18, 0.35);
+        this.previewStageInCamp(stageId);
+      },
+      onStartCampaign: stageId => {
+        this.sfx.equip(1.32);
+        this.startCampaignStage(stageId);
+      },
+      onUpgrade: kind => {
+        this.tryUpgradeCamp(kind);
+      },
+      onOpenSlot: () => {
+        this.appScreen = 'slot';
+        this.sfx.crateToggle(true);
+      },
+      onCloseSlot: () => {
+        this.appScreen = 'lobby';
+        this.sfx.uiTap(0.95, 0.32);
+      },
+      onPullSlot: () => {
+        this.sfx.equip(1.42);
+      },
+      onStartBrawl: muts => {
+        this.sfx.equip(1.35);
+        this.startChaosBrawl(muts);
+      },
+    });
+
     this.hud = new WormHud(this.L, {
       onSelectWeapon: w => {
         this.inp.triggerSelectWeapon(w);
@@ -256,6 +307,14 @@ export class WormShow {
       },
       onToggleOverview: () => {
         this.setOverview(!this.overviewOn);
+      },
+      onReturnLobby: () => {
+        this.sfx.uiTap(0.96, 0.42);
+        this.openLobby();
+      },
+      onOpenSlot: () => {
+        this.sfx.crateToggle(true);
+        this.openSlotMachine();
       },
       onJump: () => {
         this.inp.triggerJump();
@@ -407,6 +466,7 @@ export class WormShow {
 
     const qs = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
     const seedParam = qs?.get('seed');
+    const stageParam = qs?.get('stage');
     const spParam = qs?.get('species') as SpeciesId | null;
     const mvParam = qs?.get('move') as MoveStyle | null;
     const rlParam = qs?.get('rule') as PlayRule | null;
@@ -415,9 +475,19 @@ export class WormShow {
     if (rlParam && PLAY_RULES.includes(rlParam)) this.labRule = rlParam;
     if (qs?.has('hotseat')) this.humanMode = 'hotseat';
     this.botOn = !!qs?.has('bot');
-    const initSeed = seedParam && /^\d+$/.test(seedParam) ? Number(seedParam) : Math.floor(1 + Math.random() * 999999);
 
-    this.start(initSeed, this.botOn ? 'bot' : this.humanMode);
+    if (stageParam && /^\d+$/.test(stageParam)) {
+      this.startCampaignStage(Number(stageParam));
+    } else if (this.botOn || seedParam || qs?.has('play') || qs?.has('hotseat')) {
+      const initSeed =
+        seedParam && /^\d+$/.test(seedParam)
+          ? Number(seedParam)
+          : Math.floor(1 + Math.random() * 999999);
+      this.start(initSeed, this.botOn ? 'bot' : this.humanMode);
+    } else {
+      // 默认启动直达微信小游戏式 3D 营地主界面（背景实时渲染 3D PBR 海岛肥鸭大本营）
+      this.openLobby(true);
+    }
     onUpdate((dt, rdt) => this.frame(dt, rdt));
   }
 
@@ -425,7 +495,128 @@ export class WormShow {
     const s = this.platform.canvasSize();
     const dpr = Math.min(this.platform.dpr(), 2);
     this.L.resize(s.w, s.h, dpr);
+    this.lobby.layout(s.w, s.h);
     this.hud.layout(s.w, s.h);
+  }
+
+  // ---------------------------------------------------------------- 营地主界面 / 单人闯关 / 老虎机乱斗生命周期
+  openLobby(initialBoot = false): void {
+    this.botOn = false;
+    this.endT = -1;
+    this.result.hide();
+    this.hud.toggleCrate(false);
+    this.hud.on = false;
+    this.hud.hideAllText();
+    this.banner.life = 0;
+    this.L.text.hide('worm.banner');
+    this.L.text.hide('worm.banner.sub');
+    this.previewStageInCamp(this.save.selectedStage);
+    this.appScreen = 'lobby';
+    this.lobby.setMode('lobby');
+    if (initialBoot) {
+      this.prewarmAllShaders();
+    }
+  }
+
+  openSlotMachine(): void {
+    this.endT = -1;
+    this.result.hide();
+    this.hud.toggleCrate(false);
+    this.hud.on = false;
+    this.hud.hideAllText();
+    if (!this.sim) {
+      this.previewStageInCamp(this.save.selectedStage);
+    }
+    this.appScreen = 'slot';
+    this.lobby.setMode('slot');
+  }
+
+  private previewStageInCamp(stageId: number): void {
+    const st = getStageSpec(stageId);
+    this.rebuildWorldForSim(st.seed, 'ai', {
+      stage: st,
+      moveStyle: 'tap',
+      atkMul: playerAtkMultiplier(this.save.atkLv),
+      playerMaxHp: playerDuckMaxHp(this.save.hpLv),
+    });
+    // 营地主界面镜头柔和框取左翼战术肥鸭小队与远景海岛风车灯塔
+    const d0 = this.sim.worms.find(w => w.team === 0) ?? this.sim.worms[0];
+    this.camX = d0 ? clamp(d0.x + 4.8, -16, 4) : -8;
+    this.camY = d0 ? clamp(d0.y + 2.2, this.sim.waterY + 3.2, 16) : 8.5;
+    this.camZ = 27.5;
+    this.applyCameraImmediate();
+    this.syncCameraMatrixNow();
+    this.arenaView.sync(this.sim, clock.time, this.camX, this.camY);
+    this.aimGuide.sync(this.sim, clock.time);
+    this.aimGuide.root.visible = false;
+  }
+
+  startCampaignStage(stageId: number): StageSpec {
+    const st = getStageSpec(stageId);
+    this.save.selectedStage = st.id;
+    writeSave(this.save);
+    this.activeBrawlMutators = [];
+    this.appScreen = 'play';
+    this.lobby.setMode('hidden');
+    this.rebuildWorldForSim(st.seed, this.botOn ? 'bot' : 'ai', {
+      stage: st,
+      moveStyle: 'tap',
+      atkMul: playerAtkMultiplier(this.save.atkLv),
+      playerMaxHp: playerDuckMaxHp(this.save.hpLv),
+    });
+    this.aimGuide.root.visible = true;
+    this.say(`第 ${st.id} 关 · ${st.name}`, st.sub, 3.0, '#ffe484');
+    return st;
+  }
+
+  startChaosBrawl(mutators?: MutatorId[]): MutatorId[] {
+    const picked: MutatorId[] =
+      mutators && mutators.length > 0
+        ? mutators
+        : this.lobby.rolledMutators.length > 0
+          ? [...this.lobby.rolledMutators]
+          : ['roast', 'swap', 'twin'];
+    this.activeBrawlMutators = [...picked];
+    this.appScreen = 'play';
+    this.lobby.setMode('hidden');
+    const rSeed = Math.floor(1 + Math.random() * 999999);
+    this.rebuildWorldForSim(rSeed, this.botOn ? 'bot' : this.humanMode, {
+      species: 'duck',
+      moveStyle: 'tap',
+      mutators: picked,
+      atkMul: playerAtkMultiplier(this.save.atkLv),
+      playerMaxHp: playerDuckMaxHp(this.save.hpLv),
+    });
+    this.aimGuide.root.visible = true;
+    const tag = picked.map(m => `【${MUTATOR_TEXT[m].name}】`).join(' + ');
+    this.say('奇葩乱斗开轰！', tag, 3.1, '#ffe268');
+    return picked;
+  }
+
+  tryUpgradeCamp(kind: 'atk' | 'hp'): boolean {
+    const curLv = kind === 'atk' ? this.save.atkLv : this.save.hpLv;
+    if (curLv >= 12) return false;
+    const cost = upgradeCost(curLv);
+    if (this.save.coins < cost) {
+      this.sfx.uiTap(0.68, 0.35);
+      return false;
+    }
+    this.save.coins -= cost;
+    if (kind === 'atk') this.save.atkLv++;
+    else this.save.hpLv++;
+    writeSave(this.save);
+    this.sfx.crate('ammo', true, this.camX, this.camY);
+
+    // 在营地肥鸭小队头顶迸发金色强化光环与火炮火花！
+    if (this.sim) {
+      for (const w of this.sim.worms) {
+        if (w.team !== 0 || !w.alive) continue;
+        const p = V3(w.x, w.y + 0.55, 0.35);
+        fxRing(p, 0xffe066, 1.35, { billboard: true, life: 0.36, width: 0.2, bright: 2.2 });
+        fxSparks(p, 0xffd858, 10, 4.5, { life: 0.36, hot: true });
+      }
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------- 对局生命周期
@@ -440,8 +631,27 @@ export class WormShow {
       }
     }
     const effectiveMode: Mode = this.botOn ? 'bot' : this.humanMode;
+    this.appScreen = 'play';
+    this.lobby.setMode('hidden');
 
-    // 清理上一局的 3D 实体
+    this.rebuildWorldForSim(this.seed, effectiveMode, {
+      species: this.labSpecies,
+      moveStyle: this.labMove,
+      playRule: this.labRule,
+      mutators: this.activeBrawlMutators.length > 0 ? this.activeBrawlMutators : undefined,
+      atkMul: playerAtkMultiplier(this.save.atkLv),
+      playerMaxHp: playerDuckMaxHp(this.save.hpLv),
+    });
+    this.aimGuide.root.visible = true;
+
+    const biomeTitle = BIOME_NAME[this.sim.terrain.biome] ?? '';
+    const subTag = `${biomeTitle} · ${TEAM_NAMES[0]} vs ${TEAM_NAMES[1]}`;
+    this.say(TITLE, subTag, 2.6, '#fff5dc');
+    refreshWormTune();
+  }
+
+  private rebuildWorldForSim(seed: number, effectiveMode: Mode, simOpts: SimOpts): void {
+    this.seed = Math.max(1, Math.floor(seed));
     for (const a of this.actors.values()) {
       a.dispose();
       a.root.removeFromParent();
@@ -459,15 +669,13 @@ export class WormShow {
     }
 
     syncSim();
-    this.sim = new Sim(this.seed, effectiveMode, {
-      species: this.labSpecies,
-      moveStyle: this.labMove,
-      playRule: this.labRule,
-    });
+    this.sim = new Sim(this.seed, effectiveMode, simOpts);
     this.lastTerrainVer = this.sim.terrain.version;
+    this.lastReward = undefined;
 
     this.arenaView = buildArenaView(this.sim);
     if (!this.arenaView.root.parent) scene.add(this.arenaView.root);
+    applyBiomePbrEnv(scene, this.sim.terrain.biome, this.L.scene);
 
     this.aimGuide = new AimGuide();
     if (!this.aimGuide.root.parent) scene.add(this.aimGuide.root);
@@ -479,9 +687,8 @@ export class WormShow {
       this.actors.set(w.id, actor);
     }
 
-    // 初始化状态与镜头位置（首帧直接对准行动角色，绝不黑屏或生硬飞入）
     this.result.hide();
-    this.hud.on = true;
+    this.hud.on = this.appScreen === 'play';
     this.hud.toggleCrate(false);
     this.setOverview(false, true);
     this.panActive = false;
@@ -520,11 +727,16 @@ export class WormShow {
     this.arenaView.sync(this.sim, clock.time, this.camX, this.camY);
     this.windMotes.sync(this.sim.wind, this.sim.terrain.biome, this.camX, this.camY, 0, clock.time);
     this.aimGuide.sync(this.sim, clock.time);
+    this.prewarmAllShaders();
+  }
 
-    const biomeTitle = BIOME_NAME[this.sim.terrain.biome] ?? '';
-    const subTag = `${biomeTitle} · ${SPECIES_TEXT[this.sim.species].name} × ${MOVE_TEXT[this.sim.moveStyle].name} × ${RULE_TEXT[this.sim.playRule].name}`;
-    this.say(TITLE, subTag, 2.8, '#fff5dc');
-    refreshWormTune();
+  private prewarmAllShaders(): void {
+    precompile();
+    try {
+      GL.renderer?.compile(this.L.scene, this.L.camera);
+    } catch {
+      /* ignore */
+    }
   }
 
   /** 首帧 WebGL 管线与 FBO 稳定后清空 UiText 缓存键并重设开场横幅计时，避免首帧静态 Canvas 纹理丢失 */
@@ -533,16 +745,16 @@ export class WormShow {
     if (this.banner.life > 0) this.banner.t = 0.16;
   }
 
-  /** 调校高清 Low-Poly / 体素渲染色调：去除暗角遮罩，保持干净通透光感与适度轮廓线 */
+  /** 调校《逃离鸭科夫》级 PBR 微缩摄影光感：去除暗角遮罩与粗黑描边，控制高光阈值使白羽与红钮润泽不过曝 */
   private applyLookGrade(): void {
-    GRADE.vig = 0.06;
-    PX.vig = 0.08;
-    GRADE.ink = 0.4;
-    GRADE.exposure = 1.02;
-    GRADE.sat = 1.14;
-    GRADE.bloomStrength = 0.58;
-    GRADE.bloomRadius = 0.48;
-    GRADE.bloomThreshold = 1.08;
+    GRADE.vig = 0.04;
+    PX.vig = 0.04;
+    GRADE.ink = 0.04;
+    GRADE.exposure = 0.96;
+    GRADE.sat = 1.1;
+    GRADE.bloomStrength = 0.32;
+    GRADE.bloomRadius = 0.38;
+    GRADE.bloomThreshold = 1.48;
   }
 
   private setOverview(on: boolean, silent = false): void {
@@ -660,6 +872,11 @@ export class WormShow {
 
   // ---------------------------------------------------------------- 鼠标 / 触屏指针处理（愤怒的小鸟式全屏拉弓 + 点地翻滚 + 右键/总览拖镜）
   private onPointer(type: string, id: number, x: number, y: number): void {
+    if (this.appScreen !== 'play') {
+      this.lobby.pointer(type, x, y, this.save);
+      return;
+    }
+
     if (type === 'up' || type === 'cancel') {
       this.hud.pointer(type, id, x, y, this.inp.stick);
       this.inp.releasePointer(id);
@@ -689,9 +906,15 @@ export class WormShow {
     }
 
     if (this.endT >= 0) {
-      if (type === 'down' && this.result.hit(x, y)) {
-        this.sfx.uiTap(1.2, 0.55);
-        this.start(Math.floor(1 + Math.random() * 999999));
+      if (type === 'down') {
+        const act = this.result.hitAction(x, y);
+        if (act === 'lobby') {
+          this.sfx.uiTap(1.05, 0.5);
+          this.openLobby();
+        } else if (act === 'primary') {
+          this.sfx.uiTap(1.22, 0.55);
+          this.triggerResultPrimaryAction();
+        }
       }
       return;
     }
@@ -826,16 +1049,11 @@ export class WormShow {
       return;
     }
 
-    // 点地翻滚模式：点击地面即触发角色翻滚/颠步/蠕动前往该处
-    if (this.sim.moveStyle === 'tap' && this.sim.moveBudgetLeft > 0.15) {
+    // 全岛不限距点地走位：点击全岛任意位置即狂奔前往，深水断崖前自动急刹！
+    if (this.sim.moveStyle === 'tap') {
       const aw = this.sim.activeWorm;
       if (aw && aw.alive && !aw.jetpack) {
-        const maxD = Math.min(TAP_MOVE_RANGE, this.sim.moveBudgetLeft);
-        const goalX = clamp(
-          aw.x + clamp(hit.x - aw.x, -maxD, maxD),
-          -HALF_W + 1.4,
-          HALF_W - 1.4
-        );
+        const goalX = clamp(hit.x, -HALF_W + 1.2, HALF_W - 1.2);
         this.pendingTapMoveX = goalX;
         const surfY = Math.max(this.sim.waterY, this.sim.terrain.surfaceY(goalX));
         fxRing(V3(goalX, surfY + 0.12, 0.3), 0x72f59d, 0.85, {
@@ -1040,6 +1258,62 @@ export class WormShow {
     return it;
   }
 
+  private triggerResultPrimaryAction(): void {
+    const sim = this.sim;
+    if (sim?.stage) {
+      if (sim.winner === 0 && sim.stage.id < CAMPAIGN_STAGES.length) {
+        this.startCampaignStage(sim.stage.id + 1);
+      } else {
+        this.startCampaignStage(sim.stage.id);
+      }
+    } else if (this.activeBrawlMutators.length > 0) {
+      this.openSlotMachine();
+    } else {
+      this.start(Math.floor(1 + Math.random() * 999999));
+    }
+  }
+
+  private settleMatchRewards(sim: Sim): ResultRewardView {
+    if (sim.stage) {
+      if (sim.winner === 0) {
+        const stars = sim.computeCampaignStars();
+        const prevStars = this.save.stageStars[sim.stage.id] ?? 0;
+        const firstClear = prevStars === 0;
+        const clearCoins = sim.stage.rewardCoins + (firstClear ? sim.stage.firstClearBonus : 0);
+        this.save.coins += clearCoins;
+        this.save.stageStars[sim.stage.id] = Math.max(prevStars, stars);
+        if (sim.stage.id >= this.save.unlockedStage && sim.stage.id < CAMPAIGN_STAGES.length) {
+          this.save.unlockedStage = sim.stage.id + 1;
+          this.save.selectedStage = sim.stage.id + 1;
+        }
+        writeSave(this.save);
+        return {
+          stars,
+          coinsAdded: clearCoins + sim.coinsEarnedInMatch,
+          firstClear,
+          hasNextStage: sim.stage.id < CAMPAIGN_STAGES.length,
+        };
+      }
+      writeSave(this.save);
+      return {
+        stars: 0,
+        coinsAdded: sim.coinsEarnedInMatch,
+        firstClear: false,
+        hasNextStage: false,
+      };
+    }
+
+    const bonus = sim.winner === 0 ? 80 : 25;
+    this.save.coins += bonus;
+    writeSave(this.save);
+    return {
+      stars: sim.winner === 0 ? 3 : 0,
+      coinsAdded: bonus + sim.coinsEarnedInMatch,
+      firstClear: false,
+      hasNextStage: false,
+    };
+  }
+
   // ---------------------------------------------------------------- 主帧循环
   private frame(dt: number, rdt: number): void {
     const sim = this.sim;
@@ -1047,6 +1321,30 @@ export class WormShow {
 
     syncSim();
     this.inp.poll(this.hud.stickSize * 0.5);
+
+    // 营地主界面或 3D 老虎机界面：实时运转背景 PBR 海岛营地与肥鸭小队待机呼吸
+    if (this.appScreen !== 'play') {
+      this.hud.on = false;
+      this.result.hide();
+      this.aimGuide.root.visible = false;
+      this.syncActors(rdt);
+      const d0 = sim.worms.find(w => w.team === 0) ?? sim.worms[0];
+      const targetX =
+        (d0 ? clamp(d0.x + 4.8, -16, 4) : -8) + Math.sin(clock.rtime * 0.35) * 0.9;
+      const targetY = d0 ? clamp(d0.y + 2.2, sim.waterY + 3.2, 16) : 8.5;
+      this.camX = damp(this.camX, targetX, 3.5, rdt);
+      this.camY = damp(this.camY, targetY, 3.5, rdt);
+      this.camZ = damp(this.camZ, 27.5, 4.0, rdt);
+      this.applyCameraImmediate();
+      this.arenaView.sync(sim, clock.rtime, this.camX, this.camY);
+      this.windMotes.sync(sim.wind, sim.terrain.biome, this.camX, this.camY, rdt, clock.rtime);
+      this.lobby.draw(this.save, rdt, clock.rtime);
+      GRADE.flash = Math.max(0, GRADE.flash - rdt * 2.4);
+      if (this.inp.restartPressed && this.appScreen === 'lobby') {
+        this.startCampaignStage(Math.min(this.save.selectedStage, this.save.unlockedStage));
+      }
+      return;
+    }
 
     // 全局热键：开关军火箱、远景总览、切换单机/热座、结算重开
     if (this.endT < 0) {
@@ -1057,24 +1355,20 @@ export class WormShow {
       if (this.inp.overviewTogglePressed) {
         this.setOverview(!this.overviewOn);
       }
-      if (this.inp.modeTogglePressed) {
+      if (this.inp.modeTogglePressed && !sim.stage) {
         this.setHotseat(this.humanMode !== 'hotseat');
       }
-      if (this.inp.cycleSpeciesPressed) {
-        this.cycleSpecies();
-      }
-      if (this.inp.cycleMovePressed) {
-        this.cycleMoveStyle();
-      }
-      if (this.inp.cycleRulePressed) {
-        this.cyclePlayRule();
+      if (!sim.stage && sim.mutators.size === 0) {
+        if (this.inp.cycleSpeciesPressed) this.cycleSpecies();
+        if (this.inp.cycleMovePressed) this.cycleMoveStyle();
+        if (this.inp.cycleRulePressed) this.cyclePlayRule();
       }
       if (this.inp.hasActiveControl()) {
         this.panActive = false;
       }
     } else if (this.endT > 0.9 && this.inp.restartPressed) {
       this.sfx.uiTap(1.2, 0.55);
-      this.start(Math.floor(1 + Math.random() * 999999));
+      this.triggerResultPrimaryAction();
       return;
     }
 
@@ -1141,6 +1435,7 @@ export class WormShow {
       this.hud.toggleCrate(false);
       this.hud.on = false;
       this.hud.hideAllText();
+      this.lastReward = this.settleMatchRewards(sim);
       const isDraw = sim.winner === 2 || sim.winner < 0;
       const won = sim.mode === 'ai' ? sim.winner === 0 : !isDraw;
       this.sfx.finish(won, isDraw);
@@ -1149,7 +1444,7 @@ export class WormShow {
     if (this.endT >= 0) {
       this.endT += rdt;
       this.hud.on = false;
-      this.result.draw(sim, this.endT, this.inp.device);
+      this.result.draw(sim, this.endT, this.inp.device, this.lastReward);
     } else {
       this.hud.on = true;
       this.hud.draw(sim, rdt, clock.time, {
@@ -1225,8 +1520,11 @@ export class WormShow {
           bright: 2.1,
           spark: 0.2,
         });
-      } else if (p.kind === 'grenade') {
-        pv.root.rotation.set(p.spin * 0.25, 0, p.spin);
+      } else if (p.kind === 'grenade' || p.kind === 'goldEgg') {
+        pv.root.rotation.set(p.spin * 0.25, p.kind === 'goldEgg' ? clock.time * 4.5 : 0, p.spin);
+        if (p.kind === 'goldEgg') {
+          trailSeg(pv.prev, cur, 0xffe052, 0.085, { life: 0.14, bright: 2.2 });
+        }
         if (p.fuse < 1.1 && Math.floor(p.fuse * 14) % 2 === 0) {
           fxGlow(cur.clone().add(V3(0, 0.18, 0.2)), 0xff4230, 0.55, 0.06, 2.2);
         }
@@ -1483,7 +1781,7 @@ export class WormShow {
 
         case 'hurt': {
           const big = e.dmg >= 45;
-          const isSmash = sim.playRule === 'smash';
+          const isSmash = sim.isRoastMode();
           const txt = isSmash
             ? `+${Math.max(1, Math.round(e.dmg * 1.55))}%`
             : `-${Math.max(1, Math.round(e.dmg))}`;
@@ -1497,47 +1795,64 @@ export class WormShow {
           });
           sp.renderOrder = 45;
 
+          // 鹅鸭挨炸：漫天纷飞雪白/金黄羽毛！
           const hitP = V3(e.x, e.y + 0.45, 0.36);
-          if (sim.species === 'duck') {
-            // 战术肥鸭挨炸：漫天纷飞雪白/金黄鸭毛！
-            const featherCols = [0xffffff, 0xfaf6e8, 0xffe478];
-            const n = Math.min(14, 6 + Math.round(e.dmg * 0.15));
-            for (let i = 0; i < n; i++) {
-              addDebris(
-                hitP.clone().add(V3(R(-0.2, 0.2), R(-0.15, 0.25), R(-0.15, 0.25))),
-                V3(R(-4.2, 4.2), R(2.6, 6.8), R(-2.2, 2.5)),
-                0.11 * R(0.75, 1.3),
-                featherCols[i % featherCols.length],
-                R(0.95, 1.55),
-                0.28,
-                0.55,
-              );
-            }
-            fxSparks(hitP, 0xfff5d6, 7, 4.0, { life: 0.32 });
-          } else if (sim.species === 'veggie') {
-            // 暴躁果蔬挨炸：鲜红/翠绿/亮黄果浆与菜籽四溅！
-            const juiceCols = [0xff3b28, 0x6ce048, 0xffe252];
-            const n = Math.min(15, 7 + Math.round(e.dmg * 0.16));
-            for (let i = 0; i < n; i++) {
-              addDebris(
-                hitP.clone(),
-                V3(R(-4.8, 4.8), R(2.8, 7.2), R(-2.2, 2.5)),
-                0.1 * R(0.7, 1.25),
-                juiceCols[i % juiceCols.length],
-                R(0.65, 1.15),
-                0.95,
-                0.4,
-              );
-            }
-            fxSparks(hitP, 0xff5238, 10, 4.8, { life: 0.3, hot: true });
-          } else if (sim.species === 'seal') {
-            // 肥海豹幼崽挨炸：冰晶水珠飞溅！
-            fxSparks(hitP, 0xb8ecff, 10, 4.5, { life: 0.32 });
-          } else {
-            fxSparks(hitP, 0xffb86c, 6, 3.6, { life: 0.28 });
+          const featherCols = [0xffffff, 0xfaf6e8, 0xffe478];
+          const n = Math.min(14, 6 + Math.round(e.dmg * 0.15));
+          for (let i = 0; i < n; i++) {
+            addDebris(
+              hitP.clone().add(V3(R(-0.2, 0.2), R(-0.15, 0.25), R(-0.15, 0.25))),
+              V3(R(-4.2, 4.2), R(2.6, 6.8), R(-2.2, 2.5)),
+              0.11 * R(0.75, 1.3),
+              featherCols[i % featherCols.length],
+              R(0.95, 1.55),
+              0.28,
+              0.55
+            );
           }
+          fxSparks(hitP, 0xfff5d6, 7, 4.0, { life: 0.32 });
 
           this.sfx.hurt(e.x, e.y, e.dmg);
+          break;
+        }
+
+        case 'swap': {
+          const p0 = V3(e.x0, e.y0, 0.4);
+          const p1 = V3(e.x1, e.y1, 0.4);
+          fxRing(p0, 0xd878ff, 1.85, { billboard: true, life: 0.4, width: 0.24, bright: 2.4 });
+          fxRing(p1, 0xffe066, 1.85, { billboard: true, life: 0.4, width: 0.24, bright: 2.4 });
+          trailSeg(p0, p1, 0xd878ff, 0.2, { life: 0.35, bright: 2.8, spark: 1 });
+          fxSparks(p0, 0xe298ff, 14, 5.5, { life: 0.38, hot: true });
+          fxSparks(p1, 0xffe478, 14, 5.5, { life: 0.38, hot: true });
+          this.sfx.equip(1.55);
+          break;
+        }
+
+        case 'coin': {
+          this.save.coins += e.amount;
+          writeSave(this.save);
+          const cp = V3(e.x, e.y, 0.42);
+          for (let i = 0; i < 8; i++) {
+            addDebris(
+              cp.clone(),
+              V3(R(-3.2, 3.2), R(4.2, 7.6), R(-1.5, 1.8)),
+              0.13,
+              0xffd842,
+              R(0.85, 1.35),
+              1.0,
+              0.52
+            );
+          }
+          const tag = popPix(`+${e.amount}币`, cp.clone().add(V3(0, 0.65, 0.15)), {
+            color: '#ffe258',
+            outline: '#1e1106',
+            h: 0.5,
+            life: 1.25,
+            rise: 1.15,
+            big: e.amount >= 30,
+          });
+          tag.renderOrder = 46;
+          this.sfx.crate('ammo', true, e.x, e.y);
           break;
         }
 
@@ -1713,7 +2028,8 @@ export class WormShow {
     const L = this.L;
     const alpha =
       b.life <= 0 ? 0 : Math.max(0, Math.min(1, b.t / 0.14, (b.life - b.t) / 0.32));
-    const visible = alpha > 0.01 && this.endT < 0 && !!b.text;
+    const visible =
+      alpha > 0.01 && this.appScreen === 'play' && this.endT < 0 && !!b.text;
 
     const compact = L.h < 460;
     const mainPix = Math.max(1, Math.round((b.small ? 1.25 : compact ? 1.5 : 2) * L.dpr));
@@ -1770,7 +2086,50 @@ export class WormShow {
 
   private installDh(): void {
     dh.add({
+      screen: () => this.appScreen,
+      save: () => ({ ...this.save }),
+      openLobby: () => {
+        this.openLobby();
+        return this.appScreen;
+      },
+      startStage: (stageId = 1) => {
+        const st = this.startCampaignStage(stageId);
+        return { stage: st.id, name: st.name, biome: st.biome, mutators: st.fixedMutators };
+      },
+      openSlot: () => {
+        this.openSlotMachine();
+        return [...this.lobby.rolledMutators];
+      },
+      pullSlot: () => {
+        return [...this.lobby.triggerLeverSpin()];
+      },
+      startBrawl: (muts?: MutatorId[]) => {
+        return this.startChaosBrawl(
+          muts && muts.every(m => MUTATOR_IDS.includes(m)) ? muts : undefined
+        );
+      },
+      upgrade: (kind: 'atk' | 'hp' = 'atk') => {
+        const ok = this.tryUpgradeCamp(kind);
+        return { ok, coins: this.save.coins, atkLv: this.save.atkLv, hpLv: this.save.hpLv };
+      },
+      forceWin: (team: 0 | 1 = 0) => {
+        const s = this.sim;
+        for (const w of s.worms) {
+          if (w.team !== team) {
+            w.alive = false;
+            w.hp = 0;
+          }
+        }
+        s.winner = team;
+        s.phase = 'over';
+        this.endT = 0.8;
+        this.hud.on = false;
+        this.hud.hideAllText();
+        this.lastReward = this.settleMatchRewards(s);
+        return this.lastReward;
+      },
       match: (seed?: number, mode?: Mode) => {
+        this.activeBrawlMutators = [];
         this.start(seed ?? Math.floor(1 + Math.random() * 999999), mode);
         return this.seed;
       },
@@ -1812,6 +2171,9 @@ export class WormShow {
       state: () => {
         const s = this.sim;
         return {
+          screen: this.appScreen,
+          stageId: s.stage?.id ?? null,
+          mutators: [...s.mutators],
           seed: s.seed,
           mode: s.mode,
           species: s.species,

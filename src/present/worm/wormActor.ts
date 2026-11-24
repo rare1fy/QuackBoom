@@ -1,11 +1,11 @@
-// 四物种贱萌角色程序化动作演员（WormActor）与 3D 小鸟拉弓 / 点地行动圈瞄准辅助系统（AimGuide）
-// 全 InstancedMesh + 合并顶点色网格极低 Draw Call；支持实时原地物种热切换与脆皮烤鸭/炭烤果蔬受创着色。
+// 《嘎嘎乱炸》PBR 鹅鸭双阵营程序化动作演员（WormActor）与愤怒小鸟拉弓 / 全岛点地信标瞄准辅助系统（AimGuide）
+// 支持战术肥鸭肚滑扑翅、村霸大鹅伸长脖子哈气冲锋、BOSS 体型弹性缩放与油亮脆皮烤鸭受创釉面。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { scene } from '../engine/world';
 import { resetPose, rot, mov, Spring, curve } from '../actors/rig';
-import { toon, glow } from '../look/toon';
-import { TAP_MOVE_RANGE, WEAPONS, type SpeciesId, type WeaponId } from '../../core/worm/data';
+import { glow } from '../look/toon';
+import { WEAPONS, type BirdKind, type SpeciesId, type WeaponId } from '../../core/worm/data';
 import type { Sim, Worm } from '../../core/worm/sim';
 import { buildWormRig, WORM_CELL, type WormRig } from './wormBody';
 import { buildWeaponMesh } from './weapons3d';
@@ -57,12 +57,15 @@ export class WormActor {
   root: THREE.Group;
   private rig: WormRig;
   private builtSpecies: SpeciesId;
+  private builtBird: BirdKind;
+  private builtBoss: boolean;
   private weaponCache = new Map<WeaponId, THREE.Group>();
   private shownWeapon: WeaponId | null = null;
 
   // 程序化动画弹簧与相位状态
   private yawSpring: Spring;
   private squashSpring = new Spring(0, 260, 16);
+  private scaleSpring: Spring;
   private equipSpring = new Spring(1, 280, 18);
   private arrowScale = 0;
   private walkPhase = 0;
@@ -93,10 +96,19 @@ export class WormActor {
     this.root = new THREE.Group();
     this.root.name = `actor_wrap_${worm.id}`;
     this.builtSpecies = species;
-    this.rig = buildWormRig(worm.team, worm.hat, { species, slot: worm.slot });
+    this.builtBird = worm.bird;
+    this.builtBoss = worm.isBoss;
+    this.rig = buildWormRig(worm.team, worm.hat, {
+      species,
+      bird: worm.bird,
+      slot: worm.slot,
+      isBoss: worm.isBoss,
+    });
     this.root.add(this.rig.root);
     this.root.position.set(worm.x, worm.y, 0);
+    this.root.scale.setScalar(worm.bodyScale || 1);
     this.yawSpring = new Spring(worm.facing > 0 ? 1.15 : -1.15, 220, 20);
+    this.scaleSpring = new Spring(worm.bodyScale || 1, 210, 18);
     this.idleSeed = worm.id * 1.73 + worm.slot * 0.91;
     this.lastX = worm.x;
     this.lastHp = worm.hp;
@@ -104,13 +116,20 @@ export class WormActor {
     scene.add(this.root);
   }
 
-  /** 实时原地热切换角色物种模型（无需重开对局） */
+  /** 实时原地热切换角色鹅/鸭模型（无需重开对局） */
   private rebuildSpecies(worm: Worm, species: SpeciesId): void {
     this.builtSpecies = species;
+    this.builtBird = worm.bird;
+    this.builtBoss = worm.isBoss;
     this.shownWeapon = null;
     this.weaponCache.clear();
     this.rig.dispose();
-    this.rig = buildWormRig(worm.team, worm.hat, { species, slot: worm.slot });
+    this.rig = buildWormRig(worm.team, worm.hat, {
+      species,
+      bird: worm.bird,
+      slot: worm.slot,
+      isBoss: worm.isBoss,
+    });
     this.root.add(this.rig.root);
     this.rollAngle = 0;
     this.squashSpring.kick(2.5);
@@ -145,14 +164,18 @@ export class WormActor {
   }
 
   sync(worm: Worm, sim: Sim, dt: number, time: number): void {
-    if (sim.species !== this.builtSpecies) {
+    if (
+      sim.species !== this.builtSpecies ||
+      worm.bird !== this.builtBird ||
+      worm.isBoss !== this.builtBoss
+    ) {
       this.rebuildSpecies(worm, sim.species);
     }
 
     const stepDt = Math.min(Math.max(dt, 0), 0.05);
     const B = this.rig.bones;
     const u = WORM_CELL;
-    const sp = this.builtSpecies;
+    const bird = worm.bird;
 
     // ---------------------------------------------------------------- 1. 阵亡与落水消隐处理
     if (!worm.alive) {
@@ -162,7 +185,7 @@ export class WormActor {
       if (worm.drowned) {
         this.sinkOffset = Math.min(1.6, this.sinkOffset + stepDt * 1.8);
         this.root.position.set(worm.x, worm.y - this.sinkOffset, 0);
-        const sc = Math.max(0.01, 1 - this.sinkOffset * 0.6);
+        const sc = Math.max(0.01, (1 - this.sinkOffset * 0.6) * (worm.bodyScale || 1));
         this.rig.turnGroup.scale.setScalar(sc);
         this.root.visible = sc > 0.03;
       } else {
@@ -174,6 +197,8 @@ export class WormActor {
     this.root.visible = true;
     this.sinkOffset = 0;
     this.root.position.set(worm.x, worm.y, 0);
+    const bodySc = this.scaleSpring.step(worm.bodyScale || 1, stepDt);
+    this.root.scale.setScalar(Math.max(0.5, bodySc));
 
     // 真实地面移速测算（兼容直接位移与物理速度）
     const dxStep = worm.x - this.lastX;
@@ -182,7 +207,7 @@ export class WormActor {
       ? Math.min(9.5, Math.abs(dxStep) / Math.max(0.004, stepDt))
       : Math.abs(worm.vx);
 
-    // ---------------------------------------------------------------- 2. 受击闪白 + 脆皮烤鸭 / 炭烤果蔬动态受创着色
+    // ---------------------------------------------------------------- 2. 受击闪白 + 油亮脆皮烤鸭 / 烧鹅动态 PBR 釉面着色
     if (worm.hp < this.lastHp || worm.smashPct > this.lastSmashPct + 0.5) {
       this.flashT = 0.11;
       this.slapTimer = 1.15;
@@ -197,19 +222,12 @@ export class WormActor {
     }
     this.flashT = Math.max(0, this.flashT - stepDt);
 
-    const roast = clamp01(Math.max(worm.smashPct / 175, (100 - worm.hp) / 95));
-    const toonMat = this.rig.solidMat as THREE.MeshToonMaterial;
-    if (toonMat.color) {
-      if (sp === 'duck') {
-        // 雪白/小黄鸭挨炸逐步变成油亮金棕「脆皮烤鸭」！
-        toonMat.color.setRGB(1 - roast * 0.11, 1 - roast * 0.54, 1 - roast * 0.82);
-      } else if (sp === 'veggie') {
-        // 暴躁果蔬挨炸逐步炭火焦烤！
-        toonMat.color.setRGB(1 - roast * 0.46, 1 - roast * 0.62, 1 - roast * 0.72);
-      } else {
-        toonMat.color.setRGB(1 - roast * 0.06, 1 - roast * 0.24, 1 - roast * 0.28);
-      }
-    }
+    const hpLostRatio = clamp01(1 - worm.hp / Math.max(1, worm.maxHp));
+    const roast = clamp01(Math.max(worm.smashPct / 175, hpLostRatio * 0.92));
+    const pbrMat = this.rig.solidMat;
+    pbrMat.roastUniform.value = roast;
+    // 羽毛随受创程度逐渐泛起焦糖金棕脆皮烤鸭/脆皮烧鹅光泽！
+    pbrMat.color.setRGB(1 - roast * 0.09, 1 - roast * 0.48, 1 - roast * 0.76);
 
     const bodyMat = this.flashT > 0 ? FLASH_WHITE : this.rig.solidMat;
     for (const m of this.rig.meshes) {
@@ -315,19 +333,35 @@ export class WormActor {
       }
       if (B.jaw && worm.vy < -4) rot(B.jaw, 0.48, 0, 0);
     }
-    // d) 地面移动：四大物种专属招牌步态！
+    // d) 地面移动：战术肥鸭「肚滑扑翅/扭臀摇步」 vs 村霸大鹅「低头伸长脖子哈气冲锋」！
     else if (groundSpeed > 0.16 && !worm.sliding) {
       this.walkPhase += groundSpeed * stepDt * 5.8;
       const p = this.walkPhase;
 
-      if (sp === 'duck') {
+      if (bird === 'goose') {
+        // 村霸大鹅招牌动作：展开双翅、S 型长鹅脖向前低伏伸直，张嘴哈气凶悍冲锋！
+        const waddle = Math.sin(p * 1.45);
+        const hop = Math.abs(Math.cos(p * 1.45));
+        pitchBody = 0.16;
+        mov(B.belly, 0, hop * 1.15 * u, 0.35 * u);
+        rot(B.belly, 0.12, waddle * 0.26, waddle * 0.16);
+        if (B.neck) {
+          rot(B.neck, 0.58 + Math.sin(p * 2.9) * 0.08, -waddle * 0.18, 0);
+        }
+        rot(B.head, -0.42, 0, 0);
+        if (B.wings) {
+          B.wings.scale.set(1.42, 1.15, 1.05);
+          rot(B.wings, Math.sin(p * 2.8) * 0.48, 0, 0);
+        }
+        if (B.jaw) rot(B.jaw, 0.38 + 0.24 * Math.abs(Math.sin(p * 2.2)), 0, 0);
+      } else {
         // 战术肥鸭：急行时俯身扑翅贴地肚滑，慢走时呆萌扭屁股颠步 + 扁嘴嘎嘎开合
         const fastSlide = worm.moveGoalX !== null && Math.abs(worm.moveGoalX - worm.x) > 0.9;
         if (fastSlide) {
-          pitchBody = 0.36;
-          mov(B.belly, 0, Math.abs(Math.sin(p * 1.4)) * 0.65 * u, 0.8 * u);
-          rot(B.belly, 0.18, Math.sin(p * 1.6) * 0.28, Math.cos(p * 1.6) * 0.18);
-          rot(B.head, -0.34, 0, 0);
+          pitchBody = 0.34;
+          mov(B.belly, 0, Math.abs(Math.sin(p * 1.4)) * 0.65 * u, 0.75 * u);
+          rot(B.belly, 0.16, Math.sin(p * 1.6) * 0.28, Math.cos(p * 1.6) * 0.18);
+          rot(B.head, -0.32, 0, 0);
           if (B.wings) {
             B.wings.scale.set(1.36, 1.12, 1);
             rot(B.wings, Math.sin(p * 2.6) * 0.52, 0, 0);
@@ -345,85 +379,34 @@ export class WormActor {
           }
           if (B.jaw) rot(B.jaw, 0.16 * hop, 0, 0);
         }
-      } else if (sp === 'veggie' && !this.rig.veggieCurved) {
-        // 圆滚果蔬（番茄/洋葱/大蒜/茄子）：软糖弹跳 + 360° 滚瓜翻滚！
-        this.rollAngle += groundSpeed * stepDt * 3.1;
-        pitchBody = this.rollAngle;
-        const bounce = Math.abs(Math.sin(this.rollAngle * 1.5));
-        mov(B.belly, 0, bounce * 1.8 * u, 0);
-        sy *= 1 + 0.14 * Math.cos(this.rollAngle * 2);
-        sx *= 1 - 0.1 * Math.cos(this.rollAngle * 2);
-        sz = sx;
-      } else if (sp === 'veggie' && this.rig.veggieCurved) {
-        // 弯长果蔬（辣椒/青豆荚/香蕉）：超夸张尺蠖拱背伸缩蠕动！
-        const w = Math.sin(p * 1.05);
-        const arch = Math.max(0, w);
-        const reach = Math.max(0, -w);
-        mov(B.belly, 0, arch * 2.55 * u, reach * 1.35 * u);
-        sy *= 1 + arch * 0.2 - reach * 0.11;
-        sx *= 1 - arch * 0.11 + reach * 0.09;
-        sz = 1 - arch * 0.08 + reach * 0.17;
-        rot(B.belly, reach * 0.32 - arch * 0.26, 0, 0);
-        if (B.tail) rot(B.tail, arch * 0.68 - reach * 0.38, 0, 0);
-        rot(B.head, -reach * 0.26 + arch * 0.24, 0, 0);
-      } else if (sp === 'seal') {
-        // 肥海豹幼崽：Galumphing 一身肥膘波浪起伏蠕动（前胸压扁 -> 肥臀拱起 -> 横向肉浪回弹）
-        this.rollAngle = 0;
-        const w0 = Math.sin(p * 1.15);
-        const w1 = Math.sin(p * 1.15 - 1.25);
-        const w2 = Math.sin(p * 1.15 - 2.35);
-        const blubber = Math.max(0, -w1);
-        mov(B.belly, 0, Math.max(0, w1) * 1.9 * u, Math.max(0, w0) * 1.05 * u);
-        sx *= 1 + blubber * 0.22 - Math.max(0, w1) * 0.08;
-        sy *= 1 - blubber * 0.15 + Math.max(0, w1) * 0.12;
-        sz = 1 + Math.max(0, w0) * 0.12;
-        rot(B.belly, w0 * 0.24, 0, 0);
-        if (B.tail) rot(B.tail, 0.28 + w2 * 0.46, 0, 0);
-        rot(B.head, -w0 * 0.22, 0, 0);
-        if (B.flippers) {
-          rot(B.flippers, -w0 * 0.38, 0, 0);
-        }
-      } else {
-        // 经典炮虫：节肢波浪拱伸爬行
-        const w = Math.sin(p);
-        const arch = Math.max(0, w);
-        const reach = Math.max(0, -w);
-        mov(B.belly, 0, arch * 1.65 * u, reach * 0.78 * u);
-        sy *= 1 + arch * 0.12 - reach * 0.07;
-        sx *= 1 - arch * 0.07 + reach * 0.09;
-        sz = sx;
-        rot(B.belly, reach * 0.18 - arch * 0.1, 0, 0);
-        if (B.tail) rot(B.tail, arch * 0.45 - reach * 0.24, Math.sin(p * 0.5) * 0.15, 0);
-        rot(B.head, -reach * 0.15 + arch * 0.12, 0, 0);
       }
     }
-    // e) 待机呼吸 & 受惊特色小动作（海豹香蕉翘尾与啪啪拍肚皮、肥鸭嘎嘎张嘴抖尾）
+    // e) 待机呼吸 & 受惊特色小动作（大鹅昂首巡视/受惊伸脖扇翅、肥鸭嘎嘎张嘴抖臀）
     else {
       this.rollAngle *= Math.max(0, 1 - stepDt * 14);
       pitchBody = this.rollAngle;
 
       const breathRate = lowState ? 6.8 : 2.7;
-      const breathAmp = lowState ? 0.065 : 0.028;
+      const breathAmp = lowState ? 0.062 : 0.026;
       const br = Math.sin(time * breathRate + this.idleSeed);
       sy *= 1 + br * breathAmp;
       sx *= 1 - br * breathAmp * 0.55;
       sz = sx;
 
-      if (sp === 'seal') {
-        // 海豹待机微仰头翘尾成糯米团香蕉状；遇险或刚挨揍时双鳍啪啪狂拍肚皮！
-        if (B.tail) rot(B.tail, 0.32 + Math.sin(time * 2.2 + this.idleSeed) * 0.12, 0, 0);
-        if (nearDanger || lowState) {
-          const slap = Math.sin(time * 36 + this.idleSeed);
-          if (B.flippers) {
-            B.flippers.scale.set(0.75 + 0.28 * Math.abs(slap), 1.05, 1);
-            rot(B.flippers, slap * 0.46, 0, 0);
-          }
-          sx *= 1 + 0.05 * Math.abs(slap);
-          this.rig.pupilL.scale.setScalar(1.18);
-          this.rig.browL.rotation.z = 0.28;
-          this.rig.browR.rotation.z = -0.28;
+      if (bird === 'goose') {
+        rot(B.belly, 0, Math.sin(time * 1.8 + this.idleSeed) * 0.06, 0);
+        if (B.neck) {
+          rot(B.neck, Math.sin(time * 2.1 + this.idleSeed) * 0.09, Math.cos(time * 1.4 + this.idleSeed) * 0.08, 0);
         }
-      } else if (sp === 'duck') {
+        if (nearDanger || lowState) {
+          if (B.neck) rot(B.neck, 0.28, 0, 0);
+          if (B.jaw) rot(B.jaw, 0.5 + 0.22 * Math.abs(Math.sin(time * 18)), 0, 0);
+          if (B.wings) {
+            B.wings.scale.set(1.32, 1.08, 1);
+            rot(B.wings, Math.sin(time * 28) * 0.38, 0, 0);
+          }
+        }
+      } else {
         rot(B.belly, 0, Math.sin(time * 2.0 + this.idleSeed) * 0.08, 0);
         if (nearDanger || lowState) {
           if (B.jaw) rot(B.jaw, 0.52 + 0.2 * Math.abs(Math.sin(time * 18)), 0, 0);
@@ -433,10 +416,6 @@ export class WormActor {
           }
           this.rig.browL.rotation.z = 0.28;
           this.rig.browR.rotation.z = -0.28;
-        }
-      } else {
-        if (B.tail) {
-          rot(B.tail, Math.sin(time * 2.1 + this.idleSeed) * 0.1, Math.cos(time * 1.6 + this.idleSeed) * 0.12, 0);
         }
       }
 
@@ -507,6 +486,7 @@ export class WormActor {
         this.rig.browL.rotation.z = -anger;
         this.rig.browR.rotation.z = anger;
         this.rig.pupilL.scale.set(1, 1 + 0.16 * ch, 1);
+        if (B.neck) rot(B.neck, 0.34 * ch, 0, 0);
         if (B.jaw) rot(B.jaw, 0.22 + 0.52 * ch, 0, 0);
         if (ch > 0.72) {
           mov(B.head, Math.sin(time * 55) * 0.008 * ch, Math.cos(time * 61) * 0.008 * ch, 0);
@@ -585,9 +565,10 @@ export class WormActor {
       !(sim.charging && sim.charge > 0.06);
     const targetArrow = wantArrow ? 1 : 0;
     this.arrowScale += (targetArrow - this.arrowScale) * Math.min(1, stepDt * 14);
+    const arrowTop = bird === 'goose' ? 1.38 : 1.18;
     if (this.arrowScale > 0.03) {
       this.rig.arrowMarker.visible = true;
-      this.rig.arrowMarker.position.set(0, 1.24 + Math.sin(time * 5.4) * 0.08, 0);
+      this.rig.arrowMarker.position.set(0, arrowTop + Math.sin(time * 5.4) * 0.08, 0);
       this.rig.arrowMarker.rotation.y = time * 2.2;
       this.rig.arrowMarker.scale.setScalar(this.arrowScale);
     } else {
@@ -749,7 +730,11 @@ export class AimGuide {
     this.strikeGroup.visible = false;
 
     const padGeo = new THREE.BoxGeometry(0.68, 0.09, 0.68);
-    const padMat = toon(0xdba83e, { rim: 0.35, self: 0.15 });
+    const padMat = new THREE.MeshStandardMaterial({
+      color: 0xdba83e,
+      roughness: 0.25,
+      metalness: 0.85,
+    });
     const padMesh = new THREE.Mesh(padGeo, padMat);
     padMesh.position.y = 0.045;
 
@@ -810,10 +795,8 @@ export class AimGuide {
   }
 
   private syncTapGroundRing(sim: Sim, w: Worm, time: number): void {
-    const range = Math.min(TAP_MOVE_RANGE, sim.moveBudgetLeft);
     if (
       sim.moveStyle !== 'tap' ||
-      range <= 0.25 ||
       w.jetpack ||
       sim.weapon === 'airstrike' ||
       sim.charging
@@ -822,39 +805,48 @@ export class AimGuide {
     }
 
     let idx = 0;
-    const ringCount = 20;
-    this._quat.identity();
-    for (let i = 0; i < ringCount; i++) {
-      const ang = (i / ringCount) * Math.PI * 2 + time * 0.55;
-      const rx = w.x + Math.cos(ang) * range;
-      const rz = Math.sin(ang) * 0.62;
-      const sy = Math.max(sim.waterY + 0.08, sim.terrain.surfaceY(rx));
-      this._pos.set(rx, sy + 0.09, rz);
+    // 1) 脚下灵动翠绿行动光环（全岛不限距，不再画死板距离围栏）
+    const footSegs = 12;
+    const footR = 0.52 * (w.bodyScale || 1);
+    for (let i = 0; i < footSegs && idx < TAP_RING_SEGS; i++) {
+      const ang = (i / footSegs) * Math.PI * 2 + time * 1.4;
+      const rx = w.x + Math.cos(ang) * footR;
+      const rz = Math.sin(ang) * 0.44;
+      this._pos.set(rx, w.y + 0.06, rz);
       this._euler.set(0, -ang, 0);
       this._quat.setFromEuler(this._euler);
-      const isEdge = Math.abs(Math.cos(ang)) > 0.88;
-      this._scl.set(isEdge ? 0.24 : 0.19, isEdge ? 0.09 : 0.055, 0.09);
+      this._scl.set(0.14, 0.045, 0.065);
       this._m4.compose(this._pos, this._quat, this._scl);
       this.tapRingMesh.setMatrixAt(idx++, this._m4);
     }
 
-    // 若正朝点击落点翻滚，在目标点立起 4 枚脉冲光标
+    // 2) 若玩家已点击目标点正在狂奔，在目标地面立起醒目的 3D 脉冲导航落点光环！
     if (w.moveGoalX !== null) {
-      const gy = Math.max(sim.waterY + 0.1, sim.terrain.surfaceY(w.moveGoalX));
-      const pulse = 0.18 + 0.06 * Math.sin(time * 12);
-      for (let k = 0; k < 4 && idx < TAP_RING_SEGS; k++) {
-        const ka = (k * Math.PI) / 2 + time * 3.2;
-        this._pos.set(w.moveGoalX + Math.cos(ka) * pulse, gy + 0.14, Math.sin(ka) * pulse);
-        this._quat.identity();
-        this._scl.set(0.11, 0.08, 0.11);
+      const gy = Math.max(sim.waterY + 0.08, sim.terrain.surfaceY(w.moveGoalX));
+      const pulse = 0.34 + 0.08 * Math.sin(time * 10);
+      for (let k = 0; k < 8 && idx < TAP_RING_SEGS; k++) {
+        const ka = (k / 8) * Math.PI * 2 - time * 2.8;
+        this._pos.set(w.moveGoalX + Math.cos(ka) * pulse, gy + 0.11, Math.sin(ka) * pulse * 0.72);
+        this._euler.set(0, -ka, 0);
+        this._quat.setFromEuler(this._euler);
+        this._scl.set(0.14, 0.065, 0.08);
+        this._m4.compose(this._pos, this._quat, this._scl);
+        this.tapRingMesh.setMatrixAt(idx++, this._m4);
+      }
+      // 中央悬浮落点信标棱柱
+      if (idx < TAP_RING_SEGS) {
+        this._pos.set(w.moveGoalX, gy + 0.34 + Math.sin(time * 9) * 0.06, 0);
+        this._euler.set(0, time * 3.2, Math.PI / 4);
+        this._quat.setFromEuler(this._euler);
+        this._scl.set(0.15, 0.15, 0.15);
         this._m4.compose(this._pos, this._quat, this._scl);
         this.tapRingMesh.setMatrixAt(idx++, this._m4);
       }
     }
 
-    this.tapRingMat.color.setRGB(0.55, 1.32, 0.78);
+    this.tapRingMat.color.setRGB(0.52, 1.36, 0.82);
     this.tapRingMesh.count = idx;
-    this.tapRingMesh.visible = true;
+    this.tapRingMesh.visible = idx > 0;
     this.tapRingMesh.instanceMatrix.needsUpdate = true;
   }
 

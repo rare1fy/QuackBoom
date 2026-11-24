@@ -10,6 +10,7 @@ import {
 } from '../../core/worm/data';
 import {
   MOVE_TEXT,
+  MUTATOR_TEXT,
   RULE_TEXT,
   SPECIES_TEXT,
   TEAM_NAMES,
@@ -71,6 +72,8 @@ export interface HudActions {
   onSelectWeapon?: (w: WeaponId) => void;
   onCycleOption?: () => void;
   onToggleOverview?: () => void;
+  onReturnLobby?: () => void;
+  onOpenSlot?: () => void;
   onJump?: () => void;
   onBackflip?: () => void;
   onCycleSpecies?: () => void;
@@ -114,6 +117,7 @@ const STATIC_TEXT_KEYS = [
   'hud.team0',
   'hud.team1',
   'hud.spy',
+  'hud.home',
   'hud.lab.0',
   'hud.lab.1',
   'hud.lab.2',
@@ -182,6 +186,7 @@ export class WormHud {
   // 各控件屏幕坐标与热区半径
   private posTop = { x: 640, y: 52 };
   private posSpy = { x: 60, y: 52, r: 36 };
+  private posHome = { x: 144, y: 52, r: 34 };
   private posLab = { x: 56, y: 186, rowGap: 46 };
   private posJump = { x: 206, y: 640, r: 33 };
   private posFlip = { x: 206, y: 562, r: 33 };
@@ -200,6 +205,7 @@ export class WormHud {
   private crateBtnSp = new Spring(280, 18);
   private optSp = new Spring(300, 18);
   private spySp = new Spring(240, 18);
+  private homeSp = new Spring(280, 18);
   private rackSp = new Spring(260, 20);
   private labSps = [new Spring(320, 18), new Spring(320, 18), new Spring(320, 18)];
   private endBellSp = new Spring(300, 18);
@@ -220,10 +226,12 @@ export class WormHud {
   private _uiQuat = new THREE.Quaternion();
   private _uiScl = new THREE.Vector3();
 
-  // ② 左上角：3D 黄铜单筒望远镜钮
+  // ② 左上角：3D 黄铜单筒望远镜钮 + 3D 营地木屋返航钮
   private spyRig: THREE.Group;
   private spyExtend: THREE.Group;
   private spyHalo!: THREE.Mesh;
+  private homeRig: THREE.Group;
+  private homeCap: THREE.Group;
 
   // ③ 左下角：军工胶木摇杆 + 前跳/后空翻双弹簧踏板钮
   private stickRig: THREE.Group;
@@ -285,10 +293,14 @@ export class WormHud {
     this.windVane = new THREE.Group();
     this.buildTopInstrument();
 
-    // ---- ② 构建左上角 3D 黄铜单筒望远镜钮 + 实验室三联切换拨盘 ----
+    // ---- ② 构建左上角 3D 黄铜单筒望远镜钮 + 3D 营地返航钮 + 实验室三联切换拨盘 ----
     this.spyRig = uiGroup(L);
     this.spyExtend = new THREE.Group();
     this.buildSpyglassButton();
+
+    this.homeRig = uiGroup(L);
+    this.homeCap = new THREE.Group();
+    this.buildHomeButton();
 
     this.labRig = uiGroup(L);
     this.buildLabConsole();
@@ -828,7 +840,6 @@ export class WormHud {
       cellGroup.add(spinHolder);
 
       const pips: THREE.Mesh[] = [];
-      let emptyCover: THREE.Mesh | null = null;
       if (WEAPONS[id].ammo >= 0) {
         for (let p = 0; p < 5; p++) {
           const pip = solidPart(BRASS_BRIGHT, 6.2, 7.8, 4.6);
@@ -838,14 +849,14 @@ export class WormHud {
           pips.push(pip);
           cellGroup.add(pip);
         }
-        emptyCover = buildBlocks([
-          [0, 4, 62, 6.5, 8.5, 3.5, IRON_DARK],
-          [-24, 4, 5, 9, 9.2, 4.0, BRASS_DARK],
-          [24, 4, 5, 9, 9.2, 4.0, BRASS_DARK],
-        ]);
-        emptyCover.visible = false;
-        cellGroup.add(emptyCover);
       }
+      const emptyCover = buildBlocks([
+        [0, 4, 62, 6.5, 8.5, 3.5, IRON_DARK],
+        [-24, 4, 5, 9, 9.2, 4.0, BRASS_DARK],
+        [24, 4, 5, 9, 9.2, 4.0, BRASS_DARK],
+      ]);
+      emptyCover.visible = false;
+      cellGroup.add(emptyCover);
 
       this.rackRig.add(cellGroup);
       this.rackSlots.push({ id, cellGroup, spinHolder, pips, emptyCover, cx, cy });
@@ -862,6 +873,27 @@ export class WormHud {
     this.rackSelector = buildLampBlocks(selSpecs, 1.55);
     this.rackRig.add(this.rackSelector);
     this.rackRig.visible = false;
+  }
+
+  /** 左上角 3D 营地木屋返航钮（木屋斜顶浮雕 + 亮黄铜门扣，表面零文字） */
+  private buildHomeButton(): void {
+    this.homeRig.add(
+      buildBlocks([
+        ...crateBoxBlocks(52, 48, 12, { slats: 2, frameW: 4.2, cornerArm: 10 }),
+        [0, 0, 38, 34, 2.0, 3, WALNUT_DEEP],
+      ])
+    );
+    this.homeCap.position.set(0, 0, 5.8);
+    this.homeCap.add(
+      buildBlocks([
+        [0, -4, 22, 16, 0, 5, PINE_WARM],
+        [0, -7, 7, 10, 3.2, 3, BRASS_BRIGHT],
+        [0, 6, 30, 5.5, 1.5, 5.5, TEAM_RED],
+        [0, 11, 20, 5, 1.5, 5.5, TEAM_RED],
+        [0, 15, 10, 4, 1.8, 5.5, BRASS_BRIGHT],
+      ])
+    );
+    this.homeRig.add(this.homeCap);
   }
 
   /** 左上角实验室 3D 胡桃木镶黄铜三联拨钮盘（物种 / 走位 / 玩法，按钮表面零文字） */
@@ -1018,9 +1050,14 @@ export class WormHud {
       y: Math.min(Math.round(this.H - 100 * k), this.H - Math.round(42 * k) - 30),
     };
 
-    // 顶部中央仪表、左上望远镜钮与实验室三联拨钮盘
+    // 顶部中央仪表、左上望远镜钮、营地返航钮与左侧关卡/词条提示
     this.posTop = { x: Math.round(this.W / 2), y: Math.max(34, Math.round(52 * k)) };
-    this.posSpy = { x: Math.max(40, Math.round(60 * k)), y: Math.max(34, Math.round(52 * k)), r: Math.max(24, 34 * k) };
+    this.posSpy = { x: Math.max(38, Math.round(54 * k)), y: Math.max(34, Math.round(52 * k)), r: Math.max(24, 34 * k) };
+    this.posHome = {
+      x: this.posSpy.x + Math.max(62, Math.round(78 * k)),
+      y: this.posSpy.y,
+      r: Math.max(23, 32 * k),
+    };
     const labScale = k * 0.86;
     this.posLab = {
       x: Math.max(38, Math.round(54 * k)),
@@ -1133,8 +1170,8 @@ export class WormHud {
     const moveStyle = sim?.moveStyle ?? 'walk';
     const playRule = sim?.playRule ?? 'classic';
 
-    // 0. 左上实验室三联 3D 拨钮盘（点击立体钮帽或右侧文字均可实时热切换）
-    if (x >= this.posLab.x - 30 * this.k && x <= this.posLab.x + 158 * this.k) {
+    // 0. 左上实验室三联 3D 拨钮盘（单人闯关固定规则模式下自动关闭，乱斗/实验模式开启）
+    if (this.labRig.visible && x >= this.posLab.x - 30 * this.k && x <= this.posLab.x + 158 * this.k) {
       const rowYs = [
         this.posLab.y - this.posLab.rowGap,
         this.posLab.y,
@@ -1143,7 +1180,9 @@ export class WormHud {
       for (let i = 0; i < 3; i++) {
         if (Math.abs(y - rowYs[i]) <= this.posLab.rowGap * 0.48) {
           this.labSps[i].kick(14);
-          if (i === 0) this.actions.onCycleSpecies?.();
+          if (sim && sim.mutators.size > 0 && this.actions.onOpenSlot) {
+            this.actions.onOpenSlot();
+          } else if (i === 0) this.actions.onCycleSpecies?.();
           else if (i === 1) this.actions.onCycleMove?.();
           else this.actions.onCycleRule?.();
           return true;
@@ -1248,7 +1287,7 @@ export class WormHud {
       return true;
     }
 
-    // 7. 左上黄铜望远镜总览钮
+    // 7. 左上黄铜望远镜总览钮与营地返航钮
     if (this.hitCircle(x, y, this.posSpy)) {
       const prev = this.overviewOn;
       if (this.actions.onToggleOverview) {
@@ -1258,6 +1297,12 @@ export class WormHud {
         this.overviewOn = !prev;
       }
       this.spySp.kick(10);
+      return true;
+    }
+
+    if (this.homeRig.visible && this.hitCircle(x, y, this.posHome)) {
+      this.homeSp.kick(12);
+      this.actions.onReturnLobby?.();
       return true;
     }
 
@@ -1280,6 +1325,7 @@ export class WormHud {
   private setGroupsVisible(vis: boolean): void {
     this.topRig.visible = vis;
     this.spyRig.visible = vis;
+    this.homeRig.visible = vis && !!this.actions.onReturnLobby;
     this.labRig.visible = vis;
     this.stickRig.visible = vis;
     this.jumpRig.visible = vis;
@@ -1313,7 +1359,7 @@ export class WormHud {
     }
 
     const k = this.k;
-    const smallTxt = k < 0.72 ? 0.75 : 1;
+    const smallTxt = k < 0.78 ? 0.55 : 1;
 
     // ---- ① 同步顶部秒表 + 风向标 + 双队 8 根血柱 ----
     const timerSec = Math.max(0, Math.ceil(sim.turnTimer));
@@ -1366,7 +1412,7 @@ export class WormHud {
         const worm = teamWorms[slot];
         const target =
           worm && worm.alive
-            ? sim.playRule === 'smash'
+            ? sim.isRoastMode()
               ? Math.max(0.18, 1 - Math.min(0.82, worm.smashPct / 240))
               : Math.max(0.05, Math.min(1, worm.hp / Math.max(1, worm.maxHp)))
             : 0;
@@ -1374,10 +1420,16 @@ export class WormHud {
         const hRatio = gauge.shownHp;
         const aliveShow = hRatio > 0.015;
         const fullH = 33;
-        const curH = aliveShow ? Math.max(1.2, fullH * hRatio) : 0.0001;
-        const baseBottom = -10.5;
-        this._uiPos.set(gauge.tx, aliveShow ? baseBottom + curH / 2 : -400, 3.4);
-        this._uiScl.set(1, curH, 1);
+        if (aliveShow) {
+          const curH = Math.max(1.2, fullH * hRatio);
+          const baseBottom = -10.5;
+          this._uiPos.set(gauge.tx, baseBottom + curH / 2, 3.4);
+          this._uiScl.set(1, curH, 1);
+        } else {
+          // 空余或阵亡槽位三轴归零缩放，透视相机下彻底零面积不可见！
+          this._uiPos.set(gauge.tx, 0, 0);
+          this._uiScl.set(0, 0, 0);
+        }
         this._uiM4.compose(this._uiPos, this._uiQuat, this._uiScl);
         this.tubesMesh.setMatrixAt(gauge.idx, this._uiM4);
 
@@ -1398,7 +1450,7 @@ export class WormHud {
       text: `${timerSec}`,
       x: this.posTop.x + jitterX,
       y: this.posTop.y - 5 * k,
-      pixScale: k >= 0.8 ? 1.5 : 1,
+      pixScale: k >= 0.8 ? 1.5 : smallTxt,
       color: urgent ? TXT_DANGER : TXT_CREAM,
       align: 'center',
     });
@@ -1435,41 +1487,117 @@ export class WormHud {
     if (this.spyHalo.visible) {
       this.spyHalo.scale.setScalar(1 + Math.sin(time * 5) * 0.05);
     }
+    const spyCapY = this.posSpy.y + Math.round(28 * k) + (smallTxt < 1 ? 9 : 12);
     label(L, 'hud.spy', {
       text: this.overviewOn ? '返回近景' : '全岛总览',
       x: this.posSpy.x,
-      y: this.posSpy.y + Math.round(28 * k) + 12,
+      y: spyCapY,
       pixScale: smallTxt,
       color: this.overviewOn ? TXT_BRASS : TXT_MUTED,
       align: 'center',
     });
 
-    const labScale = k * 0.86;
-    mount(L, this.labRig, this.posLab.x, this.posLab.y, labScale);
-    const labTexts = [
-      `物种·${SPECIES_TEXT[sim.species]?.name ?? sim.species}`,
-      `走位·${MOVE_TEXT[sim.moveStyle]?.name ?? sim.moveStyle}`,
-      `玩法·${RULE_TEXT[sim.playRule]?.name ?? sim.playRule}`,
-    ];
-    const labCols = [TXT_CREAM, '#8ef7b0', TXT_BRASS];
-    const labTextX = this.posLab.x + Math.round(28 * labScale) + 8;
-    for (let i = 0; i < 3; i++) {
-      const dep = Math.max(0, Math.min(1.2, this.labSps[i].step(0, dt)));
-      this.labCaps[i].position.z = 6.5 - dep * 4.2;
-      const ry =
-        i === 0
-          ? this.posLab.y - this.posLab.rowGap
-          : i === 1
-            ? this.posLab.y
-            : this.posLab.y + this.posLab.rowGap;
-      label(L, `hud.lab.${i}`, {
-        text: labTexts[i],
-        x: labTextX,
-        y: ry,
+    if (this.actions.onReturnLobby) {
+      this.homeRig.visible = true;
+      const hDep = Math.max(0, Math.min(1.2, this.homeSp.step(0, dt)));
+      mount(L, this.homeRig, this.posHome.x, this.posHome.y, k * 0.88);
+      this.homeCap.position.z = 5.8 - hDep * 3.8;
+      label(L, 'hud.home', {
+        text: '回营地',
+        x: this.posHome.x,
+        y: spyCapY,
         pixScale: smallTxt,
-        color: labCols[i],
+        color: TXT_CREAM,
+        align: 'center',
+      });
+    } else {
+      this.homeRig.visible = false;
+      L.text.hide('hud.home');
+    }
+
+    if (sim.stage) {
+      // 单人主线闯关：规则完全按关卡手工固定，收起拨盘，清爽显示当前关号与战术提示！
+      this.labRig.visible = false;
+      const stX = Math.max(12, this.posSpy.x - Math.round(24 * k));
+      const stY = spyCapY + (smallTxt < 1 ? 15 : 22);
+      label(L, 'hud.lab.0', {
+        text: `第${sim.stage.id}关 · ${sim.stage.name}`,
+        x: stX,
+        y: stY,
+        pixScale: smallTxt,
+        color: TXT_BRASS,
         align: 'left',
       });
+      if (sim.stage.fixedMutators.length > 0) {
+        const mInfo = MUTATOR_TEXT[sim.stage.fixedMutators[0]];
+        label(L, 'hud.lab.1', {
+          text: `关卡机制：${mInfo.name}`,
+          x: stX,
+          y: stY + (smallTxt < 1 ? 13 : 20),
+          pixScale: smallTxt,
+          color: '#8ef7b0',
+          align: 'left',
+        });
+      } else {
+        L.text.hide('hud.lab.1');
+      }
+      L.text.hide('hud.lab.2');
+    } else if (sim.mutators.size > 0) {
+      // 娱乐老虎机乱斗场：展示本局摇出的 3 个奇葩叠加词条，点击左侧拨钮随时重摇老虎机！
+      this.labRig.visible = true;
+      const labScale = k * 0.86;
+      mount(L, this.labRig, this.posLab.x, this.posLab.y, labScale);
+      const mutArr = [...sim.mutators];
+      const labCols = ['#ffe268', '#8ef7b0', TXT_BLUE];
+      const labTextX = this.posLab.x + Math.round(28 * labScale) + 8;
+      for (let i = 0; i < 3; i++) {
+        const dep = Math.max(0, Math.min(1.2, this.labSps[i].step(0, dt)));
+        this.labCaps[i].position.z = 6.5 - dep * 4.2;
+        const ry =
+          i === 0
+            ? this.posLab.y - this.posLab.rowGap
+            : i === 1
+              ? this.posLab.y
+              : this.posLab.y + this.posLab.rowGap;
+        const mid = mutArr[i];
+        label(L, `hud.lab.${i}`, {
+          text: mid ? `词条·${MUTATOR_TEXT[mid].name}` : '点击重摇词条',
+          x: labTextX,
+          y: ry,
+          pixScale: smallTxt,
+          color: labCols[i],
+          align: 'left',
+        });
+      }
+    } else {
+      this.labRig.visible = true;
+      const labScale = k * 0.86;
+      mount(L, this.labRig, this.posLab.x, this.posLab.y, labScale);
+      const labTexts = [
+        `阵营·${SPECIES_TEXT[sim.species]?.name ?? sim.species}`,
+        `走位·${MOVE_TEXT[sim.moveStyle]?.name ?? sim.moveStyle}`,
+        `规则·${RULE_TEXT[sim.playRule]?.name ?? sim.playRule}`,
+      ];
+      const labCols = [TXT_CREAM, '#8ef7b0', TXT_BRASS];
+      const labTextX = this.posLab.x + Math.round(28 * labScale) + 8;
+      for (let i = 0; i < 3; i++) {
+        const dep = Math.max(0, Math.min(1.2, this.labSps[i].step(0, dt)));
+        this.labCaps[i].position.z = 6.5 - dep * 4.2;
+        const ry =
+          i === 0
+            ? this.posLab.y - this.posLab.rowGap
+            : i === 1
+              ? this.posLab.y
+              : this.posLab.y + this.posLab.rowGap;
+        label(L, `hud.lab.${i}`, {
+          text: labTexts[i],
+          x: labTextX,
+          y: ry,
+          pixScale: smallTxt,
+          color: labCols[i],
+          align: 'left',
+        });
+      }
     }
 
     // ---- ③ 同步左下角走位控件（随 moveStyle 自适应切换；远景总览时自动收起以完整露出左侧礁岛并省 8 Draw Calls） ----
@@ -1737,18 +1865,19 @@ export class WormHud {
 
         for (const slot of this.rackSlots) {
           const selected = slot.id === curWeapon;
+          const usable = sim.canUse(sim.activeTeam, slot.id);
           const left = sim.ammoLeft(sim.activeTeam, slot.id);
           const infinite = WEAPONS[slot.id].ammo < 0 || left < 0;
-          const depleted = !infinite && left <= 0;
+          const unavailable = !usable || (!infinite && left <= 0);
 
-          slot.cellGroup.position.z = selected ? 12 : depleted ? 1.5 : 5;
+          slot.cellGroup.position.z = selected ? 12 : unavailable ? 1.5 : 5;
           slot.spinHolder.rotation.y = time * (selected ? 1.65 : 0.72) + WEAPON_IDS.indexOf(slot.id) * 0.6;
           slot.spinHolder.rotation.x = selected ? 0.16 : 0.06;
-          slot.spinHolder.scale.setScalar(selected ? 1.12 : depleted ? 0.84 : 0.96);
+          slot.spinHolder.scale.setScalar(selected ? 1.12 : unavailable ? 0.8 : 0.96);
 
-          if (slot.emptyCover) slot.emptyCover.visible = depleted;
+          if (slot.emptyCover) slot.emptyCover.visible = unavailable;
           for (let p = 0; p < slot.pips.length; p++) {
-            slot.pips[p].visible = !infinite && p < left;
+            slot.pips[p].visible = usable && !infinite && p < left;
           }
 
           if (selected) {
@@ -1839,11 +1968,11 @@ export class WormHud {
   private drawWormTags(sim: Sim, k: number): void {
     const L = this.L;
     const placed: Array<{ x: number; y: number }> = [];
-    const tagScale = this.overviewOn || k < 0.72 ? 0.75 : 1;
+    const tagScale = this.overviewOn || k < 0.78 ? 0.55 : 1;
     const cssMul = Math.max(1, Math.round(tagScale * L.dpr)) / Math.max(1, L.dpr);
-    const lineGap = Math.max(18, Math.ceil(18 * cssMul));
+    const lineGap = Math.max(10, Math.ceil(18 * cssMul));
     const topHudHalfW = Math.max(155, Math.round(205 * k));
-    const topHudSafeY = this.posTop.y + Math.round(42 * k) + (this.overviewOn ? 32 : 32 + lineGap);
+    const topHudSafeY = this.posTop.y + Math.round(42 * k) + (this.overviewOn ? 22 : 22 + lineGap);
 
     for (let i = 0; i < MAX_WORMS_UI; i++) {
       const w = sim.worms[i];
@@ -1853,7 +1982,9 @@ export class WormHud {
         continue;
       }
       const isAct = w.id === sim.activeId && sim.phase !== 'over';
-      const headWorldY = w.y + (this.overviewOn ? (isAct ? 1.55 : 1.18) : isAct ? 2.02 : 1.48);
+      const bSc = w.bodyScale || 1;
+      const headWorldY =
+        w.y + (this.overviewOn ? (isAct ? 1.55 : 1.18) : isAct ? 2.02 : 1.48) * bSc;
       const p = worldToUi(V3(w.x, headWorldY, 0));
       if (p.z >= 1 || p.x < 10 || p.x > this.W - 10 || p.y < -12 || p.y > this.H - 12) {
         L.text.hide(`worm.name.${i}`);
@@ -1868,7 +1999,10 @@ export class WormHud {
         py = topHudSafeY;
       }
       const leftLabMaxX = this.posLab.x + Math.round(192 * k);
-      const leftLabSafeY = this.posLab.y + this.posLab.rowGap + (this.overviewOn ? 24 : 24 + lineGap);
+      const stageBottomY = this.posSpy.y + Math.round(28 * k) + (k < 0.78 ? 37 : 54);
+      const leftLabSafeY = sim.stage
+        ? stageBottomY + (this.overviewOn ? 16 : 16 + lineGap)
+        : this.posLab.y + this.posLab.rowGap + (this.overviewOn ? 24 : 24 + lineGap);
       if (px < leftLabMaxX && py < leftLabSafeY) {
         py = leftLabSafeY;
       }
@@ -1884,7 +2018,7 @@ export class WormHud {
 
       const teamColor = w.team === 0 ? TXT_RED : TXT_BLUE;
       const fade = isAct && sim.charging ? 0.55 : isAct ? 1.0 : 0.88;
-      const isSmash = sim.playRule === 'smash';
+      const isSmash = sim.isRoastMode();
       const statStr = isSmash ? `${Math.round(w.smashPct)}%` : `${Math.max(0, Math.ceil(w.hp))}`;
       const statCol = isSmash
         ? w.smashPct >= 130
@@ -1945,6 +2079,7 @@ export class WormHud {
     for (const g of [
       this.topRig,
       this.spyRig,
+      this.homeRig,
       this.labRig,
       this.stickRig,
       this.jumpRig,

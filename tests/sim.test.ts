@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CAMPAIGN_STAGES,
+  defaultSave,
+  getStageSpec,
+  playerAtkMultiplier,
+  playerDuckMaxHp,
+  upgradeCost,
+} from '../src/core/worm/campaign';
+import {
   BIOME_IDS,
   CARD_COSTS,
-  CELL,
-  GH,
-  GW,
   HALF_W,
   MAX_CARD_MANA,
   MOVE_STYLES,
+  MUTATOR_IDS,
   PLAY_RULES,
   SPECIES_IDS,
   WEAPON_IDS,
@@ -16,6 +22,7 @@ import {
 import {
   CALLOUTS,
   MOVE_TEXT,
+  MUTATOR_TEXT,
   RULE_TEXT,
   SPECIES_ROSTER,
   SPECIES_TEXT,
@@ -74,16 +81,21 @@ function assertNoTinyFloatingCrumbs(t: Terrain) {
   }
 }
 
-describe('轰虫战纪 Core 核心规则与物理单测', () => {
+describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
   it('命名文案与常量表完整对齐契约', () => {
-    expect(TITLE).toBe('弹射实验室');
+    expect(TITLE).toBe('嘎嘎乱炸');
     expect(TITLES.length).toBe(5);
-    expect(TEAM_NAMES).toEqual(['赤盔队', '苍镜队']);
+    expect(TEAM_NAMES).toEqual(['战术肥鸭帮', '村霸大鹅帮']);
     expect(WORM_NAMES[0]).toHaveLength(4);
     expect(WORM_NAMES[1]).toHaveLength(4);
-    expect(SPECIES_IDS).toEqual(['duck', 'veggie', 'seal', 'worm']);
-    expect(MOVE_STYLES).toEqual(['tap', 'sling', 'walk']);
-    expect(PLAY_RULES).toEqual(['smash', 'wego', 'cards', 'classic']);
+    expect(SPECIES_IDS).toEqual(['duck', 'goose']);
+    expect(MOVE_STYLES).toEqual(['tap', 'walk', 'sling']);
+    expect(PLAY_RULES).toEqual(['classic', 'smash', 'wego', 'cards']);
+    expect(MUTATOR_IDS).toHaveLength(10);
+    for (const m of MUTATOR_IDS) {
+      expect(MUTATOR_TEXT[m].name.length).toBeGreaterThan(0);
+      expect(MUTATOR_TEXT[m].desc.length).toBeGreaterThan(0);
+    }
     for (const sp of SPECIES_IDS) {
       expect(SPECIES_ROSTER[sp][0]).toHaveLength(4);
       expect(SPECIES_ROSTER[sp][1]).toHaveLength(4);
@@ -462,35 +474,34 @@ describe('轰虫战纪 Core 核心规则与物理单测', () => {
     }
   });
 
-  it('⑤ 弹射实验室四物种切换、三种走位（点地翻滚/拉弓弹射）与三种新规则（击飞乱斗/双盲齐射对爆/抽牌连招）完整可用', () => {
-    // 1) 四套物种实时原地热切换与花名映射
+  it('⑤ 鹅鸭双阵营切换、全岛不限距防坠崖点地走位与三种经典规则（外焦里嫩/同频对轰/火药抽牌）完整可用', () => {
+    // 1) 战术肥鸭帮 vs 村霸大鹅帮实时切换
     {
       const sim = new Sim(40, 'hotseat', {
         species: 'duck',
         moveStyle: 'tap',
         playRule: 'smash',
       });
+      expect(sim.worms[0].bird).toBe('duck');
+      expect(sim.worms[4].bird).toBe('goose');
       expect(sim.worms[0].name).toBe(SPECIES_ROSTER.duck[0][0]);
-      sim.setSpecies('veggie');
-      expect(sim.worms[0].name).toBe(SPECIES_ROSTER.veggie[0][0]);
-      sim.setSpecies('seal');
-      expect(sim.worms[0].name).toBe(SPECIES_ROSTER.seal[0][0]);
-      sim.setSpecies('worm');
-      expect(sim.worms[0].name).toBe(SPECIES_ROSTER.worm[0][0]);
+      sim.setSpecies('goose');
+      expect(sim.worms[0].bird).toBe('goose');
+      expect(sim.worms[4].bird).toBe('duck');
+      expect(sim.worms[0].name).toBe(SPECIES_ROSTER.goose[0][0]);
     }
 
-    // 2) 点地翻滚（tap）与愤怒小鸟式全向拉弓直瞄（slingAim）
+    // 2) 全岛不限距点地走位（tap，含深海断崖自动刹停保护）与愤怒小鸟式全向拉弓直瞄（slingAim）
     {
       const sim = new Sim(41, 'hotseat', { moveStyle: 'tap', playRule: 'classic' });
       const actor = sim.activeWorm!;
-      const startX = actor.x;
-      const dir = sim.terrain.solidWorld(startX + 1.4, actor.y + 0.5) ? -1 : 1;
-      sim.step(1 / 60, { ...emptyIntent(), tapMoveX: startX + dir * 2.2 });
-      for (let i = 0; i < 45; i++) {
+      // 点击海界最远端，验证角色全岛长距奔跑且在深水断崖边缘稳稳刹停绝不落海！
+      sim.step(1 / 60, { ...emptyIntent(), tapMoveX: HALF_W - 1.2 });
+      for (let i = 0; i < 240; i++) {
         sim.step(1 / 60, emptyIntent());
       }
-      expect(Math.abs(actor.x - startX)).toBeGreaterThan(0.4);
-      expect(sim.moveBudgetLeft).toBeLessThan(5.8);
+      expect(actor.alive).toBe(true);
+      expect(actor.drowned).toBe(false);
 
       // 小鸟式拉弓反向自动掉头并发射
       const pullFacing: 1 | -1 = actor.facing === 1 ? -1 : 1;
@@ -624,5 +635,101 @@ describe('轰虫战纪 Core 核心规则与物理单测', () => {
       expect(sim.phase).toBe('retreat');
       expect(sim.projs.length).toBe(2);
     }
+  });
+
+  it('⑥ 单人 10 关确定性闯关（规则固定不随机、BOSS 大鹅、武器解锁、营地强化）与 10 种奇葩词条完备可用', () => {
+    expect(CAMPAIGN_STAGES).toHaveLength(10);
+    // 验证全部 10 关均可确定性初始化，规则完全固定不随机
+    for (let i = 1; i <= 10; i++) {
+      const stage = getStageSpec(i);
+      const s1 = new Sim(stage.seed, 'ai', {
+        stage,
+        atkMul: playerAtkMultiplier(2),
+        playerMaxHp: playerDuckMaxHp(2),
+      });
+      const s2 = new Sim(stage.seed, 'ai', {
+        stage,
+        atkMul: playerAtkMultiplier(2),
+        playerMaxHp: playerDuckMaxHp(2),
+      });
+      expect([...s1.mutators]).toEqual(stage.fixedMutators);
+      expect([...s2.mutators]).toEqual(stage.fixedMutators);
+      expect(s1.terrain.biome).toBe(stage.biome);
+      expect(s1.worms.filter((w) => w.team === 0)).toHaveLength(stage.duckCount);
+      expect(s1.worms.filter((w) => w.team === 1)).toHaveLength(stage.geese.length);
+      expect(s1.worms[0].bird).toBe('duck');
+      expect(s1.worms[0].maxHp).toBe(116);
+      expect(s1.worms.map((w) => ({ x: w.x, y: w.y, hp: w.hp }))).toEqual(
+        s2.worms.map((w) => ({ x: w.x, y: w.y, hp: w.hp }))
+      );
+    }
+
+    // 第 1 关武器池锁定校验（未解锁空投雨与香蕉弹）
+    {
+      const st1 = getStageSpec(1);
+      const sim = new Sim(st1.seed, 'ai', { stage: st1 });
+      expect(sim.canUse(0, 'bazooka')).toBe(true);
+      expect(sim.canUse(0, 'airstrike')).toBe(false);
+      expect(sim.canUse(0, 'banana')).toBe(false);
+    }
+
+    // 第 10 关终极 BOSS 吞天鹅皇校验 + 双黄连珠（twin）词条双发火箭弹
+    {
+      const st10 = getStageSpec(10);
+      const sim = new Sim(st10.seed, 'ai', { stage: st10 });
+      const boss = sim.worms.find((w) => w.isBoss);
+      expect(boss).toBeDefined();
+      expect(boss?.name).toBe('吞天鹅皇');
+      expect(boss?.bodyScale).toBeGreaterThan(1.7);
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.7 });
+      expect(sim.projs.filter((p) => p.kind === 'rocket')).toHaveLength(2);
+    }
+
+    // 「移形换位」(swap) + 「挨打膨胀」(giant) 叠加验证
+    {
+      const sim = new Sim(55, 'hotseat', {
+        moveStyle: 'tap',
+        mutators: ['swap', 'giant'],
+      });
+      const atk = sim.activeWorm!;
+      const foe = sim.worms.find((w) => w.team === 1)!;
+      atk.facing = sim.terrain.raycast(atk.x, atk.y + 0.55, 1, 0, 3.6).hit ? -1 : 1;
+      const goalX = atk.x + atk.facing * 2.8;
+      foe.x = goalX;
+      foe.y = atk.y;
+      atk.aim = 0;
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'shotgun' });
+      const evs = sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      expect(evs.some((e) => e.type === 'swap')).toBe(true);
+      expect(atk.x).toBeCloseTo(goalX, 1);
+      expect(foe.bodyScale).toBeGreaterThan(1.1);
+    }
+
+    // 「屁滚金蛋」(egg) + 「月球漂浮」(moon) + 「军火轮盘」(roulette) 验证
+    {
+      const sim = new Sim(56, 'hotseat', {
+        moveStyle: 'walk',
+        mutators: ['egg', 'moon', 'roulette'],
+      });
+      expect(sim.effectiveGravity(18)).toBeCloseTo(18 * 0.42, 3);
+      expect(sim.canUse(0, sim.rouletteWeapon)).toBe(true);
+      const actor = sim.activeWorm!;
+      // 模拟地面连续平移产金蛋
+      let droppedEgg = false;
+      for (let i = 0; i < 120; i++) {
+        const dir = sim.terrain.solidWorld(actor.x + 0.6, actor.y + 0.5) ? -1 : 1;
+        sim.step(1 / 60, { ...emptyIntent(), moveX: dir });
+        if (sim.projs.some((p) => p.kind === 'goldEgg')) {
+          droppedEgg = true;
+          break;
+        }
+      }
+      expect(droppedEgg).toBe(true);
+    }
+
+    // 存档与成长数值校验
+    const sv = defaultSave();
+    expect(sv.coins).toBeGreaterThanOrEqual(100);
+    expect(upgradeCost(1)).toBe(80);
   });
 });

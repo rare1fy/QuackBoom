@@ -53,10 +53,10 @@ export class Terrain {
   scorch: Float32Array;
   version: number;
 
-  constructor(seed: number) {
+  constructor(seed: number, forcedBiome?: BiomeId) {
     this.seed = seed | 0;
     const s = Math.abs(Math.trunc(seed));
-    this.biome = BIOME_IDS[s % 3];
+    this.biome = forcedBiome ?? BIOME_IDS[s % 3];
     this.archetype = ((Math.floor(s / 3) + s) % 3) as 0 | 1 | 2;
     this.cells = new Uint8Array(GW * GH);
     this.sdf = new Float32Array(FNX * FNY);

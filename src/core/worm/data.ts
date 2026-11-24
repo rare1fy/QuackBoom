@@ -1,4 +1,4 @@
-// 核心数值与武器规格表（纯数据，无渲染依赖）
+// 《嘎嘎乱炸》核心数值、武器规格与奇葩词条规格表（纯数据，无渲染依赖）
 
 export const CELL = 0.35,
   GW = 160,
@@ -143,22 +143,45 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
 };
 
 export type BiomeId = 'meadow' | 'rust' | 'magma';
-
 export const BIOME_IDS: BiomeId[] = ['meadow', 'rust', 'magma'];
 
-/** 实验室可切换的 4 套贱萌主角物种 */
-export type SpeciesId = 'duck' | 'veggie' | 'seal' | 'worm';
-export const SPECIES_IDS: SpeciesId[] = ['duck', 'veggie', 'seal', 'worm'];
+/** 角色禽种：肥鸭 vs 大鹅（兼容旧测试名） */
+export type BirdKind = 'duck' | 'goose';
+export type SpeciesId = 'duck' | 'goose' | 'veggie' | 'seal' | 'worm';
+export const SPECIES_IDS: SpeciesId[] = ['duck', 'goose'];
 
-/** 实验室可切换的 3 种移动端走位形式 */
-export type MoveStyle = 'tap' | 'sling' | 'walk';
-export const MOVE_STYLES: MoveStyle[] = ['tap', 'sling', 'walk'];
+export type MoveStyle = 'tap' | 'walk' | 'sling';
+export const MOVE_STYLES: MoveStyle[] = ['tap', 'walk', 'sling'];
 
-/** 实验室可切换的 4 种核心对局玩法 */
-export type PlayRule = 'smash' | 'wego' | 'cards' | 'classic';
-export const PLAY_RULES: PlayRule[] = ['smash', 'wego', 'cards', 'classic'];
+export type PlayRule = 'classic' | 'smash' | 'wego' | 'cards';
+export const PLAY_RULES: PlayRule[] = ['classic', 'smash', 'wego', 'cards'];
 
-/** 抽牌连招模式（cards）每回合火药费上限与单卡费用 */
+/** 10 种正交可叠加的玩法词条（单人关卡按关固定配置不随机；娱乐乱斗场由 3D 拉杆老虎机随机摇 3 个组合） */
+export type MutatorId =
+  | 'roast'
+  | 'swap'
+  | 'egg'
+  | 'wego'
+  | 'moon'
+  | 'boomerang'
+  | 'twin'
+  | 'giant'
+  | 'roulette'
+  | 'sky_drop';
+
+export const MUTATOR_IDS: MutatorId[] = [
+  'roast',
+  'swap',
+  'egg',
+  'wego',
+  'moon',
+  'boomerang',
+  'twin',
+  'giant',
+  'roulette',
+  'sky_drop',
+];
+
 export const MAX_CARD_MANA = 3;
 export const CARD_COSTS: Record<WeaponId, number> = {
   jetpack: 1,
@@ -171,7 +194,8 @@ export const CARD_COSTS: Record<WeaponId, number> = {
   dynamite: 2,
 };
 
-export const TAP_MOVE_RANGE = 5.8;
+/** 兼容旧单测常量；正式玩法下点击走位不限距离 */
+export const TAP_MOVE_RANGE = 999;
 
 export const WIND_ACCEL = 9.0;
 
@@ -182,5 +206,5 @@ export const SIM_CFG = {
   gravity: 18,
   blastScale: 1,
   suddenRound: 8,
-  aiSkill: 0.84,
+  aiSkill: 0.82,
 };

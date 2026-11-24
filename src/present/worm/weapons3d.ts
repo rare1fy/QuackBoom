@@ -2,7 +2,7 @@
 // 同时适配虫子手持挂点（原点在握把，+X 为前方朝向，+Y 向上）与 UI 军火箱微缩展示（原点居中，尺寸归一化至约 1.0 单位）。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { toon } from '../look/toon';
+import { getSharedPbrMat, inferPbrFromColor } from '../look/pbr';
 import type { WeaponId } from '../../core/worm/data';
 import type { ProjKind } from '../../core/worm/sim';
 
@@ -10,8 +10,8 @@ import type { ProjKind } from '../../core/worm/sim';
 type Part = [x: number, y: number, z: number, w: number, h: number, d: number, color: number, glow?: boolean];
 
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
-// 六面微色阶（+X, -X, +Y顶亮, -Y底暗, +Z前明, -Z后稳），让同色相邻零件与转折面在任何光线下都棱角分明
-const FACE_SHADE = [0.92, 0.84, 1.08, 0.66, 1.0, 0.86];
+// 六面微色阶（+X, -X, +Y顶亮, -Y底暗, +Z前明, -Z后稳），配合 PBR 法线受光与金属反射更具军工体积感
+const FACE_SHADE = [0.95, 0.88, 1.05, 0.74, 1.0, 0.9];
 
 let worldSolidMat: THREE.Material | null = null;
 let uiSolidMat: THREE.Material | null = null;
@@ -20,12 +20,12 @@ let sharedGlowMat: THREE.Material | null = null;
 function getSolidMat(ui: boolean): THREE.Material {
   if (ui) {
     if (!uiSolidMat) {
-      uiSolidMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+      uiSolidMat = getSharedPbrMat({ envMapIntensity: 1.15, rimStrength: 0.16 });
     }
     return uiSolidMat;
   }
   if (!worldSolidMat) {
-    worldSolidMat = toon(0xffffff, { vertexColors: true, rim: 0.32, self: 0.1 });
+    worldSolidMat = getSharedPbrMat({ envMapIntensity: 1.22, rimStrength: 0.24 });
   }
   return worldSolidMat;
 }
@@ -110,6 +110,8 @@ function compileParts(parts: Part[], norm: { centerAndNormalize: boolean; tiltZ?
 
     const count = g.attributes.position.count;
     const rgb = new Float32Array(count * 3);
+    const pbr = new Float32Array(count * 2);
+    const [rough, metal] = inferPbrFromColor(hex);
     for (let f = 0; f < 6; f++) {
       const shade = isGlow ? 1.45 : FACE_SHADE[f];
       col.setHex(hex).multiplyScalar(shade);
@@ -118,9 +120,15 @@ function compileParts(parts: Part[], norm: { centerAndNormalize: boolean; tiltZ?
         rgb[idx] = col.r;
         rgb[idx + 1] = col.g;
         rgb[idx + 2] = col.b;
+        const pIdx = (f * 6 + v) * 2;
+        pbr[pIdx] = rough;
+        pbr[pIdx + 1] = metal;
       }
     }
     g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+    if (!isGlow) {
+      g.setAttribute('aPbr', new THREE.BufferAttribute(pbr, 2));
+    }
     if (isGlow) glowGeos.push(g);
     else solidGeos.push(g);
   }
@@ -443,6 +451,16 @@ function projParts(kind: ProjKind): Part[] {
         [0.06, 0.43, 0.08, 0.055, 0.055, 0.055, P.flameYellow, true],
       ];
     }
+    case 'goldEgg':
+      // 24K 纯金弹跳炸蛋（高光亮金蛋壳 + 赤红腰带 + 顶部冒火引信）
+      return [
+        [0, 0.0, 0, 0.22, 0.28, 0.22, P.brassBright],
+        [0, 0.02, 0, 0.26, 0.20, 0.20, P.brassBright],
+        [0, 0.02, 0, 0.20, 0.20, 0.26, P.brassBright],
+        [0, 0.14, 0, 0.15, 0.08, 0.15, P.brass],
+        [0, 0.01, 0, 0.27, 0.045, 0.27, P.red],
+        [0, 0.20, 0, 0.07, 0.06, 0.07, P.flameYellow, true],
+      ];
     case 'missile':
     default:
       // 空袭红白相间航弹：弹头朝 +X，黑铁大十字尾翼 + 亮焰尾喷

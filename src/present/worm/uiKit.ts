@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { UiLayer } from '../ui3d/layer';
 import type { TextSpec } from '../ui3d/pixfont';
+import { getSharedPbrMat, inferPbrFromColor } from '../look/pbr';
 
 // ---- 军火木箱木色系 ----
 export const WALNUT_DEEP = 0x26160c;   // 深胡桃暗槽底
@@ -70,23 +71,30 @@ const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
 UNIT_BOX.deleteAttribute('uv');
 UNIT_BOX.userData.shared = true;
 
-/** 受 UiLayer 三点灯光（半球光 + 暖主光 + 冷补光）真实照亮的 Lambert 顶点色材质 */
-export const UI_LAMBERT = new THREE.MeshLambertMaterial({ vertexColors: true });
-UI_LAMBERT.userData.shared = true;
+/** 受 UiLayer 三点灯光与 PMREM 环境贴图真实照亮的 PBR 顶点色材质（自动区分黄铜高光、胡桃木与黑铁胶木质感） */
+export const UI_LAMBERT = getSharedPbrMat({ envMapIntensity: 0.48, rimStrength: 0.1 });
 
 /** 自发光顶点色共享材质（将多个发光灯条/液柱高光合并为 1 次 Draw Call） */
 export const UI_LAMP_VC = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
 UI_LAMP_VC.userData.shared = true;
 
-const solidMatCache = new Map<string, THREE.MeshLambertMaterial>();
+const solidMatCache = new Map<string, THREE.MeshStandardMaterial>();
 const lampMatCache = new Map<string, THREE.MeshBasicMaterial>();
 
-/** 获取共享单色 Lambert 材质（适合需要动态开关或独立运动的金属/木制件） */
-export function matSolid(color: number, emissive = 0x000000, emissiveIntensity = 0): THREE.MeshLambertMaterial {
+/** 获取共享单色 PBR 材质（适合需要动态开关或独立运动的金属/木制件） */
+export function matSolid(color: number, emissive = 0x000000, emissiveIntensity = 0): THREE.MeshStandardMaterial {
   const key = `${color}|${emissive}|${emissiveIntensity.toFixed(2)}`;
   let m = solidMatCache.get(key);
   if (!m) {
-    m = new THREE.MeshLambertMaterial({ color, emissive, emissiveIntensity });
+    const [roughness, metalness] = inferPbrFromColor(color);
+    m = new THREE.MeshStandardMaterial({
+      color,
+      emissive,
+      emissiveIntensity,
+      roughness,
+      metalness,
+      envMapIntensity: 0.52,
+    });
     m.userData.shared = true;
     solidMatCache.set(key, m);
   }
@@ -117,16 +125,22 @@ function makeBoxGeo([x, y, w, h, z, d, color]: BoxSpec): THREE.BufferGeometry {
   g.translate(x, y, z);
   const col = new THREE.Color();
   const rgb = new Float32Array(36 * 3);
+  const pbr = new Float32Array(36 * 2);
+  const [rough, metal] = inferPbrFromColor(color);
   let ptr = 0;
+  let mPtr = 0;
   for (let f = 0; f < 6; f++) {
     col.setHex(color).multiplyScalar(FACE_SHADE[f]);
     for (let v = 0; v < 6; v++) {
       rgb[ptr++] = col.r;
       rgb[ptr++] = col.g;
       rgb[ptr++] = col.b;
+      pbr[mPtr++] = rough;
+      pbr[mPtr++] = metal;
     }
   }
   g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+  g.setAttribute('aPbr', new THREE.BufferAttribute(pbr, 2));
   return g;
 }
 
@@ -143,6 +157,8 @@ function makeOctGeo(s: OctSpec): THREE.BufferGeometry {
   const nAttr = g.getAttribute('normal');
   const count = nAttr.count;
   const rgb = new Float32Array(count * 3);
+  const pbr = new Float32Array(count * 2);
+  const [rough, metal] = inferPbrFromColor(s.color);
   const col = new THREE.Color();
   for (let i = 0; i < count; i++) {
     const ny = nAttr.getY(i);
@@ -152,8 +168,11 @@ function makeOctGeo(s: OctSpec): THREE.BufferGeometry {
     rgb[i * 3] = col.r;
     rgb[i * 3 + 1] = col.g;
     rgb[i * 3 + 2] = col.b;
+    pbr[i * 2] = rough;
+    pbr[i * 2 + 1] = metal;
   }
   g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+  g.setAttribute('aPbr', new THREE.BufferAttribute(pbr, 2));
   return g;
 }
 
