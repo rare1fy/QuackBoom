@@ -1,14 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import {
   BIOME_IDS,
+  CARD_COSTS,
   CELL,
   GH,
   GW,
   HALF_W,
+  MAX_CARD_MANA,
+  MOVE_STYLES,
+  PLAY_RULES,
+  SPECIES_IDS,
   WEAPON_IDS,
   WEAPONS,
 } from '../src/core/worm/data';
-import { CALLOUTS, TEAM_NAMES, TITLE, TITLES, WEAPON_TEXT, WORM_NAMES } from '../src/core/worm/names';
+import {
+  CALLOUTS,
+  MOVE_TEXT,
+  RULE_TEXT,
+  SPECIES_ROSTER,
+  SPECIES_TEXT,
+  TEAM_NAMES,
+  TITLE,
+  TITLES,
+  WEAPON_TEXT,
+  WORM_NAMES,
+} from '../src/core/worm/names';
 import { Sim, emptyIntent } from '../src/core/worm/sim';
 import { FNX, FNY, FSTEP, Terrain } from '../src/core/worm/terrain';
 
@@ -60,11 +76,25 @@ function assertNoTinyFloatingCrumbs(t: Terrain) {
 
 describe('轰虫战纪 Core 核心规则与物理单测', () => {
   it('命名文案与常量表完整对齐契约', () => {
-    expect(TITLE).toBe('轰虫战纪');
+    expect(TITLE).toBe('弹射实验室');
     expect(TITLES.length).toBe(5);
     expect(TEAM_NAMES).toEqual(['赤盔队', '苍镜队']);
     expect(WORM_NAMES[0]).toHaveLength(4);
     expect(WORM_NAMES[1]).toHaveLength(4);
+    expect(SPECIES_IDS).toEqual(['duck', 'veggie', 'seal', 'worm']);
+    expect(MOVE_STYLES).toEqual(['tap', 'sling', 'walk']);
+    expect(PLAY_RULES).toEqual(['smash', 'wego', 'cards', 'classic']);
+    for (const sp of SPECIES_IDS) {
+      expect(SPECIES_ROSTER[sp][0]).toHaveLength(4);
+      expect(SPECIES_ROSTER[sp][1]).toHaveLength(4);
+      expect(SPECIES_TEXT[sp].name.length).toBeGreaterThan(0);
+    }
+    for (const mv of MOVE_STYLES) {
+      expect(MOVE_TEXT[mv].name.length).toBeGreaterThan(0);
+    }
+    for (const pr of PLAY_RULES) {
+      expect(RULE_TEXT[pr].name.length).toBeGreaterThan(0);
+    }
     expect(HALF_W).toBe(28);
     for (const id of WEAPON_IDS) {
       expect(WEAPONS[id]).toBeDefined();
@@ -429,6 +459,170 @@ describe('轰虫战纪 Core 核心规则与物理单测', () => {
       expect([0, 1, 2]).toContain(sim.winner);
       expect(steps).toBeLessThan(maxSteps);
       assertNoTinyFloatingCrumbs(sim.terrain);
+    }
+  });
+
+  it('⑤ 弹射实验室四物种切换、三种走位（点地翻滚/拉弓弹射）与三种新规则（击飞乱斗/双盲齐射对爆/抽牌连招）完整可用', () => {
+    // 1) 四套物种实时原地热切换与花名映射
+    {
+      const sim = new Sim(40, 'hotseat', {
+        species: 'duck',
+        moveStyle: 'tap',
+        playRule: 'smash',
+      });
+      expect(sim.worms[0].name).toBe(SPECIES_ROSTER.duck[0][0]);
+      sim.setSpecies('veggie');
+      expect(sim.worms[0].name).toBe(SPECIES_ROSTER.veggie[0][0]);
+      sim.setSpecies('seal');
+      expect(sim.worms[0].name).toBe(SPECIES_ROSTER.seal[0][0]);
+      sim.setSpecies('worm');
+      expect(sim.worms[0].name).toBe(SPECIES_ROSTER.worm[0][0]);
+    }
+
+    // 2) 点地翻滚（tap）与愤怒小鸟式全向拉弓直瞄（slingAim）
+    {
+      const sim = new Sim(41, 'hotseat', { moveStyle: 'tap', playRule: 'classic' });
+      const actor = sim.activeWorm!;
+      const startX = actor.x;
+      const dir = sim.terrain.solidWorld(startX + 1.4, actor.y + 0.5) ? -1 : 1;
+      sim.step(1 / 60, { ...emptyIntent(), tapMoveX: startX + dir * 2.2 });
+      for (let i = 0; i < 45; i++) {
+        sim.step(1 / 60, emptyIntent());
+      }
+      expect(Math.abs(actor.x - startX)).toBeGreaterThan(0.4);
+      expect(sim.moveBudgetLeft).toBeLessThan(5.8);
+
+      // 小鸟式拉弓反向自动掉头并发射
+      const pullFacing: 1 | -1 = actor.facing === 1 ? -1 : 1;
+      sim.step(1 / 60, {
+        ...emptyIntent(),
+        charging: true,
+        slingAim: { facing: pullFacing, aim: 0.62, power: 0.75 },
+      });
+      expect(actor.facing).toBe(pullFacing);
+      expect(actor.aim).toBeCloseTo(0.62, 3);
+      expect(sim.charge).toBeCloseTo(0.75, 3);
+      sim.step(1 / 60, {
+        ...emptyIntent(),
+        fireRelease: true,
+        firePower: 0.75,
+        slingAim: { facing: pullFacing, aim: 0.62, power: 0.75 },
+      });
+      expect(sim.projs.length).toBe(1);
+    }
+
+    // 3) 拉弓弹射（sling）：首拉将自身弹飞且落地免摔伤、不结束回合，随后自动切回武器开火
+    {
+      const sim = new Sim(42, 'hotseat', { moveStyle: 'sling', playRule: 'classic' });
+      const actor = sim.activeWorm!;
+      expect(sim.slingLeapArmed).toBe(true);
+      expect(sim.slingLeapsLeft).toBe(1);
+      const hpBefore = actor.hp;
+      const evs = sim.step(1 / 60, {
+        ...emptyIntent(),
+        fireRelease: true,
+        firePower: 0.9,
+        slingAim: { facing: actor.facing, aim: 1.05, power: 0.9 },
+      });
+      expect(evs.some((e) => e.type === 'banner' && e.text === CALLOUTS.leap)).toBe(true);
+      expect(actor.leapFlight).toBe(true);
+      expect(sim.slingLeapArmed).toBe(false);
+      expect(sim.slingLeapsLeft).toBe(0);
+      expect(sim.phase).toBe('turn');
+      expect(actor.hp).toBe(hpBefore);
+    }
+
+    // 4) 击飞乱斗（smash）：连续轰炸陆地不死、百分比飙升、击飞冲量成倍放大
+    {
+      const sim = new Sim(43, 'hotseat', { playRule: 'smash' });
+      const actor = sim.activeWorm!;
+      const victim = sim.worms.find((w) => w.team === 1)!;
+      victim.x = actor.x + actor.facing * 1.1;
+      victim.y = actor.y;
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'bat' });
+      // 先手动给高百分比验证陆上不死与超高击飞
+      victim.smashPct = 220;
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      expect(victim.alive).toBe(true);
+      expect(victim.smashPct).toBeGreaterThan(250);
+      expect(Math.hypot(victim.vx, victim.vy)).toBeGreaterThan(60);
+    }
+
+    // 5) 双盲齐射（wego）：AI 同帧齐射双弹升空 + 迎头对撞触发空中殉爆！
+    {
+      const sim = new Sim(44, 'ai', { playRule: 'wego' });
+      const actor = sim.activeWorm!;
+      const evs = sim.step(1 / 60, {
+        ...emptyIntent(),
+        fireRelease: true,
+        firePower: 0.65,
+        slingAim: { facing: actor.facing, aim: 0.55, power: 0.65 },
+      });
+      const fireEvents = evs.filter((e) => e.type === 'fire');
+      expect(fireEvents.length).toBeGreaterThanOrEqual(2);
+      expect(evs.some((e) => e.type === 'banner' && e.text === CALLOUTS.wego_lock)).toBe(
+        true
+      );
+
+      // 构造两枚迎头相向的敌对火箭弹，验证空中对撞殉爆
+      sim.projs = [
+        {
+          id: 9001,
+          kind: 'rocket',
+          x: -0.4,
+          y: 18,
+          vx: 16,
+          vy: 0,
+          fuse: 8,
+          maxFuse: 8,
+          spin: 0,
+          ownerId: 0,
+          team: 0,
+        },
+        {
+          id: 9002,
+          kind: 'rocket',
+          x: 0.4,
+          y: 18,
+          vx: -16,
+          vy: 0,
+          fuse: 8,
+          maxFuse: 8,
+          spin: 0,
+          ownerId: 4,
+          team: 1,
+        },
+      ];
+      const clashEvs = sim.step(1 / 60, emptyIntent());
+      expect(
+        clashEvs.some((e) => e.type === 'banner' && e.text === CALLOUTS.clash)
+      ).toBe(true);
+      expect(clashEvs.some((e) => e.type === 'boom')).toBe(true);
+      expect(sim.projs.length).toBe(0);
+    }
+
+    // 6) 抽牌连招（cards）：起手 4 张牌 + 3 点火药费，单回合连打 1 费手雷 + 2 费重火器组合技
+    {
+      const sim = new Sim(45, 'hotseat', { playRule: 'cards' });
+      expect(sim.cardHand).toHaveLength(4);
+      expect(sim.cardMana).toBe(MAX_CARD_MANA);
+      // 固定手牌验证 1费手雷 + 2费火箭筒 同回合连招
+      sim.cardHand = ['bat', 'grenade', 'bazooka', 'banana'];
+      sim.step(1 / 60, { ...emptyIntent(), pickCardIdx: 1 });
+      expect(sim.weapon).toBe('grenade');
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.5 });
+      expect(sim.cardMana).toBe(MAX_CARD_MANA - CARD_COSTS.grenade);
+      expect(sim.phase).toBe('turn'); // 还有 2 费且手牌有 2 费牌，仍留在当前回合继续连招！
+      expect(sim.cardHand).toHaveLength(3);
+
+      // 接着选 2 费 bazooka 轰出第二发，耗尽 3 费自动收尾进撤离
+      const bzIdx = sim.cardHand.indexOf('bazooka');
+      sim.step(1 / 60, { ...emptyIntent(), pickCardIdx: bzIdx });
+      expect(sim.weapon).toBe('bazooka');
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.6 });
+      expect(sim.cardMana).toBe(0);
+      expect(sim.phase).toBe('retreat');
+      expect(sim.projs.length).toBe(2);
     }
   });
 });

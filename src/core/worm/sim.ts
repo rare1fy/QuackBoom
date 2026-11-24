@@ -1,14 +1,20 @@
 // 回合抛射物理核心模拟：8 种武器、虫体爬跳物理、风偏重力、油桶地雷空投、涨水决死与胜负判定
 import { WormAi } from './ai';
 import {
+  CARD_COSTS,
   HALF_W,
+  MAX_CARD_MANA,
   SIM_CFG,
+  TAP_MOVE_RANGE,
   WEAPON_IDS,
   WEAPONS,
   WIND_ACCEL,
+  type MoveStyle,
+  type PlayRule,
+  type SpeciesId,
   type WeaponId,
 } from './data';
-import { CALLOUTS, WORM_NAMES } from './names';
+import { CALLOUTS, SPECIES_ROSTER } from './names';
 import { Rng } from './rng';
 import { Terrain } from './terrain';
 
@@ -38,6 +44,12 @@ export interface Worm {
   hurtT: number;
   kills: number;
   damageDealt: number;
+  /** 破韧击飞累计百分比（smash 模式主导击飞倍率，同时驱动全模式烧焦/烤鸭视觉层） */
+  smashPct: number;
+  /** 点地翻滚圈（tap）移动目标横坐标 */
+  moveGoalX: number | null;
+  /** 拉弓弹射跳（sling）空中免疫坠伤标记 */
+  leapFlight: boolean;
 }
 
 export type ProjKind =
@@ -59,6 +71,7 @@ export interface Proj {
   maxFuse: number;
   spin: number;
   ownerId: number;
+  team?: 0 | 1;
 }
 
 export interface Barrel {
@@ -158,6 +171,16 @@ export interface TurnIntent {
   cycleOption?: boolean;
   targetX?: number;
   toggleJet?: boolean;
+  /** 愤怒的小鸟式全向拉弓直瞄输入（拉向决定左右转身与仰角，拉距决定力度） */
+  slingAim?: { facing: 1 | -1; aim: number; power: number };
+  /** 点地翻滚模式（tap）点击的目标世界 X 坐标 */
+  tapMoveX?: number;
+  /** 拉弓弹射模式（sling）切换「弹射飞跃自身 / 发射武器」 */
+  toggleLeap?: boolean;
+  /** 抽牌模式（cards）按手牌槽索引选牌 */
+  pickCardIdx?: number;
+  /** 主动结束当前行动（如抽牌模式提前收手） */
+  endTurn?: boolean;
 }
 
 export function emptyIntent(): TurnIntent {
@@ -219,6 +242,31 @@ export class Sim {
   matchTime: number;
   rng: Rng;
 
+  /** 实验室实时热切换状态：物种、移动形式、核心对局规则 */
+  species: SpeciesId;
+  moveStyle: MoveStyle;
+  playRule: PlayRule;
+  /** 点地翻滚（tap）本回合剩余可用移动距离 */
+  moveBudgetLeft: number;
+  /** 拉弓弹射（sling）本回合剩余免费自身飞跃次数与预备开关 */
+  slingLeapsLeft: number;
+  slingLeapArmed: boolean;
+  /** 抽牌模式（cards）当前手牌、火药费与已出牌计数 */
+  cardHand: WeaponId[];
+  cardMana: number;
+  cardActionsTaken: number;
+  /** 双盲齐射（wego）先手方已上膛待齐射的指令 */
+  wegoQueued: {
+    wormId: number;
+    weapon: WeaponId;
+    facing: 1 | -1;
+    aim: number;
+    power: number;
+    grenadeFuse: number;
+    strikeDir: 1 | -1;
+    targetX: number;
+  } | null = null;
+
   private ai: WormAi;
   private nextEntityId = 1;
   private teamCursor: [number, number] = [0, -1];
@@ -230,9 +278,16 @@ export class Sim {
   private lastPusher = new Map<number, number>();
   private pendingEvents: WormEv[] = [];
 
-  constructor(seed: number, mode: Mode = 'ai') {
+  constructor(
+    seed: number,
+    mode: Mode = 'ai',
+    opts?: { species?: SpeciesId; moveStyle?: MoveStyle; playRule?: PlayRule }
+  ) {
     this.seed = seed | 0;
     this.mode = mode;
+    this.species = opts?.species ?? 'worm';
+    this.moveStyle = opts?.moveStyle ?? 'walk';
+    this.playRule = opts?.playRule ?? 'classic';
     this.rng = new Rng(this.seed ^ 0x27d4eb2d);
     this.terrain = new Terrain(this.seed);
     this.ai = new WormAi();
@@ -253,6 +308,14 @@ export class Sim {
     this.winner = -1;
     this.matchTime = 0;
 
+    this.moveBudgetLeft = TAP_MOVE_RANGE;
+    this.slingLeapsLeft = 1;
+    this.slingLeapArmed = this.moveStyle === 'sling';
+    this.cardHand = [];
+    this.cardMana = MAX_CARD_MANA;
+    this.cardActionsTaken = 0;
+    this.wegoQueued = null;
+
     this.spawnWorms();
     this.spawnBarrelsAndMines();
 
@@ -266,7 +329,74 @@ export class Sim {
     this.charge = 0;
     this.charging = false;
     this.shotsLeft = 2;
-    this.turnTimer = SIM_CFG.turnSec;
+    this.turnTimer = this.turnDuration();
+    if (this.playRule === 'cards') {
+      this.dealCardHand();
+    }
+  }
+
+  private turnDuration(): number {
+    if (this.playRule === 'wego') return Math.min(14, SIM_CFG.turnSec);
+    if (this.playRule === 'smash') return Math.min(20, SIM_CFG.turnSec);
+    if (this.playRule === 'cards') return Math.min(24, SIM_CFG.turnSec);
+    return SIM_CFG.turnSec;
+  }
+
+  /** 实时原地切换主角物种与搞笑花名（无需重开局） */
+  setSpecies(sp: SpeciesId): void {
+    this.species = sp;
+    const roster = SPECIES_ROSTER[sp] ?? SPECIES_ROSTER.worm;
+    for (const w of this.worms) {
+      w.name = roster[w.team]?.[w.slot] ?? w.name;
+    }
+  }
+
+  /** 实时切换移动形式（无需重开局） */
+  setMoveStyle(ms: MoveStyle): void {
+    this.moveStyle = ms;
+    this.moveBudgetLeft = TAP_MOVE_RANGE;
+    this.slingLeapsLeft = 1;
+    this.slingLeapArmed = ms === 'sling';
+    for (const w of this.worms) {
+      w.moveGoalX = null;
+    }
+  }
+
+  /** 实时切换核心对局玩法（无需重开局） */
+  setPlayRule(pr: PlayRule): void {
+    this.playRule = pr;
+    this.wegoQueued = null;
+    this.shotsLeft = 2;
+    this.turnTimer = Math.min(this.turnTimer, this.turnDuration());
+    if (pr === 'cards') {
+      this.dealCardHand();
+    } else if (!this.canUse(this.activeTeam, this.weapon)) {
+      this.weapon = 'bazooka';
+    }
+    if (pr === 'smash') {
+      for (const w of this.worms) {
+        if (w.alive && w.smashPct === 0 && w.hp < 100) {
+          w.smashPct = Math.round((100 - w.hp) * 1.4);
+        }
+      }
+    }
+  }
+
+  /** 抽牌连招模式发 4 张均衡弹药手牌并回满 3 点火药费 */
+  dealCardHand(): void {
+    this.cardMana = MAX_CARD_MANA;
+    this.cardActionsTaken = 0;
+    const p1: WeaponId[] = ['jetpack', 'shotgun', 'bat'];
+    const p2: WeaponId[] = ['grenade', 'shotgun', 'bat'];
+    const p3: WeaponId[] = ['bazooka', 'banana'];
+    const p4: WeaponId[] = ['dynamite', 'airstrike', 'bazooka'];
+    this.cardHand = [
+      this.rng.pick(p1),
+      this.rng.pick(p2),
+      this.rng.pick(p3),
+      this.rng.pick(p4),
+    ];
+    this.weapon = this.cardHand[2] ?? 'bazooka';
   }
 
   get activeWorm(): Worm | null {
@@ -275,6 +405,16 @@ export class Sim {
   }
 
   canUse(team: 0 | 1, w: WeaponId): boolean {
+    if (this.playRule === 'cards' && team === this.activeTeam) {
+      if (
+        w === 'jetpack' &&
+        this.jetActivatedThisTurn &&
+        (this.activeWorm?.fuel ?? 0) > 0
+      ) {
+        return true;
+      }
+      return this.cardHand.includes(w) && this.cardMana >= CARD_COSTS[w];
+    }
     if (WEAPONS[w].ammo < 0) return true;
     if (
       w === 'jetpack' &&
@@ -361,6 +501,34 @@ export class Sim {
     const oy = w.y + 0.55;
     const pts: Array<{ x: number; y: number }> = [];
 
+    // 拉弓弹射模式预备飞跃时，轨迹珠预览角色自身的弹射落点弧线
+    if (this.moveStyle === 'sling' && this.slingLeapArmed && this.slingLeapsLeft > 0) {
+      const p = clamp(
+        power ?? (this.charging ? Math.max(0.16, this.charge) : 0.58),
+        0.1,
+        1
+      );
+      const spd = 7.2 + p * 11.6;
+      let x = w.x + dx * 0.25;
+      let y = w.y + 0.45;
+      let vx = dx * spd;
+      let vy = Math.max(3.2, dy * spd);
+      for (let i = 0; i < steps + 3; i++) {
+        pts.push({ x, y });
+        vy -= SIM_CFG.gravity * dt;
+        vx += this.wind * 1.4 * dt;
+        const nx = x + vx * dt;
+        const ny = y + vy * dt;
+        if (this.terrain.solidWorld(nx, ny) || ny <= this.waterY) {
+          pts.push({ x: nx, y: ny });
+          break;
+        }
+        x = nx;
+        y = ny;
+      }
+      return pts;
+    }
+
     if (
       this.weapon === 'bazooka' ||
       this.weapon === 'grenade' ||
@@ -437,6 +605,11 @@ export class Sim {
         intent != null &&
         (intent.fireRelease ||
           intent.charging ||
+          intent.slingAim !== undefined ||
+          intent.tapMoveX !== undefined ||
+          intent.toggleLeap ||
+          intent.pickCardIdx !== undefined ||
+          intent.endTurn ||
           intent.jump ||
           intent.backflip ||
           intent.toggleJet ||
@@ -466,6 +639,7 @@ export class Sim {
             fireRelease: false,
             firePower: intent.firePower,
             targetX: intent.targetX,
+            slingAim: intent.slingAim,
           };
         }
       } else {
@@ -522,6 +696,25 @@ export class Sim {
       if (this.turnTimer <= 0) {
         if (this.charging && WEAPONS[this.weapon].charge) {
           this.fireActiveWeapon(actor, Math.max(0.15, this.charge), evs);
+        } else if (this.wegoQueued) {
+          const q = this.wegoQueued;
+          this.wegoQueued = null;
+          const w0 = this.worms[q.wormId];
+          if (w0 && w0.alive) {
+            w0.facing = q.facing;
+            w0.aim = q.aim;
+            this.spawnWeaponAction(
+              w0,
+              q.weapon,
+              q.power,
+              q.grenadeFuse,
+              q.strikeDir,
+              q.targetX,
+              evs
+            );
+          }
+          actor.jetpack = false;
+          this.enterRetreat();
         } else {
           actor.jetpack = false;
           this.enterSettle();
@@ -568,6 +761,30 @@ export class Sim {
     const w = this.activeWorm;
     if (!w) return;
 
+    // 主动结束当前回合（如抽牌模式提前收手）
+    if (intent.endTurn) {
+      w.jetpack = false;
+      w.moveGoalX = null;
+      this.enterSettle();
+      return;
+    }
+
+    // 抽牌连招模式按手牌索引选牌
+    if (
+      this.playRule === 'cards' &&
+      intent.pickCardIdx !== undefined &&
+      intent.pickCardIdx >= 0 &&
+      intent.pickCardIdx < this.cardHand.length
+    ) {
+      const card = this.cardHand[intent.pickCardIdx];
+      if (this.canUse(w.team, card)) {
+        this.weapon = card;
+        this.charging = false;
+        this.charge = 0;
+        this.nonChargeConsumed = false;
+      }
+    }
+
     // 切换武器（猎枪已开第一发且剩 1 发时锁定猎枪完成二连射）
     if (
       intent.selectWeapon &&
@@ -588,6 +805,11 @@ export class Sim {
       }
     }
 
+    // 拉弓弹射模式切换「飞跃自身 / 武器发射」
+    if (intent.toggleLeap && this.moveStyle === 'sling' && this.slingLeapsLeft > 0) {
+      this.slingLeapArmed = !this.slingLeapArmed;
+    }
+
     // 副按钮调节（手雷引信 1..5 秒 / 空袭轰炸方向）
     if (intent.cycleOption) {
       if (this.weapon === 'grenade') {
@@ -600,6 +822,35 @@ export class Sim {
     // 空袭目标横坐标设定
     if (intent.targetX !== undefined) {
       this.targetX = clamp(intent.targetX, -HALF_W + 2, HALF_W - 2);
+    }
+
+    // 点地翻滚模式：点击行动圈内位置自动翻滚/蠕动前往
+    if (
+      intent.tapMoveX !== undefined &&
+      this.moveStyle === 'tap' &&
+      this.moveBudgetLeft > 0.15 &&
+      !w.jetpack &&
+      this.weapon !== 'airstrike'
+    ) {
+      const rawDelta = intent.tapMoveX - w.x;
+      const maxD = Math.min(TAP_MOVE_RANGE, this.moveBudgetLeft);
+      const clampedX = clamp(
+        w.x + clamp(rawDelta, -maxD, maxD),
+        -HALF_W + 1.4,
+        HALF_W - 1.4
+      );
+      w.moveGoalX = clampedX;
+    }
+
+    // 愤怒的小鸟式全向拉弓直瞄输入：自动翻转角色左右朝向并同步仰角与力度预览
+    if (intent.slingAim) {
+      w.moveGoalX = null;
+      w.facing = intent.slingAim.facing;
+      w.aim = clamp(intent.slingAim.aim, AIM_MIN, AIM_MAX);
+      if (intent.charging) {
+        this.charging = true;
+        this.charge = clamp(intent.slingAim.power, 0.08, 1);
+      }
     }
 
     // 喷气背囊快捷开关
@@ -634,7 +885,7 @@ export class Sim {
         w.jetpack = false;
       }
     } else if (!w.sliding) {
-      // 常规地面操控
+      // 常规或点地翻滚地面操控
       if (this.weapon === 'airstrike') {
         if (Math.abs(intent.moveX) > 0.01 && intent.targetX === undefined) {
           this.targetX = clamp(
@@ -644,15 +895,40 @@ export class Sim {
           );
         }
       } else if (!this.charging) {
-        this.applyWalkAndJump(w, dt, intent, evs);
+        if (w.moveGoalX !== null && this.moveStyle === 'tap') {
+          this.stepTapAutoMove(w, dt, evs);
+          if (Math.abs(intent.moveX) > 0.05) {
+            w.moveGoalX = null;
+          }
+        } else if (this.moveStyle !== 'sling') {
+          this.applyWalkAndJump(w, dt, intent, evs);
+        }
       }
 
-      if (Math.abs(intent.aimY) > 0.005) {
+      if (!intent.slingAim && Math.abs(intent.aimY) > 0.005) {
         w.aim = clamp(w.aim + intent.aimY * 1.75 * dt, AIM_MIN, AIM_MAX);
       }
     }
 
-    // 武器蓄力与开火处理
+    // 拉弓弹射模式预备飞跃时：松开拉弓直接发射角色自身！
+    if (this.moveStyle === 'sling' && this.slingLeapArmed && this.slingLeapsLeft > 0) {
+      if (intent.fireRelease) {
+        const p = clamp(
+          intent.firePower > 0 ? intent.firePower : Math.max(0.2, this.charge),
+          0.12,
+          1
+        );
+        this.charging = false;
+        this.charge = 0;
+        this.launchSelfLeap(w, p, evs);
+      } else if (intent.charging && !intent.slingAim) {
+        this.charging = true;
+        this.charge = Math.min(1, this.charge + 0.85 * dt);
+      }
+      return;
+    }
+
+    // 武器蓄力与开火处理（同时兼容愤怒小鸟拉弓直放与按键按住蓄力）
     const spec = WEAPONS[this.weapon];
     if (spec.charge) {
       if (intent.fireRelease) {
@@ -666,11 +942,13 @@ export class Sim {
         this.fireActiveWeapon(w, p, evs);
       } else if (intent.charging && this.canUse(w.team, this.weapon)) {
         this.charging = true;
-        this.charge = Math.min(1, this.charge + 0.78 * dt);
-        if (this.charge >= 1) {
-          this.charging = false;
-          this.charge = 0;
-          this.fireActiveWeapon(w, 1, evs);
+        if (!intent.slingAim) {
+          this.charge = Math.min(1, this.charge + 0.78 * dt);
+          if (this.charge >= 1) {
+            this.charging = false;
+            this.charge = 0;
+            this.fireActiveWeapon(w, 1, evs);
+          }
         }
       } else if (this.charging && !intent.charging) {
         const p = clamp(Math.max(0.12, this.charge), 0.08, 1);
@@ -679,8 +957,14 @@ export class Sim {
         this.fireActiveWeapon(w, p, evs);
       }
     } else {
-      // 非蓄力武器：支持点按立即触发，且同一次按住松开不重复开火
-      if (!intent.charging && !intent.fireRelease) {
+      // 非蓄力武器：拉弓模式下等松手发射以便瞄准方向；传统按键支持点按即发
+      if (intent.slingAim) {
+        if (intent.fireRelease) {
+          this.charging = false;
+          this.charge = 0;
+          this.fireActiveWeapon(w, 1, evs);
+        }
+      } else if (!intent.charging && !intent.fireRelease) {
         this.nonChargeConsumed = false;
       } else if (intent.charging && !this.nonChargeConsumed) {
         this.nonChargeConsumed = true;
@@ -792,22 +1076,113 @@ export class Sim {
     });
   }
 
+  /** 点地翻滚圈自动趋近目标点（遇小高坎自动起跳，到点自动停稳） */
+  private stepTapAutoMove(w: Worm, dt: number, evs: WormEv[]): void {
+    if (w.moveGoalX === null || this.moveBudgetLeft <= 0.05) {
+      w.moveGoalX = null;
+      return;
+    }
+    const diff = w.moveGoalX - w.x;
+    if (Math.abs(diff) <= 0.14) {
+      w.moveGoalX = null;
+      return;
+    }
+    const dir: 1 | -1 = diff > 0 ? 1 : -1;
+    w.facing = dir;
+    if (w.grounded) {
+      const prevX = w.x;
+      const moveAmt = Math.min(Math.abs(diff), 4.8 * dt, this.moveBudgetLeft);
+      const stepX = w.x + dir * moveAmt;
+      if (!this.wormCollides(stepX, w.y)) {
+        w.x = stepX;
+        this.moveBudgetLeft = Math.max(0, this.moveBudgetLeft - Math.abs(w.x - prevX));
+        for (let drop = 0.03; drop <= 0.72; drop += 0.03) {
+          if (this.wormCollides(w.x, w.y - drop)) {
+            w.y = w.y - drop + 0.03;
+            break;
+          }
+        }
+        if (!this.wormHasGround(w.x, w.y)) w.grounded = false;
+      } else {
+        let climbed = false;
+        for (let climb = 0.03; climb <= 0.78; climb += 0.03) {
+          if (
+            !this.wormCollides(w.x, w.y + climb) &&
+            !this.wormCollides(stepX, w.y + climb)
+          ) {
+            w.x = stepX;
+            w.y = w.y + climb;
+            this.moveBudgetLeft = Math.max(0, this.moveBudgetLeft - moveAmt);
+            climbed = true;
+            break;
+          }
+        }
+        if (!climbed) {
+          // 遇到较高阶台但上方可跃上时自动小跳跨越，否则停下
+          if (
+            Math.abs(diff) > 0.6 &&
+            !this.wormCollides(w.x, w.y + 1.4) &&
+            !this.wormCollides(w.x + dir * 0.65, w.y + 1.55)
+          ) {
+            w.vx = dir * 4.6;
+            w.vy = 8.2;
+            w.grounded = false;
+            this.moveBudgetLeft = Math.max(0, this.moveBudgetLeft - 0.8);
+            evs.push({ type: 'jump', wormId: w.id, backflip: false });
+          } else {
+            w.moveGoalX = null;
+          }
+        }
+      }
+    } else {
+      w.vx = clamp(w.vx + dir * 6.5 * dt, -6.5, 6.5);
+    }
+  }
+
+  /** 拉弓弹射模式：将角色自身像愤怒的小鸟一样弹射飞往高台/对岸（不结束回合） */
+  private launchSelfLeap(w: Worm, power: number, evs: WormEv[]): void {
+    const dx = w.facing * Math.cos(w.aim);
+    const dy = Math.sin(w.aim);
+    const spd = 7.2 + clamp(power, 0.12, 1) * 11.6;
+    w.vx = dx * spd;
+    w.vy = Math.max(3.6, dy * spd);
+    w.y += 0.08;
+    w.grounded = false;
+    w.leapFlight = true;
+    w.moveGoalX = null;
+    this.slingLeapsLeft = Math.max(0, this.slingLeapsLeft - 1);
+    this.slingLeapArmed = false;
+    evs.push({ type: 'jump', wormId: w.id, backflip: power > 0.65 });
+    evs.push({ type: 'banner', text: CALLOUTS.leap, tone: 'gold' });
+  }
+
   private consumeAmmo(team: 0 | 1, weapon: WeaponId): void {
+    if (this.playRule === 'cards' && team === this.activeTeam) {
+      const idx = this.cardHand.indexOf(weapon);
+      if (idx >= 0) {
+        this.cardHand.splice(idx, 1);
+      }
+      this.cardMana = Math.max(0, this.cardMana - (CARD_COSTS[weapon] ?? 1));
+      this.cardActionsTaken++;
+      return;
+    }
     if (WEAPONS[weapon].ammo > 0 && this.ammo[team][weapon] > 0) {
       this.ammo[team][weapon]--;
     }
   }
 
-  /** 执行当前武器开火 */
-  private fireActiveWeapon(w: Worm, power: number, evs: WormEv[]): void {
-    const weapon = this.weapon;
-    if (weapon === 'jetpack') {
-      this.toggleJetpack(w, evs);
-      return;
-    }
-    if (!this.canUse(w.team, weapon)) return;
-
+  /** 为指定角色发射指定武器（供常规模式与双盲齐射 wego 共用） */
+  private spawnWeaponAction(
+    w: Worm,
+    weapon: WeaponId,
+    power: number,
+    fuseOpt: number,
+    strikeDirOpt: 1 | -1,
+    targetXOpt: number,
+    evs: WormEv[]
+  ): 'continue_shotgun' | 'done' {
     w.jetpack = false;
+    w.moveGoalX = null;
     const spec = WEAPONS[weapon];
     const dx = w.facing * Math.cos(w.aim);
     const dy = Math.sin(w.aim);
@@ -825,7 +1200,7 @@ export class Sim {
             : 'banana';
       const fuse =
         weapon === 'grenade'
-          ? this.grenadeFuse
+          ? fuseOpt
           : weapon === 'banana'
             ? (spec.fuse ?? 2.2)
             : 14;
@@ -840,6 +1215,7 @@ export class Sim {
         maxFuse: fuse,
         spin: w.facing * 8,
         ownerId: w.id,
+        team: w.team,
       });
       evs.push({
         type: 'fire',
@@ -851,8 +1227,7 @@ export class Sim {
         dy,
         power,
       });
-      this.enterRetreat();
-      return;
+      return 'done';
     }
 
     if (weapon === 'dynamite') {
@@ -869,6 +1244,7 @@ export class Sim {
         maxFuse: fuse,
         spin: 0,
         ownerId: w.id,
+        team: w.team,
       });
       evs.push({
         type: 'fire',
@@ -881,8 +1257,7 @@ export class Sim {
         power: 1,
       });
       evs.push({ type: 'banner', text: CALLOUTS.retreat, tone: 'gold' });
-      this.enterRetreat();
-      return;
+      return 'done';
     }
 
     if (weapon === 'shotgun') {
@@ -891,7 +1266,6 @@ export class Sim {
       let bestDist = tHit.hit ? tHit.dist : maxDist;
       let hitAnything = tHit.hit;
 
-      // 检测射线上最近的敌我虫子与油桶
       for (const other of this.worms) {
         if (!other.alive || other.id === w.id) continue;
         const d = rayCircleHit(
@@ -953,18 +1327,20 @@ export class Sim {
         );
       }
 
+      if (this.playRule === 'wego') {
+        return 'done';
+      }
       this.shotsLeft--;
       if (this.shotsLeft <= 0) {
-        this.enterRetreat();
-      } else {
-        // 第一发后留在 turn，允许继续走位瞄准开第二枪
-        this.turnTimer = Math.max(this.turnTimer, 6.0);
+        this.consumeAmmo(w.team, 'shotgun');
+        return 'done';
       }
-      return;
+      this.turnTimer = Math.max(this.turnTimer, 6.0);
+      return 'continue_shotgun';
     }
 
     if (weapon === 'bat') {
-      // 确保挥棒带有上扬仰角，将目标痛快抽飞出抛物线
+      this.consumeAmmo(w.team, 'bat');
       let kdx = dx;
       let kdy = Math.max(dy, 0.28);
       const kl = Math.hypot(kdx, kdy) || 1;
@@ -981,8 +1357,11 @@ export class Sim {
           hitWormCount++;
           this.damageWorm(other, spec.dmg, w.id, evs);
           if (other.alive) {
-            other.vx = kdx * spec.knock;
-            other.vy = Math.max(5.5, kdy * spec.knock);
+            const smashMul =
+              this.playRule === 'smash' ? 1 + other.smashPct / 58 : 1;
+            const knockV = spec.knock * smashMul;
+            other.vx = kdx * knockV;
+            other.vy = Math.max(5.5, kdy * knockV);
             other.y += 0.12;
             other.grounded = false;
             other.sliding = true;
@@ -1031,21 +1410,21 @@ export class Sim {
       if (homerun) {
         evs.push({ type: 'banner', text: CALLOUTS.homerun, tone: 'gold' });
       }
-      this.enterRetreat();
-      return;
+      return 'done';
     }
 
     if (weapon === 'airstrike') {
       this.consumeAmmo(w.team, 'airstrike');
-      const vx = this.strikeDir * 7.5;
-      const vy = -20.68; // 合速度 = 22 m/s
-      const ty = Math.max(this.waterY, this.terrain.surfaceY(this.targetX));
+      const vx = strikeDirOpt * 7.5;
+      const vy = -20.68;
+      const ty = Math.max(this.waterY, this.terrain.surfaceY(targetXOpt));
 
       for (let i = 0; i < 4; i++) {
-        const landX = this.targetX + (i - 1.5) * 2.1 * this.strikeDir;
+        const landX = targetXOpt + (i - 1.5) * 2.1 * strikeDirOpt;
         const y0 = 30 + i * 2.4;
         const fallH = Math.max(2, y0 - ty);
-        const tFall = (-20.68 + Math.sqrt(20.68 * 20.68 + 2 * spec.grav * fallH)) / spec.grav;
+        const tFall =
+          (-20.68 + Math.sqrt(20.68 * 20.68 + 2 * spec.grav * fallH)) / spec.grav;
         const windDrift = 0.5 * (this.wind * WIND_ACCEL * spec.windK) * tFall * tFall;
         const x0 = landX - (vx * tFall + windDrift);
 
@@ -1060,6 +1439,7 @@ export class Sim {
           maxFuse: 10,
           spin: 0,
           ownerId: w.id,
+          team: w.team,
         });
       }
 
@@ -1067,14 +1447,159 @@ export class Sim {
         type: 'fire',
         wormId: w.id,
         weapon: 'airstrike',
-        x: this.targetX,
+        x: targetXOpt,
         y: ty,
-        dx: this.strikeDir,
+        dx: strikeDirOpt,
         dy: -1,
         power: 1,
       });
-      this.enterRetreat();
     }
+    return 'done';
+  }
+
+  private pickNextAliveOnTeam(team: 0 | 1): Worm | null {
+    const teamWorms = this.worms.filter((x) => x.team === team);
+    const cursor = this.teamCursor[team];
+    for (let step = 1; step <= teamWorms.length; step++) {
+      const idx = (cursor + step) % teamWorms.length;
+      if (teamWorms[idx].alive) {
+        this.teamCursor[team] = idx;
+        return teamWorms[idx];
+      }
+    }
+    return this.worms.find((x) => x.alive && x.team === team) ?? null;
+  }
+
+  /** 执行当前武器开火（整合双盲同回合齐射 wego 与抽牌连招 cards） */
+  private fireActiveWeapon(w: Worm, power: number, evs: WormEv[]): void {
+    const weapon = this.weapon;
+    if (weapon === 'jetpack') {
+      this.toggleJetpack(w, evs);
+      if (this.playRule === 'cards') {
+        // 抽牌模式下开启喷气包消耗该张飞包牌后自动切到下一张可用手牌
+        const nextCard = this.cardHand.find((c) => this.cardMana >= CARD_COSTS[c]);
+        if (nextCard) this.weapon = nextCard;
+      }
+      return;
+    }
+    if (!this.canUse(w.team, weapon)) return;
+
+    // 1) 双盲同回合齐射模式（wego）：双方炮弹在同一物理帧齐射升空！
+    if (this.playRule === 'wego') {
+      const shot = {
+        wormId: w.id,
+        weapon,
+        facing: w.facing,
+        aim: w.aim,
+        power,
+        grenadeFuse: this.grenadeFuse,
+        strikeDir: this.strikeDir,
+        targetX: this.targetX,
+      };
+      if (this.mode === 'hotseat' && !this.wegoQueued) {
+        this.wegoQueued = shot;
+        const p2 = this.pickNextAliveOnTeam(1);
+        if (p2) {
+          this.activeTeam = 1;
+          this.activeId = p2.id;
+          this.turnTimer = this.turnDuration();
+          this.moveBudgetLeft = TAP_MOVE_RANGE;
+          this.slingLeapsLeft = 1;
+          this.slingLeapArmed = this.moveStyle === 'sling';
+          evs.push({
+            type: 'banner',
+            text: '赤盔已上膛 · 请苍镜队拉弓！',
+            tone: 'blue',
+          });
+          return;
+        }
+      }
+
+      if (this.wegoQueued) {
+        const q = this.wegoQueued;
+        this.wegoQueued = null;
+        const w0 = this.worms[q.wormId];
+        if (w0 && w0.alive) {
+          w0.facing = q.facing;
+          w0.aim = q.aim;
+          this.spawnWeaponAction(
+            w0,
+            q.weapon,
+            q.power,
+            q.grenadeFuse,
+            q.strikeDir,
+            q.targetX,
+            evs
+          );
+        }
+        this.spawnWeaponAction(
+          w,
+          shot.weapon,
+          shot.power,
+          shot.grenadeFuse,
+          shot.strikeDir,
+          shot.targetX,
+          evs
+        );
+      } else {
+        // 单机 vs AI 或 bot：立即同步解算另一队的齐射指令，同帧双弹齐飞！
+        const otherTeam: 0 | 1 = w.team === 0 ? 1 : 0;
+        const foe = this.pickNextAliveOnTeam(otherTeam);
+        this.spawnWeaponAction(
+          w,
+          shot.weapon,
+          shot.power,
+          shot.grenadeFuse,
+          shot.strikeDir,
+          shot.targetX,
+          evs
+        );
+        if (foe && foe.alive) {
+          const aiShot = this.ai.planInstantShot(this, foe);
+          foe.facing = aiShot.facing;
+          foe.aim = aiShot.aim;
+          this.spawnWeaponAction(
+            foe,
+            aiShot.weapon,
+            aiShot.power,
+            aiShot.grenadeFuse ?? 3,
+            aiShot.strikeDir ?? -1,
+            aiShot.targetX ?? w.x,
+            evs
+          );
+        }
+      }
+      evs.push({ type: 'banner', text: CALLOUTS.wego_lock, tone: 'gold' });
+      this.enterRetreat();
+      return;
+    }
+
+    // 2) 常规 / 击飞乱斗 / 抽牌连招模式
+    const res = this.spawnWeaponAction(
+      w,
+      weapon,
+      power,
+      this.grenadeFuse,
+      this.strikeDir,
+      this.targetX,
+      evs
+    );
+    if (res === 'continue_shotgun') {
+      return;
+    }
+
+    // 抽牌连招模式：若本回合仍有剩余火药费与可打手牌（且未搁置近身雷管），继续留在当前回合连打下一张牌！
+    if (this.playRule === 'cards' && weapon !== 'dynamite') {
+      this.shotsLeft = 2;
+      const nextPlayable = this.cardHand.find((c) => this.cardMana >= CARD_COSTS[c]);
+      if (nextPlayable) {
+        this.weapon = nextPlayable;
+        this.turnTimer = Math.max(this.turnTimer, 9.0);
+        return;
+      }
+    }
+
+    this.enterRetreat();
   }
 
   private enterRetreat(): void {
@@ -1097,6 +1622,34 @@ export class Sim {
 
   /** 更新全部飞行炮弹与延时炸药 */
   private stepProjs(dt: number, evs: WormEv[]): void {
+    // 双盲齐射（wego）空中弹碰弹殉爆检测
+    if (this.playRule === 'wego' && this.projs.length >= 2) {
+      outer: for (let i = this.projs.length - 1; i >= 1; i--) {
+        const a = this.projs[i];
+        if (a.kind === 'dynamite' || a.team === undefined) continue;
+        for (let j = i - 1; j >= 0; j--) {
+          const b = this.projs[j];
+          if (b.kind === 'dynamite' || b.team === undefined || a.team === b.team) {
+            continue;
+          }
+          const d0 = Math.hypot(a.x - b.x, a.y - b.y);
+          const dMid = Math.hypot(
+            a.x + a.vx * dt * 0.5 - (b.x + b.vx * dt * 0.5),
+            a.y + a.vy * dt * 0.5 - (b.y + b.vy * dt * 0.5)
+          );
+          if (Math.min(d0, dMid) <= 1.12) {
+            const cx = (a.x + b.x) * 0.5;
+            const cy = (a.y + b.y) * 0.5;
+            this.projs.splice(i, 1);
+            this.projs.splice(j, 1);
+            evs.push({ type: 'banner', text: CALLOUTS.clash, tone: 'gold' });
+            this.explode(cx, cy, 2.85, 62, 17.5, -1, evs);
+            break outer;
+          }
+        }
+      }
+    }
+
     const spawned: Proj[] = [];
 
     for (let i = this.projs.length - 1; i >= 0; i--) {
@@ -1273,6 +1826,7 @@ export class Sim {
               maxFuse: 2.6,
               spin: (k - 2) * 5,
               ownerId: p.ownerId,
+              team: p.team,
             });
           }
         } else if (p.kind === 'miniBanana') {
@@ -1505,9 +2059,16 @@ export class Sim {
             snapY += 0.025;
           }
           w.y = snapY;
+          const wasLeap = w.leapFlight;
+          w.leapFlight = false;
 
-          // 高处重摔扣血
-          if (impactVy > 14.0 && !w.jetpack) {
+          // 高处重摔扣血（弹射飞跃自身或击飞乱斗模式免除摔伤）
+          if (
+            impactVy > 14.0 &&
+            !w.jetpack &&
+            !wasLeap &&
+            this.playRule !== 'smash'
+          ) {
             const fallDmg = Math.min(35, Math.max(1, Math.round((impactVy - 14.0) * 2.1)));
             const pusher = this.lastPusher.get(w.id) ?? -1;
             this.damageWorm(w, fallDmg, pusher, evs);
@@ -1565,6 +2126,7 @@ export class Sim {
     dirBiasX = 0,
     dirBiasY = 0
   ): void {
+    const smashRScale = this.playRule === 'smash' ? 1.16 : 1;
     const queue: Array<{
       x: number;
       y: number;
@@ -1577,7 +2139,7 @@ export class Sim {
       {
         x: bx,
         y: by,
-        r: baseRadius * SIM_CFG.blastScale,
+        r: baseRadius * SIM_CFG.blastScale * smashRScale,
         dmg: maxDmg,
         knock: maxKnock,
         bx: dirBiasX,
@@ -1621,7 +2183,9 @@ export class Sim {
             nx /= n2;
             ny /= n2;
 
-            const imp = cur.knock * (0.35 + 0.65 * t);
+            const smashMul =
+              this.playRule === 'smash' ? 1 + w.smashPct / 55 : 1;
+            const imp = cur.knock * (0.35 + 0.65 * t) * smashMul;
             w.vx += nx * imp;
             w.vy = Math.max(w.vy + ny * imp, 3.2);
             w.y += 0.08;
@@ -1692,6 +2256,30 @@ export class Sim {
 
   private damageWorm(victim: Worm, dmg: number, attackerId: number, evs: WormEv[]): void {
     if (!victim.alive || dmg <= 0) return;
+    victim.smashPct = Math.min(
+      999,
+      victim.smashPct + dmg * (this.playRule === 'smash' ? 1.55 : 1.1)
+    );
+
+    if (this.playRule === 'smash') {
+      victim.hp = Math.max(1, 100 - Math.min(99, Math.round(victim.smashPct * 0.42)));
+      victim.hurtT = 0.45;
+      if (attackerId >= 0) {
+        const atk = this.worms[attackerId];
+        if (atk && atk.team !== victim.team) {
+          atk.damageDealt += dmg;
+        }
+      }
+      evs.push({
+        type: 'hurt',
+        wormId: victim.id,
+        dmg,
+        x: victim.x,
+        y: victim.y + 0.9,
+      });
+      return;
+    }
+
     const actual = Math.min(victim.hp, dmg);
     victim.hp -= actual;
     victim.hurtT = 0.45;
@@ -1784,12 +2372,17 @@ export class Sim {
       return;
     }
 
-    // 轮换下一队与队内下一只存活虫子
-    const nextTeam: 0 | 1 = this.activeTeam === 0 ? 1 : 0;
+    // 轮换下一队与队内下一只存活虫子（双盲齐射模式下双方同回合已齐射，每轮回到 0 队起手）
+    const nextTeam: 0 | 1 =
+      this.playRule === 'wego' ? 0 : this.activeTeam === 0 ? 1 : 0;
+    const suddenStart =
+      this.playRule === 'smash' || this.playRule === 'wego'
+        ? 5
+        : SIM_CFG.suddenRound;
     if (nextTeam === 0) {
       this.round++;
       // 决死回合起每轮自动涨水
-      if (this.round >= SIM_CFG.suddenRound) {
+      if (this.round >= suddenStart) {
         this.triggerWaterRise();
         if (this.pendingEvents.length > 0) {
           evs.push(...this.pendingEvents);
@@ -1806,7 +2399,7 @@ export class Sim {
           this.pendingEvents.length = 0;
         }
       }
-    } else if (this.round >= SIM_CFG.suddenRound + 3) {
+    } else if (this.round >= suddenStart + 3) {
       // 超长残局加速涨水，杜绝无限僵局
       this.triggerWaterRise();
       if (this.pendingEvents.length > 0) {
@@ -1835,6 +2428,14 @@ export class Sim {
     }
     if (!chosen) return;
 
+    for (const w of this.worms) {
+      w.moveGoalX = null;
+    }
+    this.wegoQueued = null;
+    this.moveBudgetLeft = TAP_MOVE_RANGE;
+    this.slingLeapsLeft = 1;
+    this.slingLeapArmed = this.moveStyle === 'sling';
+
     this.activeId = chosen.id;
     this.phase = 'turn';
     this.shotsLeft = 2;
@@ -1842,8 +2443,10 @@ export class Sim {
     this.charging = false;
     this.nonChargeConsumed = false;
     this.jetActivatedThisTurn = false;
-    this.turnTimer = SIM_CFG.turnSec;
-    if (!this.canUse(nextTeam, this.weapon) || this.weapon === 'jetpack') {
+    this.turnTimer = this.turnDuration();
+    if (this.playRule === 'cards') {
+      this.dealCardHand();
+    } else if (!this.canUse(nextTeam, this.weapon) || this.weapon === 'jetpack') {
       this.weapon = 'bazooka';
     }
     this.targetX = this.findInitialTargetX(nextTeam);
@@ -1952,6 +2555,7 @@ export class Sim {
     }
 
     this.worms = [];
+    const roster = SPECIES_ROSTER[this.species] ?? SPECIES_ROSTER.worm;
     let idCounter = 0;
     for (const team of [0, 1] as const) {
       for (let slot = 0; slot < 4; slot++) {
@@ -1962,7 +2566,7 @@ export class Sim {
           team,
           slot,
           hat: slot,
-          name: WORM_NAMES[team][slot] ?? `虫兵${slot + 1}`,
+          name: roster[team]?.[slot] ?? `队员${slot + 1}`,
           x: pt.x,
           y: pt.y,
           vx: 0,
@@ -1980,6 +2584,9 @@ export class Sim {
           hurtT: 0,
           kills: 0,
           damageDealt: 0,
+          smashPct: 0,
+          moveGoalX: null,
+          leapFlight: false,
         });
       }
     }

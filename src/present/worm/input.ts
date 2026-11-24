@@ -53,6 +53,11 @@ export class WormInput {
   cycleOptionPressed = false;
   weaponStep = 0; // -1 上一把，+1 下一把（手柄 LB/RB）
   pickedWeapon: WeaponId | null = null;
+  pickedCardSlot: number | null = null;
+  cycleSpeciesPressed = false;
+  cycleMovePressed = false;
+  cycleRulePressed = false;
+  endTurnPressed = false;
   restartPressed = false;
 
   private keys = new Set<string>();
@@ -63,8 +68,13 @@ export class WormInput {
     overview: false,
     mode: false,
     option: false,
+    species: false,
+    moveStyle: false,
+    playRule: false,
+    endTurn: false,
     restart: false,
     weapon: null as WeaponId | null,
+    cardSlot: null as number | null,
   };
   private prevFireDown = false;
   private padPrev: boolean[] = [];
@@ -99,11 +109,20 @@ export class WormInput {
         this.keyPulses.overview = true;
       } else if (k === 'm') {
         this.keyPulses.mode = true;
+      } else if (k === 'c') {
+        this.keyPulses.species = true;
+      } else if (k === 'z') {
+        this.keyPulses.moveStyle = true;
+      } else if (k === 'x') {
+        this.keyPulses.playRule = true;
+      } else if (k === 'r') {
+        this.keyPulses.endTurn = true;
       } else if (k === ' ') {
         this.keyPulses.restart = true;
       } else if (raw >= '1' && raw <= '8') {
         const idx = Number(raw) - 1;
         if (WEAPON_IDS[idx]) this.keyPulses.weapon = WEAPON_IDS[idx];
+        if (idx < 4) this.keyPulses.cardSlot = idx;
       }
     });
 
@@ -257,7 +276,12 @@ export class WormInput {
     this.overviewTogglePressed = this.keyPulses.overview || padOverview;
     this.modeTogglePressed = this.keyPulses.mode;
     this.cycleOptionPressed = this.keyPulses.option || padOption;
+    this.cycleSpeciesPressed = this.keyPulses.species;
+    this.cycleMovePressed = this.keyPulses.moveStyle;
+    this.cycleRulePressed = this.keyPulses.playRule;
+    this.endTurnPressed = this.keyPulses.endTurn;
     this.pickedWeapon = this.keyPulses.weapon;
+    this.pickedCardSlot = this.keyPulses.cardSlot;
     this.weaponStep = padStep;
     this.restartPressed = this.keyPulses.restart || padRestart;
 
@@ -267,8 +291,13 @@ export class WormInput {
     this.keyPulses.overview = false;
     this.keyPulses.mode = false;
     this.keyPulses.option = false;
+    this.keyPulses.species = false;
+    this.keyPulses.moveStyle = false;
+    this.keyPulses.playRule = false;
+    this.keyPulses.endTurn = false;
     this.keyPulses.restart = false;
     this.keyPulses.weapon = null;
+    this.keyPulses.cardSlot = null;
   }
 
   /** 是否有主动操控动作（用于自动打断手动拖拽巡看并把镜头拉回行动虫） */

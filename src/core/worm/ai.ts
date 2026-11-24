@@ -9,7 +9,7 @@ import {
 } from './data';
 import type { Sim, TurnIntent, Worm } from './sim';
 
-interface AiPlan {
+export interface AiPlan {
   weapon: WeaponId;
   facing: 1 | -1;
   aim: number;
@@ -72,14 +72,14 @@ export class WormAi {
     }
     if (sim.phase !== 'turn') return out;
 
-    const turnKey = sim.totalTurns * 16 + actor.id;
+    const turnKey = (sim.totalTurns * 16 + actor.id) * 8 + sim.cardActionsTaken;
     if (turnKey !== this.plannedTurnKey) {
       this.plannedTurnKey = turnKey;
       this.plannedShotsLeft = sim.shotsLeft;
       this.usedJetThisTurn = false;
       this.plan = this.buildPlan(sim, actor, false);
-      this.thinkTimer = 0.46;
-      this.walkTimer = 1.35;
+      this.thinkTimer = sim.cardActionsTaken > 0 ? 0.3 : 0.46;
+      this.walkTimer = sim.moveStyle === 'sling' ? 0 : 1.25;
       this.jetTimer = this.plan.useJetFirst ? 1.75 : 0;
       this.stuckX = actor.x;
       this.stuckT = 0;
@@ -313,6 +313,11 @@ export class WormAi {
     return false;
   }
 
+  /** 供双盲齐射（wego）模式同步解算电脑方当前角色的即时开火方案 */
+  planInstantShot(sim: Sim, actor: Worm): AiPlan {
+    return this.buildPlan(sim, actor, false, true);
+  }
+
   /** 综合评估全部可用武器与试射弹道，挑出最高收益方案 */
   private buildPlan(
     sim: Sim,
@@ -321,9 +326,11 @@ export class WormAi {
     forbidJet = false
   ): AiPlan {
     const enemies = sim.worms.filter((w) => w.alive && w.team !== actor.team);
+    const defaultWep: WeaponId =
+      sim.playRule === 'cards' && sim.cardHand.length > 0 ? sim.cardHand[0] : 'bazooka';
     if (enemies.length === 0) {
       return {
-        weapon: 'bazooka',
+        weapon: defaultWep,
         facing: actor.facing,
         aim: 0.4,
         power: 0.5,
@@ -333,7 +340,8 @@ export class WormAi {
     }
 
     const candidates: AiPlan[] = [];
-    const standOffsets = forceShotgun ? [0] : [0, -1.5, 1.5];
+    const standOffsets =
+      forceShotgun || forbidJet || sim.moveStyle === 'sling' ? [0] : [0, -1.5, 1.5];
     const standPositions: number[] = [];
     for (const off of standOffsets) {
       const sx = actor.x + off;

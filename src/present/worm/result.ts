@@ -187,7 +187,7 @@ export class WormResult {
   }
 
   private syncSpecimen(sim: Sim): void {
-    const sig = `${sim.seed}|${sim.winner}|${sim.totalTurns}`;
+    const sig = `${sim.seed}|${sim.winner}|${sim.totalTurns}|${sim.species}`;
     if (sig === this.specimenSig) return;
     this.specimenSig = sig;
 
@@ -208,7 +208,7 @@ export class WormResult {
       const hat = hero ? hero.hat : 0;
 
       const wrap = new THREE.Group();
-      const raw = buildWormSpecimen(winTeam, hat, 'bazooka');
+      const raw = buildWormSpecimen(winTeam, hat, 'bazooka', sim.species);
       raw.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(raw);
       const size = box.getSize(new THREE.Vector3());

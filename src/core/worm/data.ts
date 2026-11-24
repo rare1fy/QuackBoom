@@ -146,6 +146,33 @@ export type BiomeId = 'meadow' | 'rust' | 'magma';
 
 export const BIOME_IDS: BiomeId[] = ['meadow', 'rust', 'magma'];
 
+/** 实验室可切换的 4 套贱萌主角物种 */
+export type SpeciesId = 'duck' | 'veggie' | 'seal' | 'worm';
+export const SPECIES_IDS: SpeciesId[] = ['duck', 'veggie', 'seal', 'worm'];
+
+/** 实验室可切换的 3 种移动端走位形式 */
+export type MoveStyle = 'tap' | 'sling' | 'walk';
+export const MOVE_STYLES: MoveStyle[] = ['tap', 'sling', 'walk'];
+
+/** 实验室可切换的 4 种核心对局玩法 */
+export type PlayRule = 'smash' | 'wego' | 'cards' | 'classic';
+export const PLAY_RULES: PlayRule[] = ['smash', 'wego', 'cards', 'classic'];
+
+/** 抽牌连招模式（cards）每回合火药费上限与单卡费用 */
+export const MAX_CARD_MANA = 3;
+export const CARD_COSTS: Record<WeaponId, number> = {
+  jetpack: 1,
+  shotgun: 1,
+  grenade: 1,
+  bat: 1,
+  bazooka: 2,
+  banana: 2,
+  airstrike: 2,
+  dynamite: 2,
+};
+
+export const TAP_MOVE_RANGE = 5.8;
+
 export const WIND_ACCEL = 9.0;
 
 export const SIM_CFG = {

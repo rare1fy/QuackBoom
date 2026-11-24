@@ -1,8 +1,20 @@
 // 轰虫战纪 3D 实物 HUD：顶部发条秒表+3D风向标+双队玻璃血柱、左上黄铜望远镜、左下胶木摇杆+双弹簧踏板、右下起爆活塞压力表+8格立体军火木箱
 // 严格遵守：全 3D 立体块体构造、保留两侧与底部真实透视偏转、按钮表面零文字、低 Draw Call 合并网格、双视口文字零重叠零压边。
 import * as THREE from 'three';
-import { WEAPON_IDS, WEAPONS, type WeaponId } from '../../core/worm/data';
-import { TEAM_NAMES, WEAPON_TEXT } from '../../core/worm/names';
+import {
+  CARD_COSTS,
+  MAX_CARD_MANA,
+  WEAPON_IDS,
+  WEAPONS,
+  type WeaponId,
+} from '../../core/worm/data';
+import {
+  MOVE_TEXT,
+  RULE_TEXT,
+  SPECIES_TEXT,
+  TEAM_NAMES,
+  WEAPON_TEXT,
+} from '../../core/worm/names';
 import type { Sim, Worm } from '../../core/worm/sim';
 import { buildWeaponMesh } from './weapons3d';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
@@ -61,6 +73,12 @@ export interface HudActions {
   onToggleOverview?: () => void;
   onJump?: () => void;
   onBackflip?: () => void;
+  onCycleSpecies?: () => void;
+  onCycleMove?: () => void;
+  onCycleRule?: () => void;
+  onToggleLeap?: () => void;
+  onPickCard?: (slotIdx: number) => void;
+  onEndTurn?: () => void;
 }
 
 export interface StickTouchState {
@@ -74,7 +92,7 @@ export interface StickTouchState {
 }
 
 interface TubeGauge {
-  fill: THREE.Mesh;
+  idx: number;
   tx: number;
   shownHp: number;
 }
@@ -96,6 +114,9 @@ const STATIC_TEXT_KEYS = [
   'hud.team0',
   'hud.team1',
   'hud.spy',
+  'hud.lab.0',
+  'hud.lab.1',
+  'hud.lab.2',
   'hud.stick',
   'hud.jump',
   'hud.flip',
@@ -104,6 +125,8 @@ const STATIC_TEXT_KEYS = [
   'hud.opt',
   'hud.rack.title',
   'hud.rack.desc',
+  'hud.cards.info',
+  'hud.cards.end',
 ];
 
 /** 将 3D 武器微缩模型归一化居中包进指定尺寸的容器组（对细长枪械/球棒做视觉饱满补偿） */
@@ -159,12 +182,14 @@ export class WormHud {
   // 各控件屏幕坐标与热区半径
   private posTop = { x: 640, y: 52 };
   private posSpy = { x: 60, y: 52, r: 36 };
+  private posLab = { x: 56, y: 186, rowGap: 46 };
   private posJump = { x: 206, y: 640, r: 33 };
   private posFlip = { x: 206, y: 562, r: 33 };
   private posFire = { x: 1186, y: 624, r: 50 };
   private posCrate = { x: 1072, y: 636, r: 40 };
   private posOpt = { x: 1072, y: 552, r: 32 };
   private posRack = { x: 1068, y: 408, w: 348, h: 176 };
+  private posCardTray = { x: 940, y: 634, w: 312, h: 78 };
 
   // 触控按压追踪与弹簧动效
   private jumpPid = -1;
@@ -176,8 +201,10 @@ export class WormHud {
   private optSp = new Spring(300, 18);
   private spySp = new Spring(240, 18);
   private rackSp = new Spring(260, 20);
+  private labSps = [new Spring(320, 18), new Spring(320, 18), new Spring(320, 18)];
+  private endBellSp = new Spring(300, 18);
 
-  // ① 顶部中央：秒表 + 旋转风向标 + 双队各 4 根玻璃血柱
+  // ① 顶部中央：秒表 + 旋转风向标 + 双队各 4 根玻璃血柱（单 InstancedMesh 合批）
   private topRig: THREE.Group;
   private clockHand: THREE.Group;
   private alarmLamp: THREE.Mesh;
@@ -185,9 +212,13 @@ export class WormHud {
   private windRotor: THREE.Group;
   private windVane: THREE.Group;
   private windRotorAngle = 0;
-  private windBarsL: THREE.Mesh[] = [];
-  private windBarsR: THREE.Mesh[] = [];
+  private windBarsMesh!: THREE.InstancedMesh;
+  private tubesMesh!: THREE.InstancedMesh;
   private tubes: [TubeGauge[], TubeGauge[]] = [[], []];
+  private _uiM4 = new THREE.Matrix4();
+  private _uiPos = new THREE.Vector3();
+  private _uiQuat = new THREE.Quaternion();
+  private _uiScl = new THREE.Vector3();
 
   // ② 左上角：3D 黄铜单筒望远镜钮
   private spyRig: THREE.Group;
@@ -207,7 +238,8 @@ export class WormHud {
   // ④ 右下角：起爆器活塞压力表开火钮 + 3D 军火小木箱钮 + 副调节钮 + 8格军火木架
   private fireRig: THREE.Group;
   private firePlunger: THREE.Group;
-  private gaugeSegs: THREE.Mesh[] = [];
+  private gaugeSegsMesh!: THREE.InstancedMesh;
+  private gaugeCoords: Array<{ x: number; y: number }> = [];
 
   private crateRig: THREE.Group;
   private crateLid: THREE.Group;
@@ -224,6 +256,23 @@ export class WormHud {
   private rackSlots: CrateSlot[] = [];
   private rackSelector!: THREE.Mesh;
 
+  // ⑤ 左上角实验室 3D 黄铜三联拨钮盘（物种 / 走位 / 玩法）
+  private labRig: THREE.Group;
+  private labCaps: THREE.Group[] = [];
+
+  // ⑥ 抽牌连招模式（cards）右下 3D 四联木牌托架 + 3 颗火药晶石 + 收手铜钮
+  private cardTrayRig: THREE.Group;
+  private cardPlaques: Array<{
+    group: THREE.Group;
+    holder: THREE.Group;
+    shownWeapon: WeaponId | null;
+    weaponMesh: THREE.Group | null;
+    costPip2: THREE.Mesh;
+  }> = [];
+  private cardSelector!: THREE.Mesh;
+  private manaGems: THREE.Mesh[] = [];
+  private endBellCap: THREE.Group;
+
   constructor(private L: UiLayer, actions: HudActions = {}) {
     this.actions = actions;
 
@@ -236,10 +285,13 @@ export class WormHud {
     this.windVane = new THREE.Group();
     this.buildTopInstrument();
 
-    // ---- ② 构建左上角 3D 黄铜单筒望远镜钮 ----
+    // ---- ② 构建左上角 3D 黄铜单筒望远镜钮 + 实验室三联切换拨盘 ----
     this.spyRig = uiGroup(L);
     this.spyExtend = new THREE.Group();
     this.buildSpyglassButton();
+
+    this.labRig = uiGroup(L);
+    this.buildLabConsole();
 
     // ---- ③ 构建左下角胶木摇杆与双弹簧踏板钮 ----
     this.stickRig = uiGroup(L);
@@ -256,7 +308,7 @@ export class WormHud {
     this.flipCoils = new THREE.Group();
     this.buildPedalButton(this.flipRig, this.flipCap, this.flipCoils, 'backflip');
 
-    // ---- ④ 构建右下角主开火活塞钮、军火箱钮、副调节钮与展开式 8 格军火木架 ----
+    // ---- ④ 构建右下角主开火活塞钮、军火箱钮、副调节钮、8格军火木架与抽牌四联木架 ----
     this.fireRig = uiGroup(L);
     this.firePlunger = new THREE.Group();
     this.buildFirePlunger();
@@ -275,6 +327,10 @@ export class WormHud {
     this.rackRig = uiGroup(L, { noTilt: true });
     this.buildArmoryRack();
 
+    this.cardTrayRig = uiGroup(L);
+    this.endBellCap = new THREE.Group();
+    this.buildCardTray();
+
     this.layout(this.W, this.H);
   }
 
@@ -283,59 +339,48 @@ export class WormHud {
   private buildTopInstrument(): void {
     const boxes: BoxSpec[] = [];
 
+    // 8 根双队血柱合为 1 个单 InstancedMesh（省 7 次 Draw Call）
+    const tubeGeo = new THREE.BoxGeometry(11.5, 1, 3.6);
+    const tubeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    this.tubesMesh = new THREE.InstancedMesh(tubeGeo, tubeMat, 8);
+    this.tubesMesh.frustumCulled = false;
+    this.topRig.add(this.tubesMesh);
+
     // 精雕两侧对称胡桃木镶黄铜玻璃血柱架
     for (const side of [-1, 1] as const) {
       const cx = side * 120;
       const w = 126;
       const h = 52;
       const teamIdx = side < 0 ? 0 : 1;
-      // 深胡桃厚箱底与侧壁加强筋
       boxes.push([cx, 6, w, h, -7, 14, WALNUT]);
       boxes.push([cx + side * (w / 2 + 1), 6, 2.4, h - 8, -6, 10, PINE_MID]);
       boxes.push([cx, 6, w - 8, h - 8, -0.5, 2.5, WALNUT_DEEP]);
-      // 上下贯穿标准黄铜锁扣横梁 + 亮铜铆钉
       boxes.push([cx, 29, w + 2, 5.5, 2.5, 5, BRASS]);
       boxes.push([cx, -17, w + 2, 5.5, 2.5, 5, BRASS_DARK]);
       boxes.push([cx, 31.2, w - 8, 1.5, 4.5, 2, BRASS_BRIGHT]);
-      // 外侧立体黄铜包角
       boxes.push([cx + side * (w / 2 - 5), 27, 12, 5, 4, 4, BRASS_BRIGHT]);
       boxes.push([cx + side * (w / 2 - 2), 21, 5, 14, 4, 4, BRASS]);
       boxes.push([cx + side * (w / 2 - 5), -15, 12, 5, 4, 4, BRASS]);
       boxes.push([cx + side * (w / 2 - 2), -9, 5, 14, 4, 4, BRASS_DARK]);
 
-      // 每队共享 1 份双色发光液柱几何体（合并主液柱与高光亮芯，每根血柱仅 1 次 Draw Call）
-      const mainCol = teamIdx === 0 ? TEAM_RED : TEAM_BLUE;
-      const hiCol = teamIdx === 0 ? 0xffa696 : 0xa6e0ff;
-      const protoTube = buildLampBlocks(
-        [
-          [0, 0, 11.5, 1, 0, 3.5, mainCol],
-          [-3.2, 0, 2.8, 0.96, 0.6, 3.8, hiCol],
-        ],
-        1.48,
-      );
-      const sharedTubeGeo = protoTube.geometry;
-      sharedTubeGeo.userData.shared = true;
+      const mainCol = new THREE.Color(teamIdx === 0 ? TEAM_RED : TEAM_BLUE).multiplyScalar(1.48);
 
       for (let i = 0; i < 4; i++) {
         const tx = cx - 42 + i * 28;
-        // 玻璃暗管槽与两侧通透反光边
+        const idx = teamIdx * 4 + i;
         boxes.push([tx, 6, 15, 36, 1.5, 4, GLASS_TUBE]);
         boxes.push([tx - 7.2, 6, 1.6, 35, 3.6, 2, GLASS_RIM]);
         boxes.push([tx + 7.2, 6, 1.6, 35, 3.6, 2, IRON_DARK]);
-        // 上下黄铜封盖帽、暗底顶珠与底座箍（全并入静态合并网格，0 额外 Draw Call）
         boxes.push([tx, 25.5, 19, 4.5, 3.5, 6, BRASS]);
         boxes.push([tx, 27.5, 13, 2.2, 4.2, 5, BRASS_BRIGHT]);
         boxes.push([tx, 30.0, 6.2, 2.8, 4.4, 4.2, teamIdx === 0 ? TEAM_RED_DARK : TEAM_BLUE_DARK]);
         boxes.push([tx, -13.5, 19, 4.5, 3.5, 6, BRASS_DARK]);
 
-        const fill = i === 0 ? protoTube : new THREE.Mesh(sharedTubeGeo, protoTube.material);
-        fill.castShadow = false;
-        fill.receiveShadow = false;
-        fill.position.set(tx, 6, 3.4);
-        this.topRig.add(fill);
-        this.tubes[teamIdx].push({ fill, tx, shownHp: 1 });
+        this.tubesMesh.setColorAt(idx, mainCol);
+        this.tubes[teamIdx].push({ idx, tx, shownHp: 1 });
       }
     }
+    if (this.tubesMesh.instanceColor) this.tubesMesh.instanceColor.needsUpdate = true;
 
     // 中央连接桥板与发条秒表发条冠
     boxes.push([0, 6, 118, 44, -8, 12, OLIVE_DARK]);
@@ -377,7 +422,13 @@ export class WormHud {
     boxes.push([0, -32, 26, 22, 2.5, 6, OLIVE_STEEL]);
     boxes.push([0, -32, 20, 18, 4.5, 4, BRASS_DARK]);
 
-    // 左右各 5 格风力暗铜灯槽框（并入静态网格）+ 点亮态发光灯块（熄灭时 visible = false 零 Draw Call）
+    // 左右各 5 格风力暗铜灯槽框（并入静态网格）+ 点亮态单 InstancedMesh（省 4 次 Draw Call）
+    const barGeo = new THREE.BoxGeometry(7.8, 1, 3.8);
+    const barMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    this.windBarsMesh = new THREE.InstancedMesh(barGeo, barMat, 5);
+    this.windBarsMesh.count = 0;
+    this.windBarsMesh.visible = false;
+    this.windBarsMesh.frustumCulled = false;
     for (let i = 0; i < 5; i++) {
       const hSlot = 6 + i * 2;
       const dx = 22 + i * 13.5;
@@ -385,18 +436,11 @@ export class WormHud {
       boxes.push([dx, -32, 9.5, hSlot + 2.4, 2.2, 3, WALNUT_DEEP]);
       boxes.push([-dx, -32, 7.6, hSlot, 3.6, 2.8, BRASS_DARK]);
       boxes.push([dx, -32, 7.6, hSlot, 3.6, 2.8, BRASS_DARK]);
-
-      const lampCol = i >= 3 ? ORANGE_LAMP : AMBER_LAMP;
-      const barL = lampPart(lampCol, 1.6, 7.8, hSlot, 3.8);
-      barL.position.set(-dx, -32, 5.2);
-      barL.visible = false;
-      const barR = lampPart(lampCol, 1.6, 7.8, hSlot, 3.8);
-      barR.position.set(dx, -32, 5.2);
-      barR.visible = false;
-      this.windBarsL.push(barL);
-      this.windBarsR.push(barR);
-      this.topRig.add(barL, barR);
+      const lampCol = new THREE.Color(i >= 3 ? ORANGE_LAMP : AMBER_LAMP).multiplyScalar(1.6);
+      this.windBarsMesh.setColorAt(i, lampCol);
     }
+    if (this.windBarsMesh.instanceColor) this.windBarsMesh.instanceColor.needsUpdate = true;
+    this.topRig.add(this.windBarsMesh);
 
     // 八角黄铜发条秒表盘壳体（外阶梯标准黄铜 -> 亮黄铜圈 -> 黑胶木表盘底）
     const octs = [
@@ -589,6 +633,13 @@ export class WormHud {
   private buildFirePlunger(): void {
     const boxes: BoxSpec[] = [...brassCornerBlocks(84, 84, -1, 12, 15, 4)];
 
+    const segGeo = new THREE.BoxGeometry(6.6, 6.6, 4.2);
+    const segMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    this.gaugeSegsMesh = new THREE.InstancedMesh(segGeo, segMat, 8);
+    this.gaugeSegsMesh.count = 0;
+    this.gaugeSegsMesh.visible = false;
+    this.gaugeSegsMesh.frustumCulled = false;
+
     for (let i = 0; i < 8; i++) {
       const deg = 212 - (i * 244) / 7;
       const rad = (deg * Math.PI) / 180;
@@ -599,12 +650,11 @@ export class WormHud {
       boxes.push([gx, gy, 7.8, 7.8, 4.2, 3.5, WALNUT_DEEP]);
 
       const segCol = i < 3 ? AMBER_LAMP : i < 6 ? ORANGE_LAMP : DANGER_LAMP;
-      const seg = lampPart(segCol, 1.75, 6.6, 6.6, 4.2);
-      seg.position.set(gx, gy, 6.2);
-      seg.visible = false;
-      this.gaugeSegs.push(seg);
-      this.fireRig.add(seg);
+      this.gaugeSegsMesh.setColorAt(i, new THREE.Color(segCol).multiplyScalar(1.75));
+      this.gaugeCoords.push({ x: gx, y: gy });
     }
+    if (this.gaugeSegsMesh.instanceColor) this.gaugeSegsMesh.instanceColor.needsUpdate = true;
+    this.fireRig.add(this.gaugeSegsMesh);
 
     const baseOcts = [
       { x: 0, y: 0, z: -8, rFront: 43, rBack: 45, depth: 15, color: WALNUT },
@@ -814,6 +864,145 @@ export class WormHud {
     this.rackRig.visible = false;
   }
 
+  /** 左上角实验室 3D 胡桃木镶黄铜三联拨钮盘（物种 / 走位 / 玩法，按钮表面零文字） */
+  private buildLabConsole(): void {
+    const boxes: BoxSpec[] = [
+      [0, 0, 48, 138, -7, 11, WALNUT],
+      [0, 0, 42, 132, -1, 3, WALNUT_DEEP],
+      ...brassCornerBlocks(48, 138, 1, 8, 11, 3),
+    ];
+
+    const ys = [46, 0, -46];
+    for (let i = 0; i < 3; i++) {
+      const cy = ys[i];
+      boxes.push([0, cy, 38, 34, 1, 3.5, OLIVE_DARK]);
+      boxes.push([0, cy + 17, 40, 2.5, 2, 4, BRASS]);
+      boxes.push([0, cy - 17, 40, 2.5, 2, 4, BRASS_DARK]);
+
+      const cap = new THREE.Group();
+      cap.position.set(0, cy, 6.5);
+      const capSpecs: BoxSpec[] = [
+        [0, 0, 32, 28, 0, 4.5, PINE_WARM],
+        [0, 0, 26, 22, 2, 3, BAKELITE],
+      ];
+      if (i === 0) {
+        // 物种钮浮雕：立体橘黄小鸭扁嘴与头冠（零文字）
+        capSpecs.push(
+          [0, 3, 12, 10, 4.5, 4, 0xfaf8f0],
+          [2, -2, 13, 5, 5.2, 4.5, ORANGE_LAMP],
+          [-3, 8, 6, 3, 4.8, 3.5, TEAM_RED],
+        );
+      } else if (i === 1) {
+        // 走位钮浮雕：立体黄铜 Y 字弹弓叉（零文字）
+        capSpecs.push(
+          [0, -5, 4.5, 10, 4.5, 4, BRASS],
+          [-5.5, 4, 4.2, 10, 4.8, 4.2, BRASS_BRIGHT],
+          [5.5, 4, 4.2, 10, 4.8, 4.2, BRASS_BRIGHT],
+          [0, 5, 14, 2.5, 5.2, 3, AMBER_LAMP],
+        );
+      } else {
+        // 玩法钮浮雕：立体双星对撞徽章（零文字）
+        capSpecs.push(
+          [0, 0, 16, 5, 4.8, 4, AMBER_LAMP],
+          [0, 0, 5, 16, 4.8, 4, AMBER_LAMP],
+          [0, 0, 9, 9, 5.4, 4.2, COPPER_TIP],
+        );
+      }
+      cap.add(buildBlocks(capSpecs));
+      this.labCaps.push(cap);
+      this.labRig.add(cap);
+    }
+
+    this.labRig.add(buildBlocks(boxes));
+  }
+
+  /** 抽牌连招模式（cards）右下 3D 四联木牌槽 + 3 颗火药费琥珀晶石 + 左侧收手铜钟钮 */
+  private buildCardTray(): void {
+    const W = 312;
+    const H = 68;
+    const boxes: BoxSpec[] = [
+      [8, 0, W, H, -8, 14, WALNUT],
+      [8, 0, W - 10, H - 10, -1, 3, WALNUT_DEEP],
+      [8, H / 2 - 3.5, W + 2, 6, 2, 6, PINE_WARM],
+      [8, -H / 2 + 3.5, W + 2, 6, 2, 6, PINE_MID],
+      ...brassCornerBlocks(W, H, 3, 10, 14, 3.5).map(
+        b => [b[0] + 8, b[1], b[2], b[3], b[4], b[5], b[6]] as BoxSpec
+      ),
+      // 左侧收手铜钮底座
+      [-124, 0, 38, 50, 1, 4, OLIVE_DARK],
+      // 顶部 3 枚火药晶石暗底座
+      [-62, 41, 14, 10, 1, 4, WALNUT_DEEP],
+      [-42, 41, 14, 10, 1, 4, WALNUT_DEEP],
+      [-22, 41, 14, 10, 1, 4, WALNUT_DEEP],
+    ];
+    this.cardTrayRig.add(buildBlocks(boxes));
+
+    // 3 颗发光火药费晶石
+    for (let m = 0; m < MAX_CARD_MANA; m++) {
+      const gem = lampPart(AMBER_LAMP, 1.75, 10.5, 7.5, 5.5);
+      gem.position.set(-62 + m * 20, 41, 5.5);
+      this.manaGems.push(gem);
+      this.cardTrayRig.add(gem);
+    }
+
+    // 左侧收手立体黄铜铃铛按帽（零文字）
+    this.endBellCap.position.set(-124, 0, 7.5);
+    this.endBellCap.add(
+      buildBlocks([
+        [0, 0, 30, 40, 0, 5, PINE_WARM],
+        [0, 0, 22, 28, 2.5, 3.5, BRASS_DARK],
+        [0, 2, 14, 14, 5.2, 4.5, BRASS_BRIGHT],
+        [0, 11, 6, 4, 5.5, 4.5, COPPER_TIP],
+      ])
+    );
+    this.cardTrayRig.add(this.endBellCap);
+
+    // 4 张立体木牌托板
+    for (let i = 0; i < 4; i++) {
+      const cx = -68 + i * 58;
+      const group = new THREE.Group();
+      group.position.set(cx, 0, 5);
+
+      const plaqueMesh = buildBlocks([
+        [0, 0, 50, 54, 0, 4.5, PINE_WARM],
+        [0, 2, 42, 40, 2.2, 2.5, WALNUT_DEEP],
+        [0, 24.5, 50, 3, 2, 4.5, BRASS],
+        [0, -24.5, 50, 3, 2, 4.5, BRASS_DARK],
+        // 默认第 1 颗费用铜钉常驻并入牌底
+        [-5, -20, 6.5, 5.5, 4.2, 3.5, AMBER_LAMP],
+      ]);
+      group.add(plaqueMesh);
+
+      const costPip2 = lampPart(ORANGE_LAMP, 1.65, 6.5, 5.5, 3.8);
+      costPip2.position.set(5.5, -20, 6.0);
+      group.add(costPip2);
+
+      const holder = new THREE.Group();
+      holder.position.set(0, 4, 6);
+      group.add(holder);
+
+      this.cardTrayRig.add(group);
+      this.cardPlaques.push({
+        group,
+        holder,
+        shownWeapon: null,
+        weaponMesh: null,
+        costPip2,
+      });
+    }
+
+    const selSpecs: BoxSpec[] = [];
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        selSpecs.push([sx * 21, sy * 25, 12, 3.4, 0, 4, AMBER_LAMP]);
+        selSpecs.push([sx * 25, sy * 21, 3.4, 12, 0, 4, AMBER_LAMP]);
+      }
+    }
+    this.cardSelector = buildLampBlocks(selSpecs, 1.6);
+    this.cardTrayRig.add(this.cardSelector);
+    this.cardTrayRig.visible = false;
+  }
+
   // ================================================================ 视口自适应与交互
 
   layout(w: number, h: number): void {
@@ -829,9 +1018,15 @@ export class WormHud {
       y: Math.min(Math.round(this.H - 100 * k), this.H - Math.round(42 * k) - 30),
     };
 
-    // 顶部中央仪表与左上望远镜钮
+    // 顶部中央仪表、左上望远镜钮与实验室三联拨钮盘
     this.posTop = { x: Math.round(this.W / 2), y: Math.max(34, Math.round(52 * k)) };
     this.posSpy = { x: Math.max(40, Math.round(60 * k)), y: Math.max(34, Math.round(52 * k)), r: Math.max(24, 34 * k) };
+    const labScale = k * 0.86;
+    this.posLab = {
+      x: Math.max(38, Math.round(54 * k)),
+      y: this.posSpy.y + Math.max(78, Math.round(118 * k)),
+      rowGap: Math.round(46 * labScale),
+    };
 
     // 左下双弹簧踏板钮（保底与摇杆水平间距 >= 88px，防手机端标签紧挨）
     const jumpX = Math.max(Math.round(206 * k), this.stickHome.x + 88);
@@ -870,6 +1065,15 @@ export class WormHud {
     const rx = Math.round(this.W - rackW / 2 - 26 * k);
     const ry = Math.max(Math.round(rackH / 2 + 52), Math.round(this.posCrate.y - 30 * k - rackH / 2 - 14));
     this.posRack = { x: rx, y: ry, w: rackW, h: rackH };
+
+    // 抽牌连招模式右下四联木牌托架（与右侧起爆钮留足安全水平净距）
+    const trayScale = k * 0.92;
+    this.posCardTray = {
+      x: Math.round(this.posFire.x - Math.max(198, Math.round(236 * k))),
+      y: Math.min(Math.round(this.H - 80 * k), this.H - Math.round(32 * k) - 24),
+      w: 312 * trayScale,
+      h: 68 * trayScale,
+    };
   }
 
   toggleCrate(force?: boolean): void {
@@ -925,8 +1129,50 @@ export class WormHud {
 
     if (type !== 'down') return false;
 
+    const sim = this.lastSim;
+    const moveStyle = sim?.moveStyle ?? 'walk';
+    const playRule = sim?.playRule ?? 'classic';
+
+    // 0. 左上实验室三联 3D 拨钮盘（点击立体钮帽或右侧文字均可实时热切换）
+    if (x >= this.posLab.x - 30 * this.k && x <= this.posLab.x + 158 * this.k) {
+      const rowYs = [
+        this.posLab.y - this.posLab.rowGap,
+        this.posLab.y,
+        this.posLab.y + this.posLab.rowGap,
+      ];
+      for (let i = 0; i < 3; i++) {
+        if (Math.abs(y - rowYs[i]) <= this.posLab.rowGap * 0.48) {
+          this.labSps[i].kick(14);
+          if (i === 0) this.actions.onCycleSpecies?.();
+          else if (i === 1) this.actions.onCycleMove?.();
+          else this.actions.onCycleRule?.();
+          return true;
+        }
+      }
+    }
+
+    // 0b. 抽牌连招模式（cards）右下四联木牌与收手铜钮点选
+    if (playRule === 'cards' && this.cardTrayRig.visible) {
+      const ts = this.k * 0.92;
+      const bellX = this.posCardTray.x - 124 * ts;
+      if (Math.abs(x - bellX) <= 24 * ts && Math.abs(y - this.posCardTray.y) <= 32 * ts) {
+        this.endBellSp.kick(14);
+        this.actions.onEndTurn?.();
+        return true;
+      }
+      for (let i = 0; i < 4; i++) {
+        const cx = this.posCardTray.x + (-68 + i * 58) * ts;
+        if (Math.abs(x - cx) <= 27 * ts && Math.abs(y - this.posCardTray.y) <= 34 * ts) {
+          if (sim && i < sim.cardHand.length) {
+            this.actions.onPickCard?.(i);
+          }
+          return true;
+        }
+      }
+    }
+
     // 1. 若 8 格军火木箱正在展开，优先检测木格点选
-    if (this.crateOpen) {
+    if (playRule !== 'cards' && this.crateOpen) {
       const rx0 = this.posRack.x - this.posRack.w * 0.52;
       const rx1 = this.posRack.x + this.posRack.w * 0.52;
       const ry0 = this.posRack.y - this.posRack.h * 0.54;
@@ -935,7 +1181,6 @@ export class WormHud {
         const col = Math.max(0, Math.min(3, Math.floor(((x - rx0) / (rx1 - rx0)) * 4)));
         const row = y < this.posRack.y ? 0 : 1;
         const picked = WEAPON_IDS[row * 4 + col];
-        const sim = this.lastSim;
         const usable = sim ? sim.canUse(sim.activeTeam, picked) : true;
         if (usable) {
           this.actions.onSelectWeapon?.(picked);
@@ -955,30 +1200,48 @@ export class WormHud {
       return true;
     }
 
-    // 3. 右下军火木箱开关钮
-    if (this.hitCircle(x, y, this.posCrate)) {
+    // 3. 右下军火木箱开关钮（非抽牌模式）
+    if (playRule !== 'cards' && this.hitCircle(x, y, this.posCrate)) {
       this.toggleCrate();
       return true;
     }
 
-    // 4. 右下引信/方向副调节钮（仅手雷或空袭激活且未展开军火箱时响应）
-    const curW = this.lastSim?.weapon;
-    if (!this.crateOpen && !this.rackRig.visible && (curW === 'grenade' || curW === 'airstrike') && this.hitCircle(x, y, this.posOpt)) {
+    // 4. 右下引信/方向副调节钮（手雷或空袭激活且未展开军火箱时响应）
+    const curW = sim?.weapon;
+    const optX = playRule === 'cards' ? this.posFire.x : this.posOpt.x;
+    const optY =
+      playRule === 'cards'
+        ? this.posFire.y - Math.max(66, Math.round(96 * this.k))
+        : this.posOpt.y;
+    if (
+      !this.crateOpen &&
+      !this.rackRig.visible &&
+      (curW === 'grenade' || curW === 'airstrike') &&
+      Math.hypot(x - optX, y - optY) <= this.posOpt.r
+    ) {
       this.optSp.kick(12);
       this.actions.onCycleOption?.();
       return true;
     }
 
-    // 5. 左下前跳踏板钮
-    if (this.hitCircle(x, y, this.posJump)) {
+    // 5. 左下前跳踏板钮 / 拉弓弹射模式的「飞跃切换」弹簧踏板
+    if (moveStyle === 'sling') {
+      const leapX = Math.max(56, Math.round(78 * this.k));
+      const leapY = this.posJump.y;
+      if (Math.hypot(x - leapX, y - leapY) <= this.posJump.r * 1.1) {
+        this.jumpSp.kick(14);
+        this.actions.onToggleLeap?.();
+        return true;
+      }
+    } else if (moveStyle === 'walk' && this.hitCircle(x, y, this.posJump)) {
       this.jumpPid = id;
       this.jumpSp.kick(14);
       this.actions.onJump?.();
       return true;
     }
 
-    // 6. 左下后空翻踏板钮
-    if (this.hitCircle(x, y, this.posFlip)) {
+    // 6. 左下后空翻踏板钮（仅自由滑步模式）
+    if (moveStyle === 'walk' && this.hitCircle(x, y, this.posFlip)) {
       this.flipPid = id;
       this.flipSp.kick(14);
       this.actions.onBackflip?.();
@@ -998,8 +1261,8 @@ export class WormHud {
       return true;
     }
 
-    // 8. 左下摇杆区：严格限定只在左下摇杆圆盘邻域按下才响应
-    if (st.id < 0) {
+    // 8. 左下摇杆区：仅自由滑步模式响应摇杆，点地/弹射模式留出整屏供拉弓拖拽！
+    if (moveStyle === 'walk' && st.id < 0) {
       const stickR = this.stickSize * 0.66;
       if (Math.hypot(x - this.stickHome.x, y - this.stickHome.y) <= stickR) {
         st.id = id;
@@ -1017,6 +1280,7 @@ export class WormHud {
   private setGroupsVisible(vis: boolean): void {
     this.topRig.visible = vis;
     this.spyRig.visible = vis;
+    this.labRig.visible = vis;
     this.stickRig.visible = vis;
     this.jumpRig.visible = vis;
     this.flipRig.visible = vis;
@@ -1025,6 +1289,7 @@ export class WormHud {
     if (!vis) {
       this.optRig.visible = false;
       this.rackRig.visible = false;
+      this.cardTrayRig.visible = false;
     }
   }
 
@@ -1070,32 +1335,52 @@ export class WormHud {
     const targetVaneY = wind >= 0 ? 0 : Math.PI;
     this.windVane.rotation.y += (targetVaneY - this.windVane.rotation.y) * Math.min(1, dt * 12);
 
-    // 左右各 5 格风力灯（熄灭直接 visible = false 节省 Draw Call）
+    // 左右各 5 格风力灯（单 InstancedMesh，熄灭时 visible = false 零 Draw Call）
     const litCount = absWind < 0.04 ? 0 : Math.max(1, Math.min(5, Math.round(absWind * 5)));
-    for (let i = 0; i < 5; i++) {
-      this.windBarsR[i].visible = wind > 0.04 && i < litCount;
-      this.windBarsL[i].visible = wind < -0.04 && i < litCount;
+    if (litCount > 0) {
+      const sign = wind > 0 ? 1 : -1;
+      this._uiQuat.identity();
+      for (let i = 0; i < litCount; i++) {
+        const hSlot = 6 + i * 2;
+        const dx = 22 + i * 13.5;
+        this._uiPos.set(sign * dx, -32, 5.2);
+        this._uiScl.set(1, hSlot, 1);
+        this._uiM4.compose(this._uiPos, this._uiQuat, this._uiScl);
+        this.windBarsMesh.setMatrixAt(i, this._uiM4);
+      }
+      this.windBarsMesh.count = litCount;
+      this.windBarsMesh.visible = true;
+      this.windBarsMesh.instanceMatrix.needsUpdate = true;
+    } else {
+      this.windBarsMesh.count = 0;
+      this.windBarsMesh.visible = false;
     }
 
-    // 双队各 4 根黄铜封盖玻璃血柱液位升降 + 唯一当前行动虫顶灯
+    // 双队各 4 根黄铜封盖玻璃血柱液位升降（单 InstancedMesh）+ 唯一当前行动角色顶灯
     let activeLampShown = false;
+    this._uiQuat.identity();
     for (const team of [0, 1] as const) {
       const teamWorms = sim.worms.filter((w: Worm) => w.team === team);
       for (let slot = 0; slot < 4; slot++) {
         const gauge = this.tubes[team][slot];
         const worm = teamWorms[slot];
-        const target = worm && worm.alive ? Math.max(0.05, Math.min(1, worm.hp / Math.max(1, worm.maxHp))) : 0;
+        const target =
+          worm && worm.alive
+            ? sim.playRule === 'smash'
+              ? Math.max(0.18, 1 - Math.min(0.82, worm.smashPct / 240))
+              : Math.max(0.05, Math.min(1, worm.hp / Math.max(1, worm.maxHp)))
+            : 0;
         gauge.shownHp += (target - gauge.shownHp) * Math.min(1, dt * 10);
         const hRatio = gauge.shownHp;
         const aliveShow = hRatio > 0.015;
-        gauge.fill.visible = aliveShow;
-        if (aliveShow) {
-          const fullH = 33;
-          const curH = Math.max(1.2, fullH * hRatio);
-          const baseBottom = -10.5;
-          gauge.fill.scale.set(1, curH, 1);
-          gauge.fill.position.y = baseBottom + curH / 2;
-        }
+        const fullH = 33;
+        const curH = aliveShow ? Math.max(1.2, fullH * hRatio) : 0.0001;
+        const baseBottom = -10.5;
+        this._uiPos.set(gauge.tx, aliveShow ? baseBottom + curH / 2 : -400, 3.4);
+        this._uiScl.set(1, curH, 1);
+        this._uiM4.compose(this._uiPos, this._uiQuat, this._uiScl);
+        this.tubesMesh.setMatrixAt(gauge.idx, this._uiM4);
+
         if (worm && worm.alive && worm.id === sim.activeId) {
           activeLampShown = true;
           this.activeCapLamp.position.set(gauge.tx, 30.2, 5.2);
@@ -1104,6 +1389,7 @@ export class WormHud {
         }
       }
     }
+    this.tubesMesh.instanceMatrix.needsUpdate = true;
     this.activeCapLamp.visible = activeLampShown;
 
     // 顶部文字说明（队名外移至两侧血柱架正下方，彻底避开中央风向标框）
@@ -1141,7 +1427,7 @@ export class WormHud {
       align: 'center',
     });
 
-    // ---- ② 同步左上角 3D 黄铜单筒望远镜钮 ----
+    // ---- ② 同步左上角 3D 黄铜单筒望远镜钮 + 实验室三联切换拨盘 ----
     const spyExt = this.spySp.step(this.overviewOn ? 1 : 0, dt);
     mount(L, this.spyRig, this.posSpy.x, this.posSpy.y, k * 0.94);
     this.spyExtend.position.x = spyExt * 7.5;
@@ -1158,68 +1444,163 @@ export class WormHud {
       align: 'center',
     });
 
-    // ---- ③ 同步左下角胶木摇杆 + 前跳/后空翻弹簧踏板钮 ----
-    mount(L, this.stickRig, this.stickHome.x, this.stickHome.y, k * 0.98);
-    const sx = Math.max(-1, Math.min(1, ctrl.stickX));
-    const sy = Math.max(-1, Math.min(1, ctrl.stickY));
-    this.stickPivot.rotation.set(-sy * 0.44, sx * 0.44, 0);
-    this.stickPivot.position.set(sx * 4.5, sy * 4.5, 6);
-    label(L, 'hud.stick', {
-      text: '走位·仰角',
-      x: this.stickHome.x,
-      y: this.stickHome.y + Math.round(42 * k) + 12,
-      pixScale: smallTxt,
-      color: TXT_MUTED,
-      align: 'center',
-    });
+    const labScale = k * 0.86;
+    mount(L, this.labRig, this.posLab.x, this.posLab.y, labScale);
+    const labTexts = [
+      `物种·${SPECIES_TEXT[sim.species]?.name ?? sim.species}`,
+      `走位·${MOVE_TEXT[sim.moveStyle]?.name ?? sim.moveStyle}`,
+      `玩法·${RULE_TEXT[sim.playRule]?.name ?? sim.playRule}`,
+    ];
+    const labCols = [TXT_CREAM, '#8ef7b0', TXT_BRASS];
+    const labTextX = this.posLab.x + Math.round(28 * labScale) + 8;
+    for (let i = 0; i < 3; i++) {
+      const dep = Math.max(0, Math.min(1.2, this.labSps[i].step(0, dt)));
+      this.labCaps[i].position.z = 6.5 - dep * 4.2;
+      const ry =
+        i === 0
+          ? this.posLab.y - this.posLab.rowGap
+          : i === 1
+            ? this.posLab.y
+            : this.posLab.y + this.posLab.rowGap;
+      label(L, `hud.lab.${i}`, {
+        text: labTexts[i],
+        x: labTextX,
+        y: ry,
+        pixScale: smallTxt,
+        color: labCols[i],
+        align: 'left',
+      });
+    }
 
-    const jDep = Math.max(0, Math.min(1.2, this.jumpSp.step(this.jumpPid >= 0 ? 1 : 0, dt)));
-    mount(L, this.jumpRig, this.posJump.x, this.posJump.y, k * 0.92);
-    this.jumpCap.position.z = 9.5 - jDep * 5.2;
-    this.jumpCoils.scale.z = Math.max(0.35, 1 - jDep * 0.45);
-    label(L, 'hud.jump', {
-      text: '前跳',
-      x: this.posJump.x,
-      y: this.posJump.y + Math.round(27 * k) + 11,
-      pixScale: smallTxt,
-      color: TXT_CREAM,
-      align: 'center',
-    });
+    // ---- ③ 同步左下角走位控件（随 moveStyle 自适应切换；远景总览时自动收起以完整露出左侧礁岛并省 8 Draw Calls） ----
+    if (!this.overviewOn && sim.moveStyle === 'walk') {
+      this.stickRig.visible = true;
+      this.jumpRig.visible = true;
+      this.flipRig.visible = true;
+      mount(L, this.stickRig, this.stickHome.x, this.stickHome.y, k * 0.98);
+      const sx = Math.max(-1, Math.min(1, ctrl.stickX));
+      const sy = Math.max(-1, Math.min(1, ctrl.stickY));
+      this.stickPivot.rotation.set(-sy * 0.44, sx * 0.44, 0);
+      this.stickPivot.position.set(sx * 4.5, sy * 4.5, 6);
+      label(L, 'hud.stick', {
+        text: '走位·仰角',
+        x: this.stickHome.x,
+        y: this.stickHome.y + Math.round(42 * k) + 12,
+        pixScale: smallTxt,
+        color: TXT_MUTED,
+        align: 'center',
+      });
 
-    const fDep = Math.max(0, Math.min(1.2, this.flipSp.step(this.flipPid >= 0 ? 1 : 0, dt)));
-    mount(L, this.flipRig, this.posFlip.x, this.posFlip.y, k * 0.92);
-    this.flipCap.position.z = 9.5 - fDep * 5.2;
-    this.flipCoils.scale.z = Math.max(0.35, 1 - fDep * 0.45);
-    label(L, 'hud.flip', {
-      text: '后空翻',
-      x: this.posFlip.x,
-      y: this.posFlip.y - Math.round(27 * k) - 12,
-      pixScale: smallTxt,
-      color: TXT_CREAM,
-      align: 'center',
-    });
+      const jDep = Math.max(0, Math.min(1.2, this.jumpSp.step(this.jumpPid >= 0 ? 1 : 0, dt)));
+      mount(L, this.jumpRig, this.posJump.x, this.posJump.y, k * 0.92);
+      this.jumpCap.position.z = 9.5 - jDep * 5.2;
+      this.jumpCoils.scale.z = Math.max(0.35, 1 - jDep * 0.45);
+      label(L, 'hud.jump', {
+        text: '前跳',
+        x: this.posJump.x,
+        y: this.posJump.y + Math.round(27 * k) + 11,
+        pixScale: smallTxt,
+        color: TXT_CREAM,
+        align: 'center',
+      });
 
-    // ---- ④ 同步右下角起爆活塞压力表 + 军火箱 + 副调节钮 + 8 格军火木架 ----
+      const fDep = Math.max(0, Math.min(1.2, this.flipSp.step(this.flipPid >= 0 ? 1 : 0, dt)));
+      mount(L, this.flipRig, this.posFlip.x, this.posFlip.y, k * 0.92);
+      this.flipCap.position.z = 9.5 - fDep * 5.2;
+      this.flipCoils.scale.z = Math.max(0.35, 1 - fDep * 0.45);
+      label(L, 'hud.flip', {
+        text: '后空翻',
+        x: this.posFlip.x,
+        y: this.posFlip.y - Math.round(27 * k) - 12,
+        pixScale: smallTxt,
+        color: TXT_CREAM,
+        align: 'center',
+      });
+    } else if (!this.overviewOn && sim.moveStyle === 'sling') {
+      // 拉弓弹射模式：隐藏摇杆，展示弹簧飞跃切换踏板
+      this.stickRig.visible = false;
+      this.flipRig.visible = false;
+      L.text.hide('hud.stick');
+      L.text.hide('hud.flip');
+
+      this.jumpRig.visible = true;
+      const leapX = Math.max(56, Math.round(78 * k));
+      const leapArmed = sim.slingLeapArmed && sim.slingLeapsLeft > 0;
+      const jDep = Math.max(0, Math.min(1.2, this.jumpSp.step(leapArmed ? 0.35 : 0, dt)));
+      mount(L, this.jumpRig, leapX, this.posJump.y, k * 0.96);
+      this.jumpCap.position.z = 9.5 - jDep * 4.5 + (leapArmed ? Math.sin(time * 7) * 0.9 : 0);
+      this.jumpCoils.scale.z = Math.max(0.4, 1 - jDep * 0.35);
+      label(L, 'hud.jump', {
+        text:
+          sim.slingLeapsLeft <= 0
+            ? '飞跃已用'
+            : leapArmed
+              ? '拉弓飞跃中'
+              : '切换飞跃',
+        x: leapX,
+        y: this.posJump.y + Math.round(27 * k) + 11,
+        pixScale: smallTxt,
+        color: sim.slingLeapsLeft <= 0 ? TXT_MUTED : leapArmed ? '#72f2ff' : TXT_BRASS,
+        align: 'center',
+      });
+    } else {
+      // 点地翻滚模式：清爽收起全部摇杆踏板，点地即走、拉弓即轰！
+      this.stickRig.visible = false;
+      this.jumpRig.visible = false;
+      this.flipRig.visible = false;
+      L.text.hide('hud.stick');
+      L.text.hide('hud.jump');
+      L.text.hide('hud.flip');
+    }
+
+    // ---- ④ 同步右下角起爆活塞压力表 + 军火箱 / 抽牌四联木架 ----
     const curWeapon = sim.weapon;
     const spec = WEAPONS[curWeapon];
-    const chargeVal = sim.charging ? Math.max(0, Math.min(1, sim.charge)) : ctrl.fireDown && spec.charge ? 0.08 : 0;
+    const isLeapMode =
+      sim.moveStyle === 'sling' && sim.slingLeapArmed && sim.slingLeapsLeft > 0;
+    const chargeVal = sim.charging
+      ? Math.max(0, Math.min(1, sim.charge))
+      : ctrl.fireDown && (spec.charge || isLeapMode)
+        ? 0.08
+        : 0;
     const fullShakeX = chargeVal > 0.88 ? Math.sin(time * 55) * 2.2 * k : 0;
     const fullShakeY = chargeVal > 0.88 ? Math.cos(time * 49) * 1.8 * k : 0;
 
-    const firePress = this.fireSp.step(ctrl.fireDown || sim.charging ? Math.max(0.45, chargeVal) : 0, dt);
+    const firePress = this.fireSp.step(
+      ctrl.fireDown || sim.charging ? Math.max(0.45, chargeVal) : 0,
+      dt
+    );
     mount(L, this.fireRig, this.posFire.x + fullShakeX, this.posFire.y + fullShakeY, k * 0.96);
     this.firePlunger.position.z = 7.5 - Math.max(0, Math.min(1.2, firePress)) * 6.2;
 
-    const activeSegs = spec.charge ? Math.ceil(chargeVal * 8 - 0.02) : ctrl.fireDown ? 8 : 0;
-    for (let i = 0; i < 8; i++) {
-      const segOn = i < activeSegs;
-      this.gaugeSegs[i].visible = segOn;
-      this.gaugeSegs[i].position.z = segOn ? 6.8 : 5.2;
+    const activeSegs =
+      spec.charge || isLeapMode
+        ? Math.ceil(chargeVal * 8 - 0.02)
+        : ctrl.fireDown
+          ? 8
+          : 0;
+    if (activeSegs > 0) {
+      this._uiQuat.identity();
+      this._uiScl.set(1, 1, 1);
+      for (let i = 0; i < activeSegs; i++) {
+        const gc = this.gaugeCoords[i];
+        this._uiPos.set(gc.x, gc.y, 6.8);
+        this._uiM4.compose(this._uiPos, this._uiQuat, this._uiScl);
+        this.gaugeSegsMesh.setMatrixAt(i, this._uiM4);
+      }
+      this.gaugeSegsMesh.count = activeSegs;
+      this.gaugeSegsMesh.visible = true;
+      this.gaugeSegsMesh.instanceMatrix.needsUpdate = true;
+    } else {
+      this.gaugeSegsMesh.count = 0;
+      this.gaugeSegsMesh.visible = false;
     }
 
     const activeWorm = sim.activeWorm;
-    let fireText = spec.charge ? '按住蓄力' : '立即发射';
-    if (sim.charging && spec.charge) {
+    let fireText = spec.charge ? '拉弓/蓄力' : '拉弓/发射';
+    if (isLeapMode) {
+      fireText = sim.charging ? `飞跃 ${Math.round(chargeVal * 100)}%` : '拉弓跳高台';
+    } else if (sim.charging && spec.charge) {
       fireText = `蓄力 ${Math.round(chargeVal * 100)}%`;
     } else if (curWeapon === 'jetpack') {
       fireText = activeWorm?.jetpack ? `喷气 ${Math.ceil(activeWorm.fuel)}%` : '点火升空';
@@ -1228,7 +1609,7 @@ export class WormHud {
     } else if (curWeapon === 'dynamite') {
       fireText = '搁置雷管';
     } else if (curWeapon === 'bat') {
-      fireText = '挥棒击飞';
+      fireText = '拉弓挥棒';
     } else if (curWeapon === 'airstrike') {
       fireText = '呼叫轰炸';
     }
@@ -1237,39 +1618,186 @@ export class WormHud {
       x: this.posFire.x,
       y: this.posFire.y + Math.round(44 * k) + 12,
       pixScale: smallTxt,
-      color: chargeVal > 0.75 ? TXT_DANGER : sim.charging ? TXT_BRASS : TXT_CREAM,
+      color: isLeapMode
+        ? '#72f2ff'
+        : chargeVal > 0.75
+          ? TXT_DANGER
+          : sim.charging
+            ? TXT_BRASS
+            : TXT_CREAM,
       align: 'center',
     });
 
-    // 军火箱开关钮 + 箱顶当前武器微缩模型
-    const lidOpen = this.crateBtnSp.step(this.crateOpen ? 1 : 0, dt);
-    mount(L, this.crateRig, this.posCrate.x, this.posCrate.y, k * 0.94);
-    this.crateLid.rotation.x = -Math.max(0, lidOpen) * 1.05;
-    this.cratePreviewWrap.rotation.y = time * 1.15;
-    this.cratePreviewWrap.position.y = 4 + lidOpen * 5;
-    for (const [wid, mesh] of this.crateWeaponMap) {
-      mesh.visible = wid === curWeapon;
+    if (sim.playRule === 'cards') {
+      // 抽牌连招模式：隐藏传统军火箱，点亮 3D 四联木牌托架与火药晶石！
+      this.crateRig.visible = false;
+      this.rackRig.visible = false;
+      L.text.hide('hud.crate');
+      L.text.hide('hud.rack.title');
+      L.text.hide('hud.rack.desc');
+
+      this.cardTrayRig.visible = true;
+      const ts = k * 0.92;
+      mount(L, this.cardTrayRig, this.posCardTray.x, this.posCardTray.y, ts);
+
+      const bellDep = Math.max(0, Math.min(1.2, this.endBellSp.step(0, dt)));
+      this.endBellCap.position.z = 7.5 - bellDep * 4.5;
+
+      for (let m = 0; m < MAX_CARD_MANA; m++) {
+        this.manaGems[m].visible = m < sim.cardMana;
+      }
+
+      let selShown = false;
+      for (let i = 0; i < 4; i++) {
+        const plaque = this.cardPlaques[i];
+        const wid = sim.cardHand[i] ?? null;
+        if (!wid) {
+          plaque.group.visible = false;
+          continue;
+        }
+        plaque.group.visible = true;
+        if (plaque.shownWeapon !== wid) {
+          if (plaque.weaponMesh) {
+            disposeUi(plaque.weaponMesh);
+            plaque.weaponMesh = null;
+          }
+          plaque.weaponMesh = fitWeaponForUi(wid, 36);
+          plaque.holder.add(plaque.weaponMesh);
+          plaque.shownWeapon = wid;
+        }
+        const cost = CARD_COSTS[wid] ?? 1;
+        plaque.costPip2.visible = cost >= 2;
+        const affordable = sim.cardMana >= cost;
+        const selected = wid === curWeapon && !selShown && affordable;
+        plaque.group.position.z = selected ? 11 : affordable ? 5 : 1;
+        plaque.holder.rotation.y = time * (selected ? 1.7 : 0.7) + i * 0.8;
+        plaque.holder.scale.setScalar(selected ? 1.12 : affordable ? 0.95 : 0.76);
+        if (selected) {
+          selShown = true;
+          this.cardSelector.position.set(-68 + i * 58, 0, 14);
+          this.cardSelector.scale.setScalar(1 + Math.sin(time * 6.5) * 0.04);
+        }
+      }
+      this.cardSelector.visible = selShown;
+
+      const bellScreenX = this.posCardTray.x - Math.round(124 * ts);
+      label(L, 'hud.cards.end', {
+        text: '收手',
+        x: bellScreenX,
+        y: this.posCardTray.y + Math.round(31 * ts) + 11,
+        pixScale: smallTxt,
+        color: TXT_MUTED,
+        align: 'center',
+      });
+      const wName = WEAPON_TEXT[curWeapon]?.name ?? curWeapon;
+      const wCost = CARD_COSTS[curWeapon] ?? 1;
+      label(L, 'hud.cards.info', {
+        text: `火药费 ${sim.cardMana}/${MAX_CARD_MANA} · ${wName}(${wCost}费)`,
+        x: this.posCardTray.x + Math.round(154 * ts),
+        y: this.posCardTray.y - Math.round(43 * ts) - 12,
+        pixScale: smallTxt,
+        color: TXT_BRASS,
+        align: 'right',
+      });
+    } else {
+      this.cardTrayRig.visible = false;
+      L.text.hide('hud.cards.info');
+      L.text.hide('hud.cards.end');
+
+      // 军火箱开关钮 + 箱顶当前武器微缩模型
+      this.crateRig.visible = true;
+      const lidOpen = this.crateBtnSp.step(this.crateOpen ? 1 : 0, dt);
+      mount(L, this.crateRig, this.posCrate.x, this.posCrate.y, k * 0.94);
+      this.crateLid.rotation.x = -Math.max(0, lidOpen) * 1.05;
+      this.cratePreviewWrap.rotation.y = time * 1.15;
+      this.cratePreviewWrap.position.y = 4 + lidOpen * 5;
+      for (const [wid, mesh] of this.crateWeaponMap) {
+        mesh.visible = wid === curWeapon;
+      }
+      const curAmmo = sim.ammoLeft(sim.activeTeam, curWeapon);
+      const wTitle = WEAPON_TEXT[curWeapon]?.name ?? curWeapon;
+      label(L, 'hud.crate', {
+        text: curAmmo < 0 ? wTitle : `${wTitle}·${curAmmo}`,
+        x: this.posCrate.x,
+        y: this.posCrate.y + Math.round(26 * k) + 12,
+        pixScale: smallTxt,
+        color: TXT_BRASS,
+        align: 'center',
+      });
+
+      // 先步进 8 格军火木箱展开动画
+      const rackV = this.rackSp.step(this.crateOpen ? 1 : 0, dt);
+      this.rackRig.visible = rackV > 0.03;
+
+      if (this.rackRig.visible) {
+        const popScale = Math.max(0.05, rackV);
+        const slideY = (1 - rackV) * 24 * k;
+        mount(L, this.rackRig, this.posRack.x, this.posRack.y + slideY, k * popScale, 3.5);
+        this.rackRig.rotation.set(-0.11, -0.15, 0);
+
+        for (const slot of this.rackSlots) {
+          const selected = slot.id === curWeapon;
+          const left = sim.ammoLeft(sim.activeTeam, slot.id);
+          const infinite = WEAPONS[slot.id].ammo < 0 || left < 0;
+          const depleted = !infinite && left <= 0;
+
+          slot.cellGroup.position.z = selected ? 12 : depleted ? 1.5 : 5;
+          slot.spinHolder.rotation.y = time * (selected ? 1.65 : 0.72) + WEAPON_IDS.indexOf(slot.id) * 0.6;
+          slot.spinHolder.rotation.x = selected ? 0.16 : 0.06;
+          slot.spinHolder.scale.setScalar(selected ? 1.12 : depleted ? 0.84 : 0.96);
+
+          if (slot.emptyCover) slot.emptyCover.visible = depleted;
+          for (let p = 0; p < slot.pips.length; p++) {
+            slot.pips[p].visible = !infinite && p < left;
+          }
+
+          if (selected) {
+            this.rackSelector.position.set(slot.cx, slot.cy, 20);
+            this.rackSelector.scale.setScalar(1 + Math.sin(time * 6.5) * 0.035);
+          }
+        }
+
+        const info = WEAPON_TEXT[curWeapon];
+        const ammoNote = curAmmo < 0 ? '无限弹药' : curAmmo > 0 ? `剩余 ${curAmmo} 发` : '弹药耗尽';
+        const rightEdge = this.posRack.x + this.posRack.w * 0.49;
+        const topEdge = this.posRack.y + slideY - this.posRack.h * 0.5;
+        label(L, 'hud.rack.title', {
+          text: `${info.name} · ${ammoNote}`,
+          x: rightEdge,
+          y: topEdge - 34,
+          pixScale: smallTxt,
+          color: TXT_BRASS,
+          align: 'right',
+          alpha: Math.min(1, rackV * 1.2),
+        });
+        label(L, 'hud.rack.desc', {
+          text: info.desc,
+          x: rightEdge,
+          y: topEdge - 14,
+          pixScale: smallTxt,
+          color: TXT_CREAM,
+          align: 'right',
+          alpha: Math.min(1, rackV * 1.2),
+        });
+      } else {
+        L.text.hide('hud.rack.title');
+        L.text.hide('hud.rack.desc');
+      }
     }
-    const curAmmo = sim.ammoLeft(sim.activeTeam, curWeapon);
-    const wTitle = WEAPON_TEXT[curWeapon]?.name ?? curWeapon;
-    label(L, 'hud.crate', {
-      text: curAmmo < 0 ? wTitle : `${wTitle}·${curAmmo}`,
-      x: this.posCrate.x,
-      y: this.posCrate.y + Math.round(26 * k) + 12,
-      pixScale: smallTxt,
-      color: TXT_BRASS,
-      align: 'center',
-    });
 
-    // 先步进 8 格军火木箱展开动画，当军火箱展开或收放中时自动隐藏副调节钮避免重叠
-    const rackV = this.rackSp.step(this.crateOpen ? 1 : 0, dt);
-    this.rackRig.visible = rackV > 0.03;
-
-    const showOpt = (curWeapon === 'grenade' || curWeapon === 'airstrike') && !this.crateOpen && !this.rackRig.visible;
+    const showOpt =
+      (curWeapon === 'grenade' || curWeapon === 'airstrike') &&
+      !this.crateOpen &&
+      !this.rackRig.visible;
     this.optRig.visible = showOpt;
     if (showOpt) {
       const optBounce = this.optSp.step(0, dt);
-      mount(L, this.optRig, this.posOpt.x, this.posOpt.y, k * (0.92 + optBounce * 0.04));
+      const optX = sim.playRule === 'cards' ? this.posFire.x : this.posOpt.x;
+      const optY =
+        sim.playRule === 'cards'
+          ? this.posFire.y - Math.max(66, Math.round(96 * k))
+          : this.posOpt.y;
+      mount(L, this.optRig, optX, optY, k * (0.92 + optBounce * 0.04));
       this.fuseGroup.visible = curWeapon === 'grenade';
       this.strikeGroup.visible = curWeapon === 'airstrike';
 
@@ -1282,8 +1810,8 @@ export class WormHud {
         }
         label(L, 'hud.opt', {
           text: `引信 ${fuse}秒`,
-          x: this.posOpt.x,
-          y: this.posOpt.y - Math.round(26 * k) - 12,
+          x: optX,
+          y: optY - Math.round(26 * k) - 12,
           pixScale: smallTxt,
           color: TXT_BRASS,
           align: 'center',
@@ -1293,8 +1821,8 @@ export class WormHud {
         this.strikeRotor.rotation.y += (dirRot - this.strikeRotor.rotation.y) * Math.min(1, dt * 12);
         label(L, 'hud.opt', {
           text: sim.strikeDir >= 0 ? '向右轰炸' : '向左轰炸',
-          x: this.posOpt.x,
-          y: this.posOpt.y - Math.round(26 * k) - 12,
+          x: optX,
+          y: optY - Math.round(26 * k) - 12,
           pixScale: smallTxt,
           color: TXT_BRASS,
           align: 'center',
@@ -1304,64 +1832,7 @@ export class WormHud {
       L.text.hide('hud.opt');
     }
 
-    // 展开式 8 格立体军火木箱架
-    if (this.rackRig.visible) {
-      const popScale = Math.max(0.05, rackV);
-      const slideY = (1 - rackV) * 24 * k;
-      mount(L, this.rackRig, this.posRack.x, this.posRack.y + slideY, k * popScale, 3.5);
-      this.rackRig.rotation.set(-0.11, -0.15, 0);
-
-      for (const slot of this.rackSlots) {
-        const selected = slot.id === curWeapon;
-        const left = sim.ammoLeft(sim.activeTeam, slot.id);
-        const infinite = WEAPONS[slot.id].ammo < 0 || left < 0;
-        const depleted = !infinite && left <= 0;
-
-        slot.cellGroup.position.z = selected ? 12 : depleted ? 1.5 : 5;
-        slot.spinHolder.rotation.y = time * (selected ? 1.65 : 0.72) + WEAPON_IDS.indexOf(slot.id) * 0.6;
-        slot.spinHolder.rotation.x = selected ? 0.16 : 0.06;
-        slot.spinHolder.scale.setScalar(selected ? 1.12 : depleted ? 0.84 : 0.96);
-
-        if (slot.emptyCover) slot.emptyCover.visible = depleted;
-        for (let p = 0; p < slot.pips.length; p++) {
-          slot.pips[p].visible = !infinite && p < left;
-        }
-
-        if (selected) {
-          this.rackSelector.position.set(slot.cx, slot.cy, 20);
-          this.rackSelector.scale.setScalar(1 + Math.sin(time * 6.5) * 0.035);
-        }
-      }
-
-      // 军火箱正上方展示选中武器的名称与老兵提示（固定像素行距，彻底杜绝手机端两行粘连）
-      const info = WEAPON_TEXT[curWeapon];
-      const ammoNote = curAmmo < 0 ? '无限弹药' : curAmmo > 0 ? `剩余 ${curAmmo} 发` : '弹药耗尽';
-      const rightEdge = this.posRack.x + this.posRack.w * 0.49;
-      const topEdge = this.posRack.y + slideY - this.posRack.h * 0.5;
-      label(L, 'hud.rack.title', {
-        text: `${info.name} · ${ammoNote}`,
-        x: rightEdge,
-        y: topEdge - 34,
-        pixScale: smallTxt,
-        color: TXT_BRASS,
-        align: 'right',
-        alpha: Math.min(1, rackV * 1.2),
-      });
-      label(L, 'hud.rack.desc', {
-        text: info.desc,
-        x: rightEdge,
-        y: topEdge - 14,
-        pixScale: smallTxt,
-        color: TXT_CREAM,
-        align: 'right',
-        alpha: Math.min(1, rackV * 1.2),
-      });
-    } else {
-      L.text.hide('hud.rack.title');
-      L.text.hide('hud.rack.desc');
-    }
-
-    // ---- ⑤ 同步世界中存活虫子头顶的队色像素名与血量数字 ----
+    // ---- ⑤ 同步世界中存活角色头顶的队色像素名与血量 / 击飞百分比 ----
     this.drawWormTags(sim, k);
   }
 
@@ -1369,10 +1840,8 @@ export class WormHud {
     const L = this.L;
     const placed: Array<{ x: number; y: number }> = [];
     const tagScale = this.overviewOn || k < 0.72 ? 0.75 : 1;
-    // 按实际物理像素取整后的真实 CSS 字高计算行距，确保 844×390 下虫名与血量数字绝不重叠
     const cssMul = Math.max(1, Math.round(tagScale * L.dpr)) / Math.max(1, L.dpr);
     const lineGap = Math.max(18, Math.ceil(18 * cssMul));
-    // 顶栏仪表盘与「第N轮」安全底界，防止高台虫标签撞进顶栏
     const topHudHalfW = Math.max(155, Math.round(205 * k));
     const topHudSafeY = this.posTop.y + Math.round(42 * k) + (this.overviewOn ? 32 : 32 + lineGap);
 
@@ -1386,38 +1855,54 @@ export class WormHud {
       const isAct = w.id === sim.activeId && sim.phase !== 'over';
       const headWorldY = w.y + (this.overviewOn ? (isAct ? 1.55 : 1.18) : isAct ? 2.02 : 1.48);
       const p = worldToUi(V3(w.x, headWorldY, 0));
-      if (p.z >= 1 || p.x < 18 || p.x > this.W - 18 || p.y < 16 || p.y > this.H - 18) {
+      if (p.z >= 1 || p.x < 10 || p.x > this.W - 10 || p.y < -12 || p.y > this.H - 12) {
         L.text.hide(`worm.name.${i}`);
         L.text.hide(`worm.hp.${i}`);
         continue;
       }
 
-      let py = p.y;
-      if (Math.abs(p.x - this.posTop.x) < topHudHalfW && py < topHudSafeY) {
+      const px = Math.max(58, Math.min(this.W - 58, p.x));
+      const minTopY = this.overviewOn ? 22 : 18 + lineGap;
+      let py = Math.max(minTopY, Math.min(this.H - 22, p.y));
+      if (Math.abs(px - this.posTop.x) < topHudHalfW && py < topHudSafeY) {
         py = topHudSafeY;
+      }
+      const leftLabMaxX = this.posLab.x + Math.round(192 * k);
+      const leftLabSafeY = this.posLab.y + this.posLab.rowGap + (this.overviewOn ? 24 : 24 + lineGap);
+      if (px < leftLabMaxX && py < leftLabSafeY) {
+        py = leftLabSafeY;
       }
 
       const minBlockGap = this.overviewOn ? lineGap + 4 : lineGap * 2 + 4;
       const minHorizGap = this.overviewOn ? 78 : 58;
       for (const prev of placed) {
-        if (Math.abs(py - prev.y) < minBlockGap && Math.abs(p.x - prev.x) < minHorizGap) {
+        if (Math.abs(py - prev.y) < minBlockGap && Math.abs(px - prev.x) < minHorizGap) {
           py = prev.y < topHudSafeY + minBlockGap ? prev.y + minBlockGap : prev.y - minBlockGap;
         }
       }
-      placed.push({ x: p.x, y: py });
+      placed.push({ x: px, y: py });
 
       const teamColor = w.team === 0 ? TXT_RED : TXT_BLUE;
       const fade = isAct && sim.charging ? 0.55 : isAct ? 1.0 : 0.88;
-      const hpVal = Math.max(0, Math.ceil(w.hp));
+      const isSmash = sim.playRule === 'smash';
+      const statStr = isSmash ? `${Math.round(w.smashPct)}%` : `${Math.max(0, Math.ceil(w.hp))}`;
+      const statCol = isSmash
+        ? w.smashPct >= 130
+          ? TXT_DANGER
+          : w.smashPct >= 65
+            ? TXT_BRASS
+            : teamColor
+        : w.hp <= 25
+          ? TXT_DANGER
+          : teamColor;
 
       if (this.overviewOn) {
-        // 远景总览合并为单行「名字 血量」，视野清爽且立省 8 次 Draw Call
         label(L, `worm.name.${i}`, {
-          text: `${w.name} ${hpVal}`,
-          x: p.x,
+          text: `${w.name} ${statStr}`,
+          x: px,
           y: py,
           pixScale: tagScale,
-          color: isAct ? TXT_BRASS : w.hp <= 25 ? TXT_DANGER : teamColor,
+          color: isAct ? TXT_BRASS : statCol,
           align: 'center',
           alpha: fade,
         });
@@ -1425,7 +1910,7 @@ export class WormHud {
       } else {
         label(L, `worm.name.${i}`, {
           text: w.name,
-          x: p.x,
+          x: px,
           y: py - lineGap,
           pixScale: tagScale,
           color: isAct ? TXT_BRASS : teamColor,
@@ -1433,11 +1918,11 @@ export class WormHud {
           alpha: fade,
         });
         label(L, `worm.hp.${i}`, {
-          text: `${hpVal}`,
-          x: p.x,
+          text: statStr,
+          x: px,
           y: py,
           pixScale: tagScale,
-          color: w.hp <= 25 ? TXT_DANGER : teamColor,
+          color: statCol,
           align: 'center',
           alpha: fade,
         });
@@ -1460,6 +1945,7 @@ export class WormHud {
     for (const g of [
       this.topRig,
       this.spyRig,
+      this.labRig,
       this.stickRig,
       this.jumpRig,
       this.flipRig,
@@ -1467,6 +1953,7 @@ export class WormHud {
       this.crateRig,
       this.optRig,
       this.rackRig,
+      this.cardTrayRig,
     ]) {
       disposeUi(g);
     }
