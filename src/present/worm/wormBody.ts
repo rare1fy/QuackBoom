@@ -280,18 +280,19 @@ interface EyeSpec {
 }
 
 /**
- * 为头部叠加《逃离鸭科夫》风 PBR 倒角体素战术头饰：
- * - Boss: 黑铁重装战盔 + 五齿亮黄铜皇冠 + 发光红宝石额章
- * - hat 0: 军绿(鸭队)/钴蓝(鹅队)阶梯圆拱体素钢盔 + 皮革下巴带 + 亮铜盾徽
- * - hat 1: 蒸汽黄铜双筒体素飞行护目镜 + 发光青/橙镜片 + 头顶翘呆毛
- * - hat 2: 特攻武道体素头带 + 亮铜护额片 + 随风飘动双尾带（bandTail 骨骼）
- * - hat 3: 漆皮帽舌战术军官大檐帽 + 金帽带与金帽徽
+ * 为头部叠加《逃离鸭科夫》风 PBR 倒角体素战术头饰（严控整块利落体素面，杜绝零碎孤点）：
+ * - Boss: 黑铁底座 + 经典三齿方整亮金皇冠（0 杂乱斜刺）
+ * - hat 0: 军绿(鸭队)/钴蓝(鹅队)圆拱体素钢盔 + 亮铜盾徽
+ * - hat 1: 蒸汽黄铜双筒体素护目镜 + 发光镜片 + 整块呆毛
+ * - hat 2: 特攻武道体素头带 + 亮铜护额片 + 利落双垂带（bandTail 骨骼）
+ * - hat 3: 漆皮帽舌战术军官大檐帽 + 金帽箍与金帽徽
  */
 function addDuckovVoxHat(
   v: VoxChar,
   hat: number,
   topY: number,
   maxX: 2 | 3,
+  zBack: -2 | -1,
   pal: TeamPalette,
   isBoss: boolean,
   tuftCol: number,
@@ -299,23 +300,20 @@ function addDuckovVoxHat(
 ): void {
   const innerX = Math.max(1, maxX - 1);
   if (isBoss) {
+    // 经典大方块三齿纯金皇冠：黑铁底箍 + 2格高实心金冠环 + 整齐三方齿（零碎刺、零撞色杂块！）
     v.part('head');
     v.mat(0.28, 0.78);
-    v.symBox(0, topY, -2, maxX, topY, 2, IRON_DARK);
-    v.sym(maxX, topY - 1, 0, IRON_DARK);
-    v.mat(0.18, 0.92);
-    v.symBox(0, topY + 1, -2, maxX, topY + 1, 2, BRASS_BRIGHT);
-    // 皇冠五齿金尖刺（正中主峰 + 两侧翼尖 + 后冠齿）
+    v.symBox(0, topY, zBack, maxX, topY, 2, IRON_DARK);
     v.mat(0.16, 0.94);
-    v.symBox(0, topY + 2, 1, 0, topY + 5, 2, BRASS_BRIGHT);
-    v.sym(maxX, topY + 2, 1, BRASS_BRIGHT);
-    v.sym(maxX, topY + 3, 1, BRASS_BRIGHT);
-    v.sym(maxX, topY + 4, 2, BRASS_BRIGHT);
-    v.sym(innerX, topY + 2, -2, BRASS_BRIGHT);
-    v.sym(innerX, topY + 3, -2, BRASS_BRIGHT);
-    // 额前炽红宝石章
+    v.symBox(0, topY + 1, zBack, maxX, topY + 2, 2, BRASS_BRIGHT);
+    // 正中与两侧方整三冠齿 + 后方对称冠齿
+    v.symBox(0, topY + 3, 1, 0, topY + 4, 2, BRASS_BRIGHT);
+    v.symBox(maxX, topY + 3, 1, maxX, topY + 3, 2, BRASS_BRIGHT);
+    v.sym(0, topY + 3, zBack, BRASS_BRIGHT);
+    v.sym(maxX, topY + 3, zBack, BRASS_BRIGHT);
+    // 冠环正中内嵌冰蓝宝石（与下方红额瘤上下分明、绝不粘连）
     v.mat(0.14, 0.25);
-    v.symBox(0, topY + 1, 3, 0, topY + 2, 3, 0xff2f24, 1);
+    v.sym(0, topY + 1, 2, 0x5ce8ff, 1);
     v.mat();
     return;
   }
@@ -328,47 +326,43 @@ function addDuckovVoxHat(
     const hMain = isDuckTeam ? OLIVE_HELM : pal.main;
     const hHi = isDuckTeam ? OLIVE_HI : pal.mainBright;
 
-    // 阶梯圆拱烤漆体素钢盔
+    // 整块阶梯体素钢盔（贴合头型前后沿）
     v.mat(0.34, 0.46);
-    v.symBox(0, topY, -3, maxX, topY, 3, hDark);
-    v.symBox(0, topY + 1, -3, maxX, topY + 2, 2, hMain);
-    v.symBox(0, topY + 3, -2, innerX, topY + 3, 1, hHi);
-    // 队色战术松紧盔带
+    v.symBox(0, topY, zBack - 1, maxX, topY, 3, hDark);
+    v.symBox(0, topY + 1, zBack - 1, maxX, topY + 2, 2, hMain);
+    v.symBox(0, topY + 3, zBack, innerX, topY + 3, 1, hHi);
     v.mat(0.58, 0.08);
     v.symBox(1, topY + 1, 2, innerX, topY + 1, 3, pal.main);
-    // 正前亮黄铜盾徽 + 两侧皮革下巴带
     v.mat(0.2, 0.9);
     v.symBox(0, topY + 1, 3, 0, topY + 2, 3, BRASS_BRIGHT);
-    v.mat(0.6, 0.05);
-    v.sym(maxX, topY - 2, 0, LEATHER);
-    v.sym(maxX, topY - 1, 0, LEATHER);
+    if (maxX === 3) {
+      v.mat(0.6, 0.05);
+      v.sym(3, topY - 2, 0, LEATHER);
+      v.sym(3, topY - 1, 0, LEATHER);
+    }
   } else if (hIdx === 1) {
-    // 皮革头箍 + 双筒黄铜体素护目镜 + 发光镜片 + 翘呆毛
+    // 皮革头箍 + 双筒黄铜体素护目镜 + 发光镜片 + 利落呆毛
     v.mat(0.58, 0.06);
-    v.symBox(0, topY, -3, maxX, topY + 1, 1, LEATHER);
+    v.symBox(0, topY, zBack, maxX, topY + 1, 1, LEATHER);
     v.mat(0.22, 0.88);
     v.symBox(1, topY, 2, maxX, topY + 2, 3, BRASS);
     v.sym(0, topY + 1, 3, BRASS_BRIGHT);
     v.symBox(1, topY + 1, 4, Math.min(2, maxX), topY + 1, 4, pal.lens, 1);
     v.mat(tuftRough, 0.03);
-    v.symBox(0, topY + 2, -1, 0, topY + 3, 0, tuftCol);
-    v.sym(0, topY + 4, -1, tuftCol);
+    v.symBox(0, topY + 2, 0, 0, topY + 3, 1, tuftCol);
   } else if (hIdx === 2) {
-    // 特攻武道体素头带 + 亮黄铜护额片 + 后脑随风飘带（bandTail 骨骼）
+    // 特攻武道体素头带 + 亮黄铜护额片 + 利落对称垂带（bandTail 骨骼）
     v.mat(0.62, 0.04);
-    v.symBox(0, topY, -3, maxX, topY + 1, 2, pal.main);
+    v.symBox(0, topY, zBack, maxX, topY + 1, 2, pal.main);
     v.mat(tuftRough, 0.03);
-    v.symBox(0, topY + 2, -2, innerX, topY + 2, 1, tuftCol);
+    v.symBox(0, topY + 2, zBack, innerX, topY + 2, 1, tuftCol);
     v.mat(0.2, 0.9);
     v.symBox(0, topY, 3, 1, topY + 1, 3, BRASS_BRIGHT);
 
     if (v.bonesAbs.has('bandTail')) {
       v.part('bandTail');
       v.mat(0.62, 0.04);
-      v.box(-2, topY - 2, -4, -1, topY, -3, pal.main);
-      v.box(-3, topY - 4, -5, -2, topY - 2, -4, pal.mainBright);
-      v.box(0, topY - 2, -4, 1, topY, -3, pal.mainDark);
-      v.box(1, topY - 3, -5, 2, topY - 1, -4, pal.main);
+      v.symBox(0, topY - 2, zBack - 1, 1, topY, zBack - 1, pal.mainBright);
       v.part('head');
     }
   } else {
@@ -376,10 +370,10 @@ function addDuckovVoxHat(
     v.mat(0.18, 0.38);
     v.symBox(0, topY, 2, innerX, topY, 3, 0x1a1e26);
     v.mat(0.22, 0.88);
-    v.symBox(0, topY + 1, -2, innerX, topY + 1, 3, BRASS);
+    v.symBox(0, topY + 1, zBack, innerX, topY + 1, 3, BRASS);
     v.mat(0.5, 0.1);
-    v.symBox(0, topY + 2, -3, maxX, topY + 3, 3, pal.main);
-    v.symBox(0, topY + 4, -2, innerX, topY + 4, 2, pal.mainBright);
+    v.symBox(0, topY + 2, zBack - 1, maxX, topY + 3, 3, pal.main);
+    v.symBox(0, topY + 4, zBack, innerX, topY + 4, 2, pal.mainBright);
     v.mat(0.18, 0.92);
     v.symBox(0, topY + 2, 3, 0, topY + 3, 3, BRASS_BRIGHT);
   }
@@ -471,7 +465,7 @@ function populateDuckVox(v: VoxChar, hat: number, slot: number, pal: TeamPalette
   v.sym(0, 8, 5, billTop);
   v.sym(1, 8, 4, billDark);
 
-  addDuckovVoxHat(v, hat, 12, 3, pal, isBoss, headTop, headRough);
+  addDuckovVoxHat(v, hat, 12, 3, -2, pal, isBoss, headTop, headRough);
 
   // 4) 可张合下半片橘鸭嘴 + 粉嫩体素舌头
   v.part('jaw');
@@ -499,123 +493,104 @@ function populateDuckVox(v: VoxChar, hat: number, slot: number, pal: TeamPalette
   };
 }
 
-/** ② 村霸大鹅帮（可伸缩 S 弯长体素鹅脖 `neck` + 高光大红/琥珀鹅头肉瘤 + 潮汕狮头鹅深鬃颈与咽袋） */
+/**
+ * ② 村霸大鹅帮（大块面极简体素雕塑：0 碎块台阶！）：
+ * - 整块船型宽鹅身 + 单块翘鹅尾 + 单层平板大鹅翅
+ * - 颈部(`neck`)与头部(`head`)同宽同厚(`6×4` 格)上下一气呵成，直立干净、冲锋可前伸低伏
+ * - 单块利落橘鹅喙 + 鼻梁正上方单颗方整高光红额瘤（0 多层碎台阶）
+ */
 function populateGooseVox(v: VoxChar, hat: number, slot: number, pal: TeamPalette, isBoss: boolean): EyeSpec {
   const variant = ((slot % 4) + 4) % 4;
   const isLionGoose = variant === 1;
 
-  const bodyCol = isLionGoose ? 0x968a7e : 0xf8f9fb;
-  const bodyTop = isLionGoose ? 0xb3a79a : 0xffffff;
-  const bodyShade = isLionGoose ? 0x756a60 : 0xd5dde8;
-  const neckFront = isLionGoose ? 0xede4d4 : 0xffffff;
-  const neckBack = isLionGoose ? 0x4a3b30 : 0xdce3ed;
+  const bodyCol = isLionGoose ? 0x988c80 : 0xf8f9fb;
+  const bodyTop = isLionGoose ? 0xb4a89b : 0xffffff;
+  const neckFront = isLionGoose ? 0xefe6d8 : 0xffffff;
+  const neckBack = isLionGoose ? 0x524236 : 0xe2e8f0;
 
-  // 大鹅灵魂特征：油亮饱满的前额大肉瘤（村口白鹅鲜赤橙红，潮汕狮头鹅深琥珀赤红）
-  const knobCol = isLionGoose ? 0xc83816 : 0xf53618;
-  const knobHi = isLionGoose ? 0xe8562a : 0xff5e3a;
-  const billCol = isLionGoose ? 0xd85c18 : 0xff7418;
-  const billHi = isLionGoose ? 0xf0782c : 0xff9436;
-  const billDark = 0xb5430b;
+  // 大鹅灵魂特征：单颗饱满方整的高光鹅头红肉瘤（绝不拆成多层碎块）
+  const knobCol = isLionGoose ? 0xd43e18 : 0xf53618;
+  const billCol = isLionGoose ? 0xe06418 : 0xff7818;
+  const billDark = 0xbd480c;
   const tongue = 0xff4265;
 
   const hIdx = ((hat % 4) + 4) % 4;
-  v.bone('belly', 'root', 0, 2.2, 0);
-  v.bone('wings', 'belly', 0, 4.4, -0.2);
-  // 独立铰接 5 层高 S 弯修长体素鹅脖！冲锋时向前低伏伸直哈气啄人！
-  v.bone('neck', 'belly', 0, 6.2, 0.4);
-  v.bone('head', 'neck', 0, 10.8, 0.8);
-  v.bone('jaw', 'head', 0, 11.4, 2.4);
+  v.bone('belly', 'root', 0, 2.0, 0);
+  v.bone('wings', 'belly', 0, 4.0, -0.2);
+  // 修长笔直一体鹅颈骨骼（与上方鹅头完全同截面，待机干净利落，冲锋照常前探哈气！）
+  v.bone('neck', 'belly', 0, 6.0, 0.5);
+  v.bone('head', 'neck', 0, 10.0, 0.5);
+  v.bone('jaw', 'head', 0, 10.5, 2.2);
   if (hIdx === 2 && !isBoss) {
-    v.bone('bandTail', 'head', 0, 16.0, -2.5);
+    v.bone('bandTail', 'head', 0, 15.0, -1.5);
   }
 
-  // 1) 高挑强壮鹅腿脚蹼 + 昂首挺胸宽厚鹅躯 + 高翘尾羽 + 黑铁铆钉恶霸胸甲带
+  // 1) 整块宽扁鹅脚掌 + 整块船型饱满鹅躯（胸带与前胸色全部齐平内嵌，0 凸出孤点！）
   v.part('belly');
   v.mat(0.32, 0.04);
   v.symBox(1, 0, 0, 3, 0, 3, billCol);
-  v.sym(2, 0, 4, billCol);
-  v.symBox(2, 1, 0, 2, 2, 1, billDark);
+  v.symBox(2, 1, 0, 2, 1, 1, billDark);
 
   v.mat(0.62, 0.03);
-  v.symBox(0, 2, -4, 3, 5, 2, bodyCol);
-  v.symBox(0, 3, 2, 2, 6, 3, neckFront);
-  v.symBox(0, 2, -5, 2, 3, -4, bodyShade);
-  // 威武高翘大鹅尾羽
-  v.symBox(0, 4, -6, 2, 5, -5, bodyCol);
-  v.symBox(0, 5, -7, 1, 7, -6, bodyTop);
+  v.symBox(0, 2, -4, 3, 5, 3, bodyCol);
+  v.symBox(0, 2, 2, 2, 5, 3, neckFront);
+  // 单块干净上翘鹅尾
+  v.symBox(0, 4, -6, 2, 6, -5, bodyTop);
 
-  // 村霸大鹅黑铁铆钉胸带 + 亮金/钴蓝胸章
-  v.mat(0.34, 0.68);
-  v.symBox(0, 5, -3, 3, 5, 2, IRON_DARK);
-  v.mat(0.22, 0.88);
-  v.sym(3, 6, 0, BRASS);
+  // 齐平内嵌战术胸带 + 单块胸章（不凸出侧边碎粒）
+  v.mat(0.36, 0.62);
+  v.symBox(0, 4, -4, 3, 4, 3, IRON_DARK);
   v.mat(0.2, 0.9);
-  v.symBox(0, 5, 3, 0, 6, 3, isBoss ? BRASS_BRIGHT : pal.mainBright);
+  v.symBox(0, 4, 3, 0, 5, 3, isBoss ? BRASS_BRIGHT : pal.mainBright);
 
-  // 2) 宽阔有力的大鹅双翼（展开扇动极具压迫感）
+  // 2) 单块干净平板鹅翅（每侧仅 1 个完整长方体薄板，0 台阶零碎尖角）
   v.part('wings');
   v.mat(0.62, 0.03);
-  v.symBox(3, 3, -3, 4, 6, 1, bodyShade);
-  v.symBox(4, 4, -5, 4, 6, 0, bodyTop);
-  v.sym(4, 6, -6, bodyTop);
+  v.symBox(4, 3, -3, 4, 5, 1, bodyTop);
 
-  // 3) 标志性 S 型修长体素弯鹅脖（y=6..10 先微收后仰再昂首前探，侧面剪影一眼认出大鹅！）
+  // 3) 顺直一体鹅颈柱（6 格宽 × 4 格厚，与上方鹅头完全齐平无缝衔接！）
   v.part('neck');
   v.mat(0.62, 0.03);
-  v.symBox(0, 6, -1, 1, 6, 2, neckFront);
-  v.symBox(0, 7, -2, 1, 8, 1, neckFront);
-  v.symBox(0, 9, -1, 1, 10, 2, neckFront);
-  // 后颈背脊深色鬃羽条（潮汕狮头鹅标志性深褐后颈纹）
-  v.symBox(0, 6, -1, 0, 6, -1, neckBack);
-  v.symBox(0, 7, -2, 0, 8, -2, neckBack);
-  v.symBox(0, 9, -1, 0, 10, -1, neckBack);
+  v.symBox(0, 6, -1, 2, 9, 2, neckFront);
+  if (isLionGoose) {
+    // 狮头鹅深褐后颈纹直接齐平内嵌在背面一层，零额外几何凸块
+    v.symBox(0, 6, -1, 1, 9, -1, neckBack);
+  }
 
-  // 4) 凶悍鹅头（y=11..15）+ 中线高光鹅头大肉瘤（严控在中轴与额顶，100% 露出两侧凶悍方眼与倒八字怒眉！）
+  // 4) 同截面一体鹅头（y=10..14）+ 单块橘鹅喙 + 单颗方整红额瘤
   v.part('head');
   v.mat(0.62, 0.03);
-  v.symBox(0, 11, -1, 2, 15, 2, neckFront);
-  v.symBox(0, 11, -2, 1, 15, -2, isLionGoose ? neckBack : bodyShade);
+  v.symBox(0, 10, -1, 2, 14, 2, neckFront);
   if (isLionGoose) {
-    v.symBox(0, 15, -2, 1, 15, 1, neckBack);
+    v.symBox(0, 10, -1, 1, 14, -1, neckBack);
   }
   v.mat(0.6, 0.02);
-  v.sym(2, 12, 2, pal.blush);
+  v.sym(2, 11, 2, pal.blush);
 
-  // 锥形前刺上鹅喙（y=12 基部 4 格宽 -> 尖端收窄为 2 格宽，锋利凶悍）
+  // 单块利落前伸上鹅喙（4 格宽整块，比鸭子 6 格宽扁铲嘴更修长窄挺，0 分段碎块）
   v.mat(0.24, 0.05);
-  v.symBox(0, 12, 2, 1, 12, 4, billCol);
-  v.symBox(0, 12, 5, 0, 12, 6, billHi);
-  if (isLionGoose) {
-    // 潮汕狮头鹅特有下颌垂肉咽袋
-    v.symBox(0, 10, 2, 0, 11, 3, billDark);
-  }
+  v.symBox(0, 11, 3, 1, 11, 5, billCol);
 
-  // 大鹅灵魂高光肉瘤（沿鼻梁中轴 x∈[-1..0] 隆起至额顶 y=15..16，与两侧 x=±1.55 眼白瞳孔零遮挡！）
+  // 大鹅标志性额头红肉瘤：严控为「单颗干净方整红块」立于鼻梁正中（普通鹅 2×2×1，Boss 鹅 2×2×2）
   v.mat(0.18, 0.06);
-  v.symBox(0, 13, 3, 0, 13, 4, knobCol);
-  v.symBox(0, 14, 2, 0, 15, 4, knobHi);
-  if (isBoss) {
-    v.symBox(0, 15, 2, 1, 16, 4, knobHi);
-    v.symBox(0, 15, 4, 0, 16, 5, knobCol);
-  }
+  v.symBox(0, 12, 3, 0, 13, isBoss ? 4 : 3, knobCol);
 
-  addDuckovVoxHat(v, hat, 16, 2, pal, isBoss, neckFront, 0.62);
+  addDuckovVoxHat(v, hat, 15, 2, -1, pal, isBoss, neckFront, 0.62);
 
-  // 5) 尖长下鹅喙 + 哈气红舌
+  // 5) 单块利落下鹅喙 + 内藏红舌（与上喙完全齐平）
   v.part('jaw');
   v.mat(0.28, 0.04);
-  v.symBox(0, 11, 2, 1, 11, 4, billDark);
-  v.symBox(0, 11, 5, 0, 11, 5, billDark);
+  v.symBox(0, 10, 3, 1, 10, 5, billDark);
   v.mat(0.32, 0.02);
-  v.symBox(0, 11, 3, 0, 11, 4, tongue);
+  v.symBox(0, 10, 3, 0, 10, 4, tongue);
   v.mat();
 
   return {
-    headPivotY: 10.8,
-    headPivotZ: 0.8,
-    eyeGridY: 13.85,
-    eyeGridZ: 2.62,
-    spanX: 1.52,
+    headPivotY: 10.0,
+    headPivotZ: 0.5,
+    eyeGridY: 12.95,
+    eyeGridZ: 2.6,
+    spanX: 1.48,
     whiteW: 1.52,
     whiteH: 2.25,
     pupilW: 0.88,
@@ -623,8 +598,8 @@ function populateGooseVox(v: VoxChar, hat: number, slot: number, pal: TeamPalett
     browW: 1.98,
     browYOff: 1.38,
     browCant: -0.24,
-    jetZ: -4.2,
-    arrowTopY: 1.44,
+    jetZ: -3.2,
+    arrowTopY: 1.38,
   };
 }
 
@@ -673,7 +648,7 @@ function populateWormVox(v: VoxChar, team: 0 | 1, hat: number, pal: TeamPalette,
   v.symBox(0, 6, 2, 1, 7, 3, skinLight);
   v.symBox(2, 7, 2, 2, 8, 2, pal.blush);
 
-  addDuckovVoxHat(v, hat, 11, 3, pal, isBoss, skinLight, 0.48);
+  addDuckovVoxHat(v, hat, 11, 3, -2, pal, isBoss, skinLight, 0.48);
 
   return {
     headPivotY: 6.2,

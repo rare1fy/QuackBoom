@@ -118,11 +118,11 @@ const LINEUP_SPECS: LineupEntry[] = [
     z: -0.1,
   },
 
-  // 下排：村霸大鹅帮（全 5 款 PBR 倒角体素大鹅：白鹅/护院鹅/潮汕狮头鹅 + 两大皇冠 Boss）
+  // 下排：村霸大鹅帮（全 5 款大块面 PBR 倒角体素大鹅：一体长鹅颈 + 单颗红额瘤 + 经典方齿金冠 Boss）
   {
     key: 'g0',
     title: '⑥ 村口白霸（大白鹅）',
-    sub: 'S弯体素长脖+红额瘤 · 钴蓝盔 · 手雷',
+    sub: '一体修长鹅颈+单颗红瘤 · 钴蓝盔 · 手雷',
     team: 1,
     bird: 'goose',
     slot: 0,
@@ -135,7 +135,7 @@ const LINEUP_SPECS: LineupEntry[] = [
   {
     key: 'g1',
     title: '⑦ 铁嘴护院（护院鹅）',
-    sub: 'S弯体素长脖+红额瘤 · 头带 · 雷管',
+    sub: '一体修长鹅颈+单颗红瘤 · 头带 · 雷管',
     team: 1,
     bird: 'goose',
     slot: 2,
@@ -148,7 +148,7 @@ const LINEUP_SPECS: LineupEntry[] = [
   {
     key: 'g2',
     title: '⑧ 潮汕狮头鹅（灰褐鹅）',
-    sub: '灰褐羽深鬃颈+咽袋 · 护目镜 · 信标',
+    sub: '灰褐船身+齐平深鬃颈 · 护目镜 · 信标',
     team: 1,
     bird: 'goose',
     slot: 1,
@@ -161,7 +161,7 @@ const LINEUP_SPECS: LineupEntry[] = [
   {
     key: 'g3',
     title: '⑨ BOSS·红包村霸',
-    sub: '巨型体素白鹅王 · 硕大红瘤 · 五齿金冠',
+    sub: '巨型体素白鹅王 · 整块红瘤 · 方齿金冠',
     team: 1,
     bird: 'goose',
     slot: 0,
@@ -176,7 +176,7 @@ const LINEUP_SPECS: LineupEntry[] = [
   {
     key: 'g4',
     title: '⑩ BOSS·吞天鹅皇',
-    sub: '巨型狮头鹅皇 · 琥珀大瘤 · 五齿金冠',
+    sub: '巨型狮头鹅皇 · 整块琥珀瘤 · 方齿金冠',
     team: 1,
     bird: 'goose',
     slot: 1,
