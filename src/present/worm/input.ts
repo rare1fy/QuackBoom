@@ -60,6 +60,7 @@ export class WormInput {
   endTurnPressed = false;
   restartPressed = false;
   escapePressed = false;
+  galleryPressed = false;
   /** PC 精细瞄准档：按住 Shift 键将鼠标拉弓灵敏度降至 25% */
   shiftDown = false;
 
@@ -77,6 +78,7 @@ export class WormInput {
     endTurn: false,
     restart: false,
     escape: false,
+    gallery: false,
     weapon: null as WeaponId | null,
     cardSlot: null as number | null,
   };
@@ -103,6 +105,8 @@ export class WormInput {
 
       if (k === 'escape') {
         this.keyPulses.escape = true;
+      } else if (k === 'g') {
+        this.keyPulses.gallery = true;
       } else if (k === 'j' || k === 'enter') {
         this.keyPulses.jump = true;
         this.keyPulses.restart = true;
@@ -294,6 +298,7 @@ export class WormInput {
     this.weaponStep = padStep;
     this.restartPressed = this.keyPulses.restart || padRestart;
     this.escapePressed = this.keyPulses.escape;
+    this.galleryPressed = this.keyPulses.gallery;
 
     this.keyPulses.jump = false;
     this.keyPulses.backflip = false;
@@ -307,6 +312,7 @@ export class WormInput {
     this.keyPulses.endTurn = false;
     this.keyPulses.restart = false;
     this.keyPulses.escape = false;
+    this.keyPulses.gallery = false;
     this.keyPulses.weapon = null;
     this.keyPulses.cardSlot = null;
   }

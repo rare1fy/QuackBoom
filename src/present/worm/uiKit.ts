@@ -373,9 +373,9 @@ export function label(
   };
   if (out.cell == null && out.bodyPx == null && out.pix == null) {
     const mul = pixScale ?? 1;
-    out.pix = Math.max(1, Math.round(mul * L.dpr));
+    out.pix = Math.max(1, Math.floor(mul * L.dpr + 0.25));
   } else if (pixScale != null) {
-    out.pix = Math.max(1, Math.round(pixScale * L.dpr));
+    out.pix = Math.max(1, Math.floor(pixScale * L.dpr + 0.25));
   }
   L.text.set(key, out);
 }

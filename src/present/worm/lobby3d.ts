@@ -15,6 +15,7 @@ import { BIOME_NAME, MUTATOR_TEXT, TITLE } from '../../core/worm/names';
 import type { UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import { buildWeaponMesh } from './weapons3d';
+import { buildWormSpecimen } from './wormBody';
 import {
   AMBER_LAMP,
   BAKELITE,
@@ -57,6 +58,7 @@ export interface LobbyActions {
   onStartCampaign?: (stageId: number) => void;
   onUpgrade?: (kind: 'atk' | 'hp') => void;
   onOpenSlot?: () => void;
+  onOpenGallery?: () => void;
   onCloseSlot?: () => void;
   onPullSlot?: (rolled: MutatorId[]) => void;
   onStartBrawl?: (mutators: MutatorId[]) => void;
@@ -65,6 +67,7 @@ export interface LobbyActions {
 const LOBBY_TEXT_KEYS = [
   'lob.coins',
   'lob.power',
+  'lob.gallery',
   'lob.title',
   'lob.sub',
   'lob.stage.no',
@@ -135,6 +138,8 @@ export class WormLobby {
 
   private slotEntryRig: THREE.Group;
   private slotEntryMiniLever: THREE.Group;
+  private galleryBtnRig: THREE.Group;
+  private galleryMiniDuck: THREE.Group;
 
   // 3D 拉杆老虎机弹窗控件组
   private banditRig: THREE.Group;
@@ -152,6 +157,7 @@ export class WormLobby {
   private hpSp = new Spring(320, 18);
   private startSp = new Spring(280, 18);
   private slotEntrySp = new Spring(300, 18);
+  private galleryBtnSp = new Spring(300, 18);
   private slotBackSp = new Spring(300, 18);
   private slotGoSp = new Spring(280, 18);
   private leverSp = new Spring(220, 15);
@@ -163,6 +169,7 @@ export class WormLobby {
 
   // 屏幕触控热区坐标缓存
   private posCoin = { x: 120, y: 44 };
+  private posGallery = { x: 86, y: 112, r: 36 };
   private posPower = { x: 1160, y: 44 };
   private posCrest = { x: 640, y: 46 };
   private posStage = { x: 640, y: 292 };
@@ -220,6 +227,10 @@ export class WormLobby {
     this.slotEntryRig = uiGroup(L);
     this.slotEntryMiniLever = new THREE.Group();
     this.buildSlotEntryButton();
+
+    this.galleryBtnRig = uiGroup(L);
+    this.galleryMiniDuck = new THREE.Group();
+    this.buildGalleryButton();
 
     // 3D 拉杆老虎机弹窗
     this.banditRig = uiGroup(L, { noTilt: true });
@@ -537,6 +548,23 @@ export class WormLobby {
     this.slotGoRig.add(this.slotGoCap);
   }
 
+  private buildGalleryButton(): void {
+    this.galleryBtnRig.add(
+      buildBlocks(
+        [
+          ...crateBoxBlocks(74, 54, 13, { slats: 2, frameW: 4.5, cornerArm: 10 }),
+          [0, 0, 56, 36, 2.0, 3, WALNUT_DEEP],
+        ],
+        [{ x: 0, y: -9, z: 5.5, rFront: 15, rBack: 16, depth: 3.5, color: BRASS }]
+      )
+    );
+    const duckSpec = buildWormSpecimen(0, 2, null, 'duck', { bird: 'duck', slot: 2 });
+    duckSpec.scale.setScalar(34);
+    duckSpec.position.set(0, -10, 8.5);
+    this.galleryMiniDuck.add(duckSpec);
+    this.galleryBtnRig.add(this.galleryMiniDuck);
+  }
+
   // ================================================================ 状态切换与摇奖逻辑
 
   setMode(next: 'hidden' | 'lobby' | 'slot'): void {
@@ -581,6 +609,7 @@ export class WormLobby {
     this.hpRig.visible = vis;
     this.startRig.visible = vis;
     this.slotEntryRig.visible = vis;
+    this.galleryBtnRig.visible = vis;
   }
 
   private setSlotGroupsVisible(vis: boolean): void {
@@ -603,6 +632,11 @@ export class WormLobby {
 
     const topY = Math.max(28, Math.round(40 * k));
     this.posCoin = { x: Math.max(82, Math.round(108 * k)), y: topY };
+    this.posGallery = {
+      x: Math.max(58, Math.round(76 * k)),
+      y: topY + Math.round(68 * k),
+      r: Math.max(28, 38 * k),
+    };
     this.posPower = { x: Math.min(this.W - 96, Math.round(this.W - 122 * k)), y: topY };
     this.posCrest = { x: Math.round(this.W / 2), y: Math.max(32, Math.round(44 * k)) };
 
@@ -661,6 +695,11 @@ export class WormLobby {
     }
 
     // 营地主界面交互
+    if (Math.hypot(x - this.posGallery.x, y - this.posGallery.y) <= this.posGallery.r) {
+      this.galleryBtnSp.kick(14);
+      this.actions.onOpenGallery?.();
+      return true;
+    }
     if (Math.hypot(x - this.posPrev.x, y - this.posPrev.y) <= this.posPrev.r) {
       this.prevSp.kick(14);
       const prevId = save.selectedStage <= 1 ? CAMPAIGN_STAGES.length : save.selectedStage - 1;
@@ -864,6 +903,19 @@ export class WormLobby {
       align: 'center',
     });
 
+    // 1b. 左上「鹅鸭图鉴」3D 微缩展台钮
+    const gDep = Math.max(0, Math.min(1.2, this.galleryBtnSp.step(0, dt)));
+    mount(L, this.galleryBtnRig, this.posGallery.x, this.posGallery.y, k * (0.88 - gDep * 0.05), 3);
+    this.galleryMiniDuck.rotation.y = Math.sin(time * 1.4) * 0.45;
+    label(L, 'lob.gallery', {
+      text: '鹅鸭图鉴',
+      x: this.posGallery.x,
+      y: this.posGallery.y + Math.round(28 * k) + 10,
+      pixScale: smallTxt,
+      color: TXT_BRASS,
+      align: 'center',
+    });
+
     // 2. 顶部正中主标题木匾
     mount(L, this.crestRig, this.posCrest.x, this.posCrest.y, k * 0.94, 2);
     this.crestRig.rotation.set(-0.08, Math.sin(time * 0.8) * 0.025, 0);
@@ -1040,6 +1092,7 @@ export class WormLobby {
       this.hpRig,
       this.startRig,
       this.slotEntryRig,
+      this.galleryBtnRig,
       this.banditRig,
       this.slotBackRig,
       this.slotGoRig,

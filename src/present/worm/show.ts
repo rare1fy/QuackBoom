@@ -68,6 +68,7 @@ import { buildArenaView, type ArenaView } from './arenaView';
 import { WormActor, AimGuide, type SlingPullVisual } from './wormActor';
 import { WormHud } from './hud';
 import { WormLobby } from './lobby3d';
+import { WormGallery } from './gallery3d';
 import { WormResult, type ResultRewardView } from './result';
 import { TUNE, syncSim } from './tune';
 import { installWormTune, refreshWormTune } from './tunePanel';
@@ -186,10 +187,11 @@ export class WormShow {
   inp = new WormInput();
   sfx = new WormSfx();
   lobby: WormLobby;
+  gallery: WormGallery;
   hud: WormHud;
   result: WormResult;
   save: SaveData = loadSave();
-  appScreen: 'lobby' | 'slot' | 'play' = 'lobby';
+  appScreen: 'lobby' | 'slot' | 'gallery' | 'play' = 'lobby';
 
   sim!: Sim;
   arenaView!: ArenaView;
@@ -293,6 +295,10 @@ export class WormShow {
         this.appScreen = 'slot';
         this.sfx.crateToggle(true);
       },
+      onOpenGallery: () => {
+        this.sfx.equip(1.24);
+        this.openGallery();
+      },
       onCloseSlot: () => {
         this.appScreen = 'lobby';
         this.sfx.uiTap(0.95, 0.32);
@@ -355,6 +361,10 @@ export class WormShow {
       },
     });
     this.result = new WormResult(this.L);
+    this.gallery = new WormGallery(this.L, () => {
+      this.sfx.uiTap(0.96, 0.35);
+      this.openLobby();
+    });
     this.windMotes = new WindMotes();
 
     // 碎石落到礁石台面上弹跳并伴随清脆碎砾声
@@ -506,7 +516,10 @@ export class WormShow {
     if (qs?.has('hotseat')) this.humanMode = 'hotseat';
     this.botOn = !!qs?.has('bot');
 
-    if (stageParam && /^\d+$/.test(stageParam)) {
+    if (qs?.has('gallery')) {
+      this.openLobby(true);
+      this.openGallery();
+    } else if (stageParam && /^\d+$/.test(stageParam)) {
       this.startCampaignStage(Number(stageParam));
     } else if (this.botOn || seedParam || qs?.has('play') || qs?.has('hotseat')) {
       const initSeed =
@@ -526,13 +539,20 @@ export class WormShow {
     const dpr = Math.min(this.platform.dpr(), 2);
     this.L.resize(s.w, s.h, dpr);
     this.lobby.layout(s.w, s.h);
+    this.gallery.layout(s.w, s.h);
     this.hud.layout(s.w, s.h);
   }
 
-  // ---------------------------------------------------------------- 营地主界面 / 单人闯关 / 老虎机乱斗生命周期
+  private setWorldArenaVisible(vis: boolean): void {
+    for (const a of this.actors.values()) a.root.visible = vis;
+  }
+
+  // ---------------------------------------------------------------- 营地主界面 / 图鉴陈列台 / 单人闯关 / 老虎机乱斗生命周期
   openLobby(initialBoot = false): void {
     this.botOn = false;
     this.endT = -1;
+    this.gallery.hide();
+    this.setWorldArenaVisible(true);
     this.result.hide();
     this.hud.toggleCrate(false);
     this.hud.on = false;
@@ -548,8 +568,35 @@ export class WormShow {
     }
   }
 
+  openGallery(customYaw?: number): void {
+    this.endT = -1;
+    this.result.hide();
+    this.hud.toggleCrate(false);
+    this.hud.on = false;
+    this.hud.hideAllText();
+    this.banner.life = 0;
+    this.L.text.hide('worm.banner');
+    this.L.text.hide('worm.banner.sub');
+    if (!this.sim) {
+      this.previewStageInCamp(this.save.selectedStage);
+    }
+    this.lobby.setMode('hidden');
+    this.appScreen = 'gallery';
+    this.setWorldArenaVisible(false);
+    this.gallery.open(customYaw);
+    this.camX = 0;
+    this.camY = 35.62;
+    this.camZ = 6.28;
+    CAM.fov = 34;
+    CAM.look.set(0, 35.62, 0);
+    CAM.base.set(0, 35.84, 6.28);
+    this.syncCameraMatrixNow();
+  }
+
   openSlotMachine(): void {
     this.endT = -1;
+    this.gallery.hide();
+    this.setWorldArenaVisible(true);
     this.result.hide();
     this.hud.toggleCrate(false);
     this.hud.on = false;
@@ -587,6 +634,7 @@ export class WormShow {
     writeSave(this.save);
     this.activeBrawlMutators = [];
     this.appScreen = 'play';
+    this.gallery.hide();
     this.lobby.setMode('hidden');
     this.rebuildWorldForSim(st.seed, this.botOn ? 'bot' : 'ai', {
       stage: st,
@@ -608,6 +656,7 @@ export class WormShow {
           : ['roast', 'swap', 'twin'];
     this.activeBrawlMutators = [...picked];
     this.appScreen = 'play';
+    this.gallery.hide();
     this.lobby.setMode('hidden');
     const rSeed = Math.floor(1 + Math.random() * 999999);
     this.rebuildWorldForSim(rSeed, this.botOn ? 'bot' : this.humanMode, {
@@ -662,6 +711,7 @@ export class WormShow {
     }
     const effectiveMode: Mode = this.botOn ? 'bot' : this.humanMode;
     this.appScreen = 'play';
+    this.gallery.hide();
     this.lobby.setMode('hidden');
 
     this.rebuildWorldForSim(this.seed, effectiveMode, {
@@ -937,6 +987,10 @@ export class WormShow {
     y: number,
     raw?: PointerEvent,
   ): void {
+    if (this.appScreen === 'gallery') {
+      this.gallery.pointer(type, id, x, y);
+      return;
+    }
     if (this.appScreen !== 'play') {
       this.lobby.pointer(type, x, y, this.save);
       return;
@@ -1466,6 +1520,38 @@ export class WormShow {
 
     syncSim();
     this.inp.poll(this.hud.stickSize * 0.5);
+
+    if (this.inp.galleryPressed) {
+      if (this.appScreen === 'gallery') {
+        this.openLobby();
+      } else {
+        this.openGallery();
+      }
+      return;
+    }
+
+    // 鹅鸭 3D 全员陈列台界面
+    if (this.appScreen === 'gallery') {
+      this.hud.on = false;
+      this.result.hide();
+      this.aimGuide.root.visible = false;
+      this.setWorldArenaVisible(false);
+      const aspect = view.w / Math.max(1, view.h);
+      const fitAspect = Math.max(1, (16 / 9) / Math.max(0.8, aspect));
+      this.camX = 0;
+      this.camY = 35.62;
+      this.camZ = 6.28 * fitAspect;
+      CAM.fov = 34;
+      CAM.look.set(0, 35.62, 0);
+      CAM.base.set(0, 35.84, this.camZ);
+      this.syncCameraMatrixNow();
+      this.gallery.draw(rdt, clock.rtime);
+      GRADE.flash = Math.max(0, GRADE.flash - rdt * 2.4);
+      if (this.inp.escapePressed) {
+        this.openLobby();
+      }
+      return;
+    }
 
     // 营地主界面或 3D 老虎机界面：实时运转背景 PBR 海岛营地与肥鸭小队待机呼吸
     if (this.appScreen !== 'play') {
@@ -2265,6 +2351,14 @@ export class WormShow {
       openLobby: () => {
         this.openLobby();
         return this.appScreen;
+      },
+      openGallery: (yaw?: number) => {
+        this.openGallery(yaw);
+        return { screen: this.appScreen, yaw: this.gallery.yaw };
+      },
+      galleryYaw: (yaw: number) => {
+        this.gallery.setYaw(yaw);
+        return this.gallery.yaw;
       },
       startStage: (stageId = 1) => {
         const st = this.startCampaignStage(stageId);
