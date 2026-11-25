@@ -17,12 +17,28 @@ import { dh } from '../../debug/dh';
 
 import {
   CAMPAIGN_STAGES,
+  CHEST_COIN_COST,
+  HERO_SPECS,
+  PASS_TOKENS_PER_TIER,
+  QUEST_DEFS,
+  buildSquadDeployList,
+  canUpgradeHero,
   getStageSpec,
+  heroCardsNeed,
+  heroCoinsNeed,
+  isPassChestClaimable,
+  isQuestClaimable,
   loadSave,
+  nextClaimableJourney,
   playerAtkMultiplier,
   playerDuckMaxHp,
+  questTarget,
+  rollAndApplySupplyChest,
   upgradeCost,
   writeSave,
+  type HeroId,
+  type LobbyEventMode,
+  type QuestId,
   type SaveData,
   type StageSpec,
 } from '../../core/worm/campaign';
@@ -67,7 +83,8 @@ import { buildProjMesh } from './weapons3d';
 import { buildArenaView, type ArenaView } from './arenaView';
 import { WormActor, AimGuide, type SlingPullVisual } from './wormActor';
 import { WormHud } from './hud';
-import { WormLobby } from './lobby3d';
+import { WormLobby, type LobbySubScreen } from './lobby3d';
+import { PLAZA_Y, PlazaStage } from './plaza3d';
 import { WormGallery } from './gallery3d';
 import { WormResult, type ResultRewardView } from './result';
 import { TUNE, syncSim } from './tune';
@@ -187,6 +204,7 @@ export class WormShow {
   inp = new WormInput();
   sfx = new WormSfx();
   lobby: WormLobby;
+  plaza: PlazaStage;
   gallery: WormGallery;
   hud: WormHud;
   result: WormResult;
@@ -277,31 +295,80 @@ export class WormShow {
   };
 
   constructor(private platform: Platform, getPerfText?: () => string) {
+    this.plaza = new PlazaStage();
     this.lobby = new WormLobby(this.L, {
       onSelectStage: stageId => {
         this.save.selectedStage = stageId;
         writeSave(this.save);
         this.sfx.uiTap(1.18, 0.35);
-        this.previewStageInCamp(stageId);
+      },
+      onSelectEventMode: (evMode: LobbyEventMode) => {
+        this.save.eventMode = evMode;
+        writeSave(this.save);
+        this.sfx.uiTap(1.22, 0.38);
+      },
+      onSelectBossStage: stageId => {
+        this.save.selectedBossStage = stageId;
+        writeSave(this.save);
+        this.sfx.uiTap(1.16, 0.36);
+      },
+      onSelectCaptain: (heroId: HeroId) => {
+        if (this.save.heroes[heroId]?.unlocked) {
+          this.save.captainId = heroId;
+          writeSave(this.save);
+          this.plaza.syncRoster(this.save, heroId);
+          this.plaza.triggerHeroEmote();
+          this.sfx.equip(1.28);
+        } else {
+          this.sfx.uiTap(0.75, 0.3);
+        }
+      },
+      onUpgradeOrUnlockHero: (heroId: HeroId) => {
+        this.tryUpgradeOrUnlockHero(heroId);
+      },
+      onClaimJourney: () => {
+        this.tryClaimJourneyNode();
+      },
+      onClaimQuest: (qid: QuestId) => {
+        this.tryClaimQuest(qid);
+      },
+      onClaimPassChest: () => {
+        this.tryClaimPassChest();
+      },
+      onBeginChestSession: () => {
+        return this.tryBeginSupplyChest();
+      },
+      onTapChest: () => {
+        const state = this.plaza.tapChest(finalTier => {
+          const res = rollAndApplySupplyChest(this.save, finalTier);
+          writeSave(this.save);
+          this.plaza.syncRoster(this.save);
+          return res;
+        });
+        if (state === 'opened') {
+          this.sfx.crate('ammo', true, 0, PLAZA_Y);
+        } else if (state === 'tapped') {
+          this.sfx.equip(1.15 + this.plaza.chestTapCount * 0.16);
+        }
+      },
+      onHeroEmote: () => {
+        this.plaza.triggerHeroEmote();
+        this.sfx.jump(0, PLAZA_Y, false);
+      },
+      onHeroRotate: (dYaw: number) => {
+        this.plaza.heroYaw += dYaw;
+      },
+      onStartBattle: () => {
+        this.sfx.equip(1.34);
+        this.launchSelectedLobbyBattle();
       },
       onStartCampaign: stageId => {
         this.sfx.equip(1.32);
         this.startCampaignStage(stageId);
       },
-      onUpgrade: kind => {
-        this.tryUpgradeCamp(kind);
-      },
-      onOpenSlot: () => {
-        this.appScreen = 'slot';
-        this.sfx.crateToggle(true);
-      },
       onOpenGallery: () => {
         this.sfx.equip(1.24);
         this.openGallery();
-      },
-      onCloseSlot: () => {
-        this.appScreen = 'lobby';
-        this.sfx.uiTap(0.95, 0.32);
       },
       onPullSlot: () => {
         this.sfx.equip(1.42);
@@ -547,12 +614,11 @@ export class WormShow {
     for (const a of this.actors.values()) a.root.visible = vis;
   }
 
-  // ---------------------------------------------------------------- 营地主界面 / 图鉴陈列台 / 单人闯关 / 老虎机乱斗生命周期
-  openLobby(initialBoot = false): void {
+  // ---------------------------------------------------------------- Supercell 广场大厅 / 图鉴陈列台 / 三大赛事生命周期
+  openLobby(initialBoot = false, sub: LobbySubScreen = 'home'): void {
     this.botOn = false;
     this.endT = -1;
     this.gallery.hide();
-    this.setWorldArenaVisible(true);
     this.result.hide();
     this.hud.toggleCrate(false);
     this.hud.on = false;
@@ -560,12 +626,46 @@ export class WormShow {
     this.banner.life = 0;
     this.L.text.hide('worm.banner');
     this.L.text.hide('worm.banner.sub');
-    this.previewStageInCamp(this.save.selectedStage);
+    if (!this.sim) {
+      this.previewStageInCamp(this.save.selectedStage);
+    }
+    this.setWorldArenaVisible(false);
+    this.aimGuide.root.visible = false;
+    this.plaza.root.visible = true;
+    if (sub !== 'chest') {
+      this.plaza.closeChestSession();
+    }
+    this.plaza.syncRoster(this.save);
     this.appScreen = 'lobby';
-    this.lobby.setMode('lobby');
+    this.lobby.inspectHeroId = this.save.captainId;
+    this.lobby.setMode(sub);
+    this.snapPlazaCameraNow();
     if (initialBoot) {
       this.prewarmAllShaders();
     }
+  }
+
+  private snapPlazaCameraNow(): void {
+    const focus = this.lobby.plazaFocus;
+    const aspect = view.w / Math.max(1, view.h);
+    const fitAspect = Math.max(1, (16 / 9) / Math.max(0.8, aspect));
+    const lookX = focus === 'brawlers' ? 1.08 : 0;
+    const lookY =
+      focus === 'events' || focus === 'quests'
+        ? PLAZA_Y + 1.25
+        : focus === 'chest'
+          ? PLAZA_Y + 0.88
+          : PLAZA_Y + 0.88;
+    const distZ =
+      (focus === 'chest' ? 4.95 : focus === 'brawlers' ? 4.65 : focus === 'home' ? 4.95 : 5.45) *
+      fitAspect;
+    this.camX = lookX;
+    this.camY = lookY;
+    this.camZ = distZ;
+    CAM.fov = 32;
+    CAM.look.set(lookX, lookY, 0.25);
+    CAM.base.set(lookX, lookY + 0.36, distZ);
+    this.syncCameraMatrixNow();
   }
 
   openGallery(customYaw?: number): void {
@@ -580,6 +680,7 @@ export class WormShow {
     if (!this.sim) {
       this.previewStageInCamp(this.save.selectedStage);
     }
+    this.plaza.root.visible = false;
     this.lobby.setMode('hidden');
     this.appScreen = 'gallery';
     this.setWorldArenaVisible(false);
@@ -594,18 +695,21 @@ export class WormShow {
   }
 
   openSlotMachine(): void {
-    this.endT = -1;
-    this.gallery.hide();
-    this.setWorldArenaVisible(true);
-    this.result.hide();
-    this.hud.toggleCrate(false);
-    this.hud.on = false;
-    this.hud.hideAllText();
-    if (!this.sim) {
-      this.previewStageInCamp(this.save.selectedStage);
+    this.save.eventMode = 'brawl';
+    writeSave(this.save);
+    this.lobby.triggerLeverSpin();
+    this.openLobby(false, 'events');
+  }
+
+  private launchSelectedLobbyBattle(): void {
+    if (this.save.eventMode === 'brawl') {
+      this.startChaosBrawl(this.lobby.rolledMutators);
+    } else if (this.save.eventMode === 'boss') {
+      this.startCampaignStage(this.save.selectedBossStage);
+    } else {
+      const targetStage = Math.min(this.save.selectedStage, this.save.unlockedStage);
+      this.startCampaignStage(targetStage);
     }
-    this.appScreen = 'slot';
-    this.lobby.setMode('slot');
   }
 
   private previewStageInCamp(stageId: number): void {
@@ -615,16 +719,8 @@ export class WormShow {
       moveStyle: 'tap',
       atkMul: playerAtkMultiplier(this.save.atkLv),
       playerMaxHp: playerDuckMaxHp(this.save.hpLv),
+      squad: buildSquadDeployList(this.save, st.duckCount),
     });
-    // 营地主界面镜头柔和框取左翼战术肥鸭小队与远景海岛风车灯塔
-    const d0 = this.sim.worms.find(w => w.team === 0) ?? this.sim.worms[0];
-    this.camX = d0 ? clamp(d0.x + 4.8, -16, 4) : -8;
-    this.camY = d0 ? clamp(d0.y + 2.2, this.sim.waterY + 3.2, 16) : 8.5;
-    this.camZ = 27.5;
-    this.applyCameraImmediate();
-    this.syncCameraMatrixNow();
-    this.arenaView.sync(this.sim, clock.time, this.camX, this.camY);
-    this.aimGuide.sync(this.sim, clock.time);
     this.aimGuide.root.visible = false;
   }
 
@@ -634,6 +730,7 @@ export class WormShow {
     writeSave(this.save);
     this.activeBrawlMutators = [];
     this.appScreen = 'play';
+    this.plaza.root.visible = false;
     this.gallery.hide();
     this.lobby.setMode('hidden');
     this.rebuildWorldForSim(st.seed, this.botOn ? 'bot' : 'ai', {
@@ -641,7 +738,9 @@ export class WormShow {
       moveStyle: 'tap',
       atkMul: playerAtkMultiplier(this.save.atkLv),
       playerMaxHp: playerDuckMaxHp(this.save.hpLv),
+      squad: buildSquadDeployList(this.save, st.duckCount),
     });
+    this.setWorldArenaVisible(true);
     this.aimGuide.root.visible = true;
     this.say(`第 ${st.id} 关 · ${st.name}`, st.sub, 3.0, '#ffe484');
     return st;
@@ -656,6 +755,7 @@ export class WormShow {
           : ['roast', 'swap', 'twin'];
     this.activeBrawlMutators = [...picked];
     this.appScreen = 'play';
+    this.plaza.root.visible = false;
     this.gallery.hide();
     this.lobby.setMode('hidden');
     const rSeed = Math.floor(1 + Math.random() * 999999);
@@ -665,11 +765,101 @@ export class WormShow {
       mutators: picked,
       atkMul: playerAtkMultiplier(this.save.atkLv),
       playerMaxHp: playerDuckMaxHp(this.save.hpLv),
+      squad: buildSquadDeployList(this.save, 4),
     });
+    this.setWorldArenaVisible(true);
     this.aimGuide.root.visible = true;
     const tag = picked.map(m => `【${MUTATOR_TEXT[m].name}】`).join(' + ');
-    this.say('奇葩乱斗开轰！', tag, 3.1, '#ffe268');
+    this.say('爆裂词条乱斗开轰！', tag, 3.1, '#ffe268');
     return picked;
+  }
+
+  tryUpgradeOrUnlockHero(heroId: HeroId): boolean {
+    const sp = HERO_SPECS[heroId];
+    const prog = this.save.heroes[heroId];
+    if (!prog || !canUpgradeHero(this.save, heroId)) {
+      this.sfx.uiTap(0.68, 0.35);
+      return false;
+    }
+    if (!prog.unlocked) {
+      this.save.coins -= sp.unlockCoins;
+      prog.unlocked = true;
+      this.save.captainId = heroId;
+    } else {
+      const needC = heroCardsNeed(prog.level);
+      const needG = heroCoinsNeed(prog.level);
+      prog.cards -= needC;
+      this.save.coins -= needG;
+      prog.level++;
+    }
+    writeSave(this.save);
+    this.plaza.syncRoster(this.save, heroId);
+    this.plaza.triggerHeroEmote();
+    this.sfx.crate('ammo', true, 0, PLAZA_Y);
+    return true;
+  }
+
+  tryClaimJourneyNode(): boolean {
+    const node = nextClaimableJourney(this.save);
+    if (!node) return false;
+    this.save.journeyClaimed[node.id] = true;
+    if (node.coins) this.save.coins += node.coins;
+    if (node.gems) this.save.gems += node.gems;
+    if (node.chests) this.save.chests += node.chests;
+    if (node.heroId) {
+      const hp = this.save.heroes[node.heroId];
+      if (!hp.unlocked) {
+        hp.unlocked = true;
+        hp.cards += 6;
+        this.save.captainId = node.heroId;
+      } else {
+        hp.cards += 18;
+      }
+    }
+    writeSave(this.save);
+    this.plaza.syncRoster(this.save);
+    this.plaza.triggerHeroEmote();
+    this.sfx.crate('heal', true, 0, PLAZA_Y);
+    return true;
+  }
+
+  tryClaimQuest(qid: QuestId): boolean {
+    if (!isQuestClaimable(this.save, qid)) return false;
+    const def = QUEST_DEFS.find(q => q.id === qid)!;
+    const curTier = this.save.questTier[qid] ?? 0;
+    const goal = questTarget(def, curTier);
+    this.save.questProg[qid] = Math.max(0, (this.save.questProg[qid] ?? 0) - goal);
+    this.save.questTier[qid] = curTier + 1;
+    this.save.passTokens += def.rewardTokens;
+    this.save.coins += def.rewardCoins;
+    writeSave(this.save);
+    this.sfx.crate('ammo', true, 0, PLAZA_Y);
+    return true;
+  }
+
+  tryClaimPassChest(): boolean {
+    if (!isPassChestClaimable(this.save)) return false;
+    this.save.passTierClaimed++;
+    this.save.chests += 1;
+    this.save.gems += 15;
+    writeSave(this.save);
+    this.sfx.crate('heal', true, 0, PLAZA_Y);
+    return true;
+  }
+
+  tryBeginSupplyChest(): boolean {
+    if (this.save.chests > 0) {
+      this.save.chests--;
+    } else if (this.save.coins >= CHEST_COIN_COST) {
+      this.save.coins -= CHEST_COIN_COST;
+    } else {
+      this.sfx.uiTap(0.68, 0.35);
+      return false;
+    }
+    writeSave(this.save);
+    this.plaza.startChestSession();
+    this.sfx.crateToggle(true);
+    return true;
   }
 
   tryUpgradeCamp(kind: 'atk' | 'hp'): boolean {
@@ -711,6 +901,7 @@ export class WormShow {
     }
     const effectiveMode: Mode = this.botOn ? 'bot' : this.humanMode;
     this.appScreen = 'play';
+    this.plaza.root.visible = false;
     this.gallery.hide();
     this.lobby.setMode('hidden');
 
@@ -721,7 +912,9 @@ export class WormShow {
       mutators: this.activeBrawlMutators.length > 0 ? this.activeBrawlMutators : undefined,
       atkMul: playerAtkMultiplier(this.save.atkLv),
       playerMaxHp: playerDuckMaxHp(this.save.hpLv),
+      squad: buildSquadDeployList(this.save, 4),
     });
+    this.setWorldArenaVisible(true);
     this.aimGuide.root.visible = true;
 
     const biomeTitle = BIOME_NAME[this.sim.terrain.biome] ?? '';
@@ -992,7 +1185,7 @@ export class WormShow {
       return;
     }
     if (this.appScreen !== 'play') {
-      this.lobby.pointer(type, x, y, this.save);
+      this.lobby.pointer(type, id, x, y, this.save);
       return;
     }
 
@@ -1473,14 +1666,26 @@ export class WormShow {
   }
 
   private settleMatchRewards(sim: Sim): ResultRewardView {
+    if (sim.winner === 0) {
+      this.save.questProg.win_battles = (this.save.questProg.win_battles ?? 0) + 1;
+      this.save.passTokens += 35;
+    } else {
+      this.save.passTokens += 12;
+    }
+
     if (sim.stage) {
       if (sim.winner === 0) {
         const stars = sim.computeCampaignStars();
         const prevStars = this.save.stageStars[sim.stage.id] ?? 0;
         const firstClear = prevStars === 0;
+        const deltaStars = Math.max(0, stars - prevStars);
         const clearCoins = sim.stage.rewardCoins + (firstClear ? sim.stage.firstClearBonus : 0);
         this.save.coins += clearCoins;
+        this.save.trophies += Math.max(20, deltaStars * 25 + (this.save.eventMode === 'boss' ? 15 : 0));
         this.save.stageStars[sim.stage.id] = Math.max(prevStars, stars);
+        if (firstClear && sim.stage.geese.some(g => g.isBoss)) {
+          this.save.chests += 1;
+        }
         if (sim.stage.id >= this.save.unlockedStage && sim.stage.id < CAMPAIGN_STAGES.length) {
           this.save.unlockedStage = sim.stage.id + 1;
           this.save.selectedStage = sim.stage.id + 1;
@@ -1502,8 +1707,11 @@ export class WormShow {
       };
     }
 
-    const bonus = sim.winner === 0 ? 80 : 25;
+    const bonus = sim.winner === 0 ? 95 : 25;
     this.save.coins += bonus;
+    if (sim.winner === 0) {
+      this.save.trophies += 30;
+    }
     writeSave(this.save);
     return {
       stars: sim.winner === 0 ? 3 : 0,
@@ -1553,26 +1761,52 @@ export class WormShow {
       return;
     }
 
-    // 营地主界面或 3D 老虎机界面：实时运转背景 PBR 海岛营地与肥鸭小队待机呼吸
+    // Supercell 3D 冠军广场主大厅与四大子系统面板（英雄养成 / 赛事选关 / 战令悬赏 / 三连点开箱）
     if (this.appScreen !== 'play') {
       this.hud.on = false;
       this.result.hide();
       this.aimGuide.root.visible = false;
-      this.syncActors(rdt);
-      const d0 = sim.worms.find(w => w.team === 0) ?? sim.worms[0];
-      const targetX =
-        (d0 ? clamp(d0.x + 4.8, -16, 4) : -8) + Math.sin(clock.rtime * 0.35) * 0.9;
-      const targetY = d0 ? clamp(d0.y + 2.2, sim.waterY + 3.2, 16) : 8.5;
-      this.camX = damp(this.camX, targetX, 3.5, rdt);
-      this.camY = damp(this.camY, targetY, 3.5, rdt);
-      this.camZ = damp(this.camZ, 27.5, 4.0, rdt);
-      this.applyCameraImmediate();
-      this.arenaView.sync(sim, clock.rtime, this.camX, this.camY);
-      this.windMotes.sync(sim.wind, sim.terrain.biome, this.camX, this.camY, rdt, clock.rtime);
-      this.lobby.draw(this.save, rdt, clock.rtime);
+      this.setWorldArenaVisible(false);
+      this.plaza.root.visible = true;
+
+      const focus = this.lobby.plazaFocus;
+      const previewHero = focus === 'brawlers' ? this.lobby.inspectHeroId : this.save.captainId;
+      this.plaza.syncRoster(this.save, previewHero);
+      this.plaza.update(rdt, clock.rtime, focus);
+
+      const aspect = view.w / Math.max(1, view.h);
+      const fitAspect = Math.max(1, (16 / 9) / Math.max(0.8, aspect));
+      const wantX = focus === 'brawlers' ? 1.08 : 0;
+      const wantY =
+        focus === 'events' || focus === 'quests'
+          ? PLAZA_Y + 1.25
+          : focus === 'chest'
+            ? PLAZA_Y + 0.88
+            : PLAZA_Y + 0.88;
+      const wantZ =
+        (focus === 'chest' ? 4.95 : focus === 'brawlers' ? 4.65 : focus === 'home' ? 4.95 : 5.45) *
+        fitAspect;
+
+      this.camX = damp(this.camX, wantX, 8.5, rdt);
+      this.camY = damp(this.camY, wantY, 8.5, rdt);
+      this.camZ = damp(this.camZ, wantZ, 8.5, rdt);
+      CAM.fov = 32;
+      CAM.look.set(this.camX, this.camY, 0.25);
+      CAM.base.set(this.camX, this.camY + 0.36, this.camZ);
+      this.syncCameraMatrixNow();
+
+      this.windMotes.sync(0.18, 'meadow', this.camX, this.camY, rdt, clock.rtime);
+      this.lobby.draw(this.save, rdt, clock.rtime, {
+        opened: this.plaza.chestOpened,
+        tapCount: this.plaza.chestTapCount,
+        visualTier: this.plaza.chestVisualTier,
+        result: this.plaza.chestResult,
+      });
       GRADE.flash = Math.max(0, GRADE.flash - rdt * 2.4);
-      if (this.inp.restartPressed && this.appScreen === 'lobby') {
-        this.startCampaignStage(Math.min(this.save.selectedStage, this.save.unlockedStage));
+      if (this.inp.escapePressed && this.lobby.mode !== 'home') {
+        this.lobby.setMode('home');
+      } else if (this.inp.restartPressed && this.lobby.mode === 'home') {
+        this.launchSelectedLobbyBattle();
       }
       return;
     }
@@ -1973,6 +2207,9 @@ export class WormShow {
         }
 
         case 'fire': {
+          if (sim.worms[e.wormId]?.team === 0 && e.weapon !== 'jetpack') {
+            this.save.questProg.fire_shots = (this.save.questProg.fire_shots ?? 0) + 1;
+          }
           this.actors.get(e.wormId)?.triggerAttack(e.weapon);
           const muzzle = V3(e.x + e.dx * 0.55, e.y + e.dy * 0.55, 0.32);
           if (e.weapon === 'airstrike') {
@@ -2039,6 +2276,9 @@ export class WormShow {
         }
 
         case 'hurt': {
+          if (sim.worms[e.wormId]?.team === 1) {
+            this.save.questProg.deal_damage = (this.save.questProg.deal_damage ?? 0) + Math.max(1, Math.round(e.dmg));
+          }
           const big = e.dmg >= 45;
           const isSmash = sim.isRoastMode();
           const txt = isSmash
@@ -2138,6 +2378,9 @@ export class WormShow {
 
         case 'die': {
           const w = sim.worms.find(item => item.id === e.wormId);
+          if (e.drowned && w?.team === 1) {
+            this.save.questProg.drown_geese = (this.save.questProg.drown_geese ?? 0) + 1;
+          }
           const p = V3(e.x, Math.max(sim.waterY + 0.2, e.y + 0.35), 0.4);
           if (!e.drowned) {
             fxSmoke(p, 0xd8d0c5, 6, { s: 0.35, r: 0.35, up: 1.1, life: 1.1, alpha: 0.42 });
@@ -2348,9 +2591,29 @@ export class WormShow {
     dh.add({
       screen: () => this.appScreen,
       save: () => ({ ...this.save }),
-      openLobby: () => {
-        this.openLobby();
-        return this.appScreen;
+      openLobby: (tab?: LobbySubScreen) => {
+        this.openLobby(false, tab ?? 'home');
+        return { screen: this.appScreen, tab: this.lobby.mode };
+      },
+      lobbyTab: (tab: LobbySubScreen) => {
+        this.openLobby(false, tab);
+        if (tab === 'chest' && !this.plaza.chestActive) {
+          this.tryBeginSupplyChest();
+        }
+        this.snapPlazaCameraNow();
+        return this.lobby.mode;
+      },
+      tapChest: () => {
+        const res = this.plaza.tapChest(finalTier => {
+          const r = rollAndApplySupplyChest(this.save, finalTier);
+          writeSave(this.save);
+          this.plaza.syncRoster(this.save);
+          return r;
+        });
+        return { res, opened: this.plaza.chestOpened, result: this.plaza.chestResult };
+      },
+      upgradeHero: (hid: HeroId) => {
+        return this.tryUpgradeOrUnlockHero(hid);
       },
       openGallery: (yaw?: number) => {
         this.openGallery(yaw);

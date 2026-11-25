@@ -1,6 +1,6 @@
 // 《嘎嘎乱炸》回合抛射物理核心模拟：单人固定规则闯关、全岛不限距防坠崖点地走位、鹅鸭双阵营与 10 种奇葩词条
 import { WormAi } from './ai';
-import type { StageSpec } from './campaign';
+import type { SquadDeployUnit, StageSpec } from './campaign';
 import {
   CARD_COSTS,
   HALF_W,
@@ -32,6 +32,7 @@ export interface SimOpts {
   stage?: StageSpec;
   atkMul?: number;
   playerMaxHp?: number;
+  squad?: SquadDeployUnit[];
 }
 
 export interface Worm {
@@ -70,6 +71,11 @@ export interface Worm {
   isBoss: boolean;
   /** 「屁滚金蛋」词条累计奔跑里程 */
   eggDistAcc: number;
+  /** 小队英雄个体被动乘区（伤害 / 爆炸范围 / 击飞力 / 受击飞抗性） */
+  dmgMul?: number;
+  blastMul?: number;
+  knockMul?: number;
+  knockResist?: number;
 }
 
 export type ProjKind =
@@ -275,6 +281,7 @@ export class Sim {
   aiSkill: number;
   atkMul: number;
   playerMaxHp: number;
+  squad: SquadDeployUnit[] | null;
   coinsEarnedInMatch: number;
   /** 点地走位剩余可用移动距离（正式玩法为无限制 999） */
   moveBudgetLeft: number;
@@ -322,6 +329,7 @@ export class Sim {
     this.aiSkill = this.stage ? this.stage.aiSkill : SIM_CFG.aiSkill;
     this.atkMul = opts?.atkMul ?? 1;
     this.playerMaxHp = opts?.playerMaxHp ?? 100;
+    this.squad = opts?.squad && opts.squad.length > 0 ? opts.squad : null;
     this.coinsEarnedInMatch = 0;
 
     this.rng = new Rng(this.seed ^ 0x27d4eb2d);
@@ -1572,7 +1580,8 @@ export class Sim {
 
       const bodyK = 1 + (w.bodyScale - 1) * 0.45;
       const twinK = this.mutators.has('twin') ? 1.2 : 1;
-      const teamDmgK = w.team === 0 ? this.atkMul : 1;
+      const teamDmgK = (w.team === 0 ? this.atkMul : 1) * (w.dmgMul ?? 1);
+      const heroKnockK = w.knockMul ?? 1;
 
       let hitWormCount = 0;
       const hitRange = 1.95 * Math.max(1, w.bodyScale * 0.85);
@@ -1586,7 +1595,7 @@ export class Sim {
           this.damageWorm(other, Math.round(spec.dmg * teamDmgK * bodyK), w.id, evs);
           if (other.alive) {
             const smashMul = this.isRoastMode() ? 1 + other.smashPct / 58 : 1;
-            const knockV = spec.knock * smashMul * bodyK * twinK;
+            const knockV = spec.knock * smashMul * bodyK * twinK * heroKnockK * (other.knockResist ?? 1);
             other.vx = kdx * knockV;
             other.vy = Math.max(5.5, kdy * knockV);
             other.y += 0.12;
@@ -2359,9 +2368,10 @@ export class Sim {
     dirBiasY = 0
   ): void {
     const owner = ownerId >= 0 ? this.worms[ownerId] : undefined;
-    const ownerScaleR = owner ? 1 + (owner.bodyScale - 1) * 0.32 : 1;
+    const ownerScaleR = (owner ? 1 + (owner.bodyScale - 1) * 0.32 : 1) * (owner?.blastMul ?? 1);
     const ownerScalePow = owner ? 1 + (owner.bodyScale - 1) * 0.45 : 1;
-    const teamAtkK = owner && owner.team === 0 ? this.atkMul : 1;
+    const teamAtkK = (owner && owner.team === 0 ? this.atkMul : 1) * (owner?.dmgMul ?? 1);
+    const ownerKnockK = owner?.knockMul ?? 1;
     const smashRScale = this.isRoastMode() ? 1.16 : 1;
     const queue: Array<{
       x: number;
@@ -2377,7 +2387,7 @@ export class Sim {
         y: by,
         r: baseRadius * SIM_CFG.blastScale * smashRScale * ownerScaleR,
         dmg: maxDmg * teamAtkK * ownerScalePow,
-        knock: maxKnock * ownerScalePow,
+        knock: maxKnock * ownerScalePow * ownerKnockK,
         bx: dirBiasX,
         by: dirBiasY,
       },
@@ -2422,7 +2432,7 @@ export class Sim {
             ny /= n2;
 
             const smashMul = this.isRoastMode() ? 1 + w.smashPct / 55 : 1;
-            const imp = cur.knock * (0.35 + 0.65 * t) * smashMul;
+            const imp = cur.knock * (0.35 + 0.65 * t) * smashMul * (w.knockResist ?? 1);
             w.vx += nx * imp;
             w.vy = Math.max(w.vy + ny * imp, 3.2);
             w.y += 0.08;
@@ -2903,21 +2913,23 @@ export class Sim {
       for (let slot = 0; slot < 4; slot++) {
         const pt = pickedByTeam[team][slot];
         const facing: 1 | -1 = pt.x <= 0 ? 1 : -1;
+        const hero = team === 0 && this.squad ? this.squad[slot % this.squad.length] : null;
+        const uHp = hero ? hero.maxHp : baseHp;
         this.worms.push({
           id: idCounter++,
           team,
-          slot,
-          hat: slot,
-          bird,
-          name: roster[team]?.[slot] ?? (team === 0 ? DUCK_NAMES[slot] : GOOSE_NAMES[slot]),
+          slot: hero ? hero.slot : slot,
+          hat: hero ? hero.hat : slot,
+          bird: hero ? hero.bird : bird,
+          name: hero ? hero.name : (roster[team]?.[slot] ?? (team === 0 ? DUCK_NAMES[slot] : GOOSE_NAMES[slot])),
           x: pt.x,
           y: pt.y,
           vx: 0,
           vy: 0,
           facing,
           aim: 0.35,
-          hp: baseHp,
-          maxHp: baseHp,
+          hp: uHp,
+          maxHp: uHp,
           alive: true,
           drowned: false,
           grounded: true,
@@ -2930,9 +2942,13 @@ export class Sim {
           smashPct: 0,
           moveGoalX: null,
           leapFlight: false,
-          bodyScale: 1,
+          bodyScale: hero ? hero.bodyScale : 1,
           isBoss: false,
           eggDistAcc: 0,
+          dmgMul: hero?.dmgMul,
+          blastMul: hero?.blastMul,
+          knockMul: hero?.knockMul,
+          knockResist: hero?.knockResist,
         });
       }
     }
@@ -2977,28 +2993,30 @@ export class Sim {
     this.worms = [];
     let idCounter = 0;
 
-    // 1. 部署玩家肥鸭小队（左翼阵地，面朝右侧敌阵）
+    // 1. 部署玩家鹅鸭特攻小队（左翼阵地，面朝右侧敌阵；支持队长首发与已解锁鹅鸭混编上阵！）
     for (let slot = 0; slot < stage.duckCount; slot++) {
       const bandX0 = -23 + slot * (18 / Math.max(1, stage.duckCount));
       const bandX1 = bandX0 + 8;
       const band = leftPool.filter((c) => c.x >= bandX0 && c.x <= bandX1);
       const pt = pickSpaced(band.length > 0 ? band : leftPool, 2.4, false);
       usedPts.push(pt);
+      const hero = this.squad ? this.squad[slot % this.squad.length] : null;
+      const uHp = hero ? hero.maxHp : this.playerMaxHp;
       this.worms.push({
         id: idCounter++,
         team: 0,
-        slot,
-        hat: slot % 4,
-        bird: 'duck',
-        name: DUCK_NAMES[slot % DUCK_NAMES.length],
+        slot: hero ? hero.slot : slot,
+        hat: hero ? hero.hat : slot % 4,
+        bird: hero ? hero.bird : 'duck',
+        name: hero ? hero.name : DUCK_NAMES[slot % DUCK_NAMES.length],
         x: pt.x,
         y: pt.y,
         vx: 0,
         vy: 0,
         facing: 1,
         aim: 0.42,
-        hp: this.playerMaxHp,
-        maxHp: this.playerMaxHp,
+        hp: uHp,
+        maxHp: uHp,
         alive: true,
         drowned: false,
         grounded: true,
@@ -3011,9 +3029,13 @@ export class Sim {
         smashPct: 0,
         moveGoalX: null,
         leapFlight: false,
-        bodyScale: 1,
+        bodyScale: hero ? hero.bodyScale : 1,
         isBoss: false,
         eggDistAcc: 0,
+        dmgMul: hero?.dmgMul,
+        blastMul: hero?.blastMul,
+        knockMul: hero?.knockMul,
+        knockResist: hero?.knockResist,
       });
     }
 
