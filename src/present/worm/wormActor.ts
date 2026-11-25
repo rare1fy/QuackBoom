@@ -2,7 +2,7 @@
 // 支持战术肥鸭肚滑扑翅、村霸大鹅伸长脖子哈气冲锋、BOSS 体型弹性缩放与油亮脆皮烤鸭受创釉面。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { scene } from '../engine/world';
+import { scene, camera } from '../engine/world';
 import { resetPose, rot, mov, Spring, curve } from '../actors/rig';
 import { glow } from '../look/toon';
 import { WEAPONS, type BirdKind, type SpeciesId, type WeaponId } from '../../core/worm/data';
@@ -584,7 +584,7 @@ export class WormActor {
 
 // ================================================================ 3D 实物瞄准辅助系统（小鸟拉弓皮筋 + 点地行动光圈 + 风偏轨迹珠）
 
-const ARC_BEAD_COUNT = 11;
+const ARC_BEAD_COUNT = 22;
 const BAT_TICK_COUNT = 5;
 const STRIKE_RING_COUNT = 4;
 const TAP_RING_SEGS = 24;
@@ -633,15 +633,27 @@ export class AimGuide {
     const brassGlow = glow(0xf8cf58, 1.55);
     this.disposables.push(vertexGlowMat, brassGlow);
 
-    // 1. 11 颗风偏轨迹发光方块珠（单 InstancedMesh）
+    // 1. 22 颗高对比描边风偏轨迹方块珠（深胡桃衬底框 + 亮芯合并为单 InstancedMesh，白雪山与蓝天下均百倍清晰！）
     const beadGeo = new THREE.BoxGeometry(1, 1, 1);
-    this.beadMat = new THREE.MeshBasicMaterial({ color: 0xffe898, toneMapped: false });
-    this.beadsMesh = new THREE.InstancedMesh(beadGeo, this.beadMat, ARC_BEAD_COUNT);
+    const beadBack = new THREE.BoxGeometry(1.42, 1.42, 0.5).translate(0, 0, -0.35);
+    const beadCore = new THREE.BoxGeometry(1, 1, 1);
+    const outlinedBeadGeo = mergeGlowParts([
+      { geo: beadBack, color: 0x1e1108, intensity: 0.35 },
+      { geo: beadCore, color: 0xffffff, intensity: 1.0 },
+    ]);
+    beadBack.dispose();
+    beadCore.dispose();
+    this.beadMat = new THREE.MeshBasicMaterial({
+      color: 0xffdf78,
+      vertexColors: true,
+      toneMapped: false,
+    });
+    this.beadsMesh = new THREE.InstancedMesh(outlinedBeadGeo, this.beadMat, ARC_BEAD_COUNT);
     this.beadsMesh.count = 0;
     this.beadsMesh.visible = false;
     this.beadsMesh.frustumCulled = false;
     this.beadsMesh.renderOrder = 14;
-    this.disposables.push(beadGeo, this.beadMat);
+    this.disposables.push(beadGeo, outlinedBeadGeo, this.beadMat);
     this.root.add(this.beadsMesh);
 
     // 2. 点地翻滚（tap）贴地 3D 行动光圈（单 InstancedMesh）
@@ -673,25 +685,31 @@ export class AimGuide {
     this.disposables.push(this.slingBandMat);
     this.root.add(this.slingBandMesh);
 
-    // 4. 前方立体黄铜十字准星方框
-    const rDist = 0.2;
-    const gL = new THREE.BoxGeometry(0.14, 0.045, 0.055).translate(-rDist, 0, 0);
-    const gR = new THREE.BoxGeometry(0.14, 0.045, 0.055).translate(rDist, 0, 0);
-    const gU = new THREE.BoxGeometry(0.045, 0.14, 0.055).translate(0, rDist, 0);
-    const gD = new THREE.BoxGeometry(0.045, 0.14, 0.055).translate(0, -rDist, 0);
-    const gCore = new THREE.BoxGeometry(0.05, 0.05, 0.05);
+    // 4. 前方高对比深边立体黄铜十字准星方框（任何亮背景下皆清晰锁敌）
+    const rDist = 0.22;
+    const bL = new THREE.BoxGeometry(0.19, 0.085, 0.04).translate(-rDist, 0, -0.02);
+    const bR = new THREE.BoxGeometry(0.19, 0.085, 0.04).translate(rDist, 0, -0.02);
+    const bU = new THREE.BoxGeometry(0.085, 0.19, 0.04).translate(0, rDist, -0.02);
+    const bD = new THREE.BoxGeometry(0.085, 0.19, 0.04).translate(0, -rDist, -0.02);
+    const bCore = new THREE.BoxGeometry(0.10, 0.10, 0.04).translate(0, 0, -0.02);
+    const gL = new THREE.BoxGeometry(0.15, 0.05, 0.055).translate(-rDist, 0, 0);
+    const gR = new THREE.BoxGeometry(0.15, 0.05, 0.055).translate(rDist, 0, 0);
+    const gU = new THREE.BoxGeometry(0.05, 0.15, 0.055).translate(0, rDist, 0);
+    const gD = new THREE.BoxGeometry(0.05, 0.15, 0.055).translate(0, -rDist, 0);
+    const gCore = new THREE.BoxGeometry(0.06, 0.06, 0.055);
     const reticleGeo = mergeGlowParts([
-      { geo: gL, color: 0xf8cf58, intensity: 1.55 },
-      { geo: gR, color: 0xf8cf58, intensity: 1.55 },
-      { geo: gU, color: 0xf8cf58, intensity: 1.55 },
-      { geo: gD, color: 0xf8cf58, intensity: 1.55 },
-      { geo: gCore, color: 0xff5238, intensity: 1.8 },
+      { geo: bL, color: 0x1c0f08, intensity: 0.3 },
+      { geo: bR, color: 0x1c0f08, intensity: 0.3 },
+      { geo: bU, color: 0x1c0f08, intensity: 0.3 },
+      { geo: bD, color: 0x1c0f08, intensity: 0.3 },
+      { geo: bCore, color: 0x1c0f08, intensity: 0.3 },
+      { geo: gL, color: 0xffe066, intensity: 1.45 },
+      { geo: gR, color: 0xffe066, intensity: 1.45 },
+      { geo: gU, color: 0xffe066, intensity: 1.45 },
+      { geo: gD, color: 0xffe066, intensity: 1.45 },
+      { geo: gCore, color: 0xff4630, intensity: 1.75 },
     ]);
-    gL.dispose();
-    gR.dispose();
-    gU.dispose();
-    gD.dispose();
-    gCore.dispose();
+    for (const g of [bL, bR, bU, bD, bCore, gL, gR, gU, gD, gCore]) g.dispose();
     this.disposables.push(reticleGeo);
 
     this.reticleMesh = new THREE.Mesh(reticleGeo, vertexGlowMat);
@@ -1025,42 +1043,60 @@ export class AimGuide {
       return;
     }
 
-    // 3. 双管猎枪：直线准星珠 + 前方准星方框
+    // 根据当前相机视距自适应放大轨迹珠与准星，确保远景总览（z=54）拉弓时同样清晰锐利！
+    const camScale = Math.max(1.0, Math.min(2.15, camera.position.z / 25.0));
+
+    // 3. 双管猎枪：直线准星珠 + 远距落点准星方框
     if (weapon === 'shotgun') {
-      const hit = sim.terrain.raycast(originX, originY, dirX, dirY, 6.2);
-      const span = Math.max(1.2, Math.min(5.6, hit.dist));
+      const hit = sim.terrain.raycast(originX, originY, dirX, dirY, 14.0);
+      const span = Math.max(1.2, Math.min(13.5, hit.hit ? hit.dist : 11.0));
+      const activelyAiming = !!(sling?.active || sim.charging);
+      const count = activelyAiming ? ARC_BEAD_COUNT : 8;
       this._quat.identity();
-      for (let i = 0; i < ARC_BEAD_COUNT; i++) {
-        const d = 0.65 + ((span - 0.85) * i) / (ARC_BEAD_COUNT - 1);
-        const sz = (0.095 - i * 0.004) * (1 + 0.1 * Math.sin(time * 8 - i * 0.6));
-        this._pos.set(originX + dirX * d, originY + dirY * d, 0.22);
+      for (let i = 0; i < count; i++) {
+        const d = 0.65 + ((span - 0.75) * i) / Math.max(1, count - 1);
+        const sz = (activelyAiming ? 0.105 * (1 - (i / count) * 0.28) : 0.075) * camScale;
+        this._pos.set(originX + dirX * d, originY + dirY * d, 0.24);
         this._scl.setScalar(sz);
         this._m4.compose(this._pos, this._quat, this._scl);
         this.beadsMesh.setMatrixAt(i, this._m4);
       }
-      this.beadsMesh.count = ARC_BEAD_COUNT;
+      this.beadsMesh.count = count;
       this.beadsMesh.visible = true;
       this.beadsMesh.instanceMatrix.needsUpdate = true;
-      this.beadMat.color.setRGB(1.35, 1.15, 0.62);
+      this.beadMat.color.setRGB(1.42, 1.18, 0.58);
 
       this.reticleMesh.visible = true;
-      this.reticleMesh.position.set(originX + dirX * span, originY + dirY * span, 0.25);
-      this.reticleMesh.rotation.z = Math.sin(time * 2.4) * 0.15;
-      this.reticleMesh.scale.setScalar(0.92 + 0.08 * Math.sin(time * 6));
+      const retSpan = activelyAiming ? span : Math.min(span, 2.2);
+      this.reticleMesh.position.set(originX + dirX * retSpan, originY + dirY * retSpan, 0.28);
+      this.reticleMesh.rotation.z = 0;
+      this.reticleMesh.scale.setScalar((activelyAiming ? 1.05 : 0.72) * camScale);
       return;
     }
 
-    // 4. 抛射蓄力武器（bazooka / grenade / banana）：沿受风偏影响弧线摆放 11 颗发光方块珠
+    // 4. 抛射蓄力武器（bazooka / grenade / banana）：拉弓或蓄力时铺开 22 颗稳固风偏轨迹珠，准星稳置末端落点！
     if (spec.charge) {
-      const ch = sim.charging ? Math.max(0.1, sim.charge) : 0.48;
-      const pts = sim.previewArc(ch, ARC_BEAD_COUNT + 1, 0.062);
+      const activelyAiming = !!(sling?.active || sim.charging);
+      if (!activelyAiming) {
+        // 未拖拽时仅在炮口前方保留一枚安静小巧的朝向标，绝不悬浮长串乱飘虚线
+        this.beadsMesh.count = 0;
+        this.beadsMesh.visible = false;
+        this.reticleMesh.visible = true;
+        this.reticleMesh.position.set(originX + dirX * 1.15, originY + dirY * 1.15, 0.26);
+        this.reticleMesh.rotation.z = 0;
+        this.reticleMesh.scale.setScalar(0.65 * camScale);
+        return;
+      }
+
+      const ch = Math.max(0.1, sim.charge);
+      const pts = sim.previewArc(ch, ARC_BEAD_COUNT + 1, 0.066);
       const n = Math.min(ARC_BEAD_COUNT, pts.length);
       this._quat.identity();
       for (let i = 0; i < n; i++) {
         const pt = pts[Math.min(pts.length - 1, i + (pts.length > ARC_BEAD_COUNT ? 1 : 0))];
         const tFrac = i / Math.max(1, n - 1);
-        const sz = 0.12 * (1 - tFrac * 0.42) * (1 + 0.08 * Math.sin(time * 7 - i * 0.7));
-        this._pos.set(pt.x, pt.y, 0.22);
+        const sz = 0.132 * (1 - tFrac * 0.3) * camScale;
+        this._pos.set(pt.x, pt.y, 0.26);
         this._scl.setScalar(sz);
         this._m4.compose(this._pos, this._quat, this._scl);
         this.beadsMesh.setMatrixAt(i, this._m4);
@@ -1071,18 +1107,13 @@ export class AimGuide {
         this.beadsMesh.instanceMatrix.needsUpdate = true;
       }
 
-      if (sim.charging) {
-        this.beadMat.color.setRGB(1.55, 1.25 - 0.65 * sim.charge, 0.55 - 0.35 * sim.charge);
-      } else {
-        this.beadMat.color.setRGB(1.32, 1.16, 0.72);
-      }
+      this.beadMat.color.setRGB(1.48, 1.18 - 0.52 * ch, 0.48 - 0.26 * ch);
 
-      const retDist = 2.05;
+      const endPt = pts.length > 0 ? pts[pts.length - 1] : { x: originX + dirX * 2.0, y: originY + dirY * 2.0 };
       this.reticleMesh.visible = true;
-      this.reticleMesh.position.set(originX + dirX * retDist, originY + dirY * retDist, 0.26);
-      this.reticleMesh.rotation.z = sim.charging ? time * 3.5 : Math.sin(time * 2.0) * 0.12;
-      const retScale = sim.charging ? 0.85 + 0.3 * sim.charge : 0.92;
-      this.reticleMesh.scale.setScalar(retScale);
+      this.reticleMesh.position.set(endPt.x, endPt.y, 0.3);
+      this.reticleMesh.rotation.z = 0;
+      this.reticleMesh.scale.setScalar((1.02 + 0.18 * ch) * camScale);
       return;
     }
 

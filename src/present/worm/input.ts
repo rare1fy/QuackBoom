@@ -59,6 +59,9 @@ export class WormInput {
   cycleRulePressed = false;
   endTurnPressed = false;
   restartPressed = false;
+  escapePressed = false;
+  /** PC 精细瞄准档：按住 Shift 键将鼠标拉弓灵敏度降至 25% */
+  shiftDown = false;
 
   private keys = new Set<string>();
   private keyPulses = {
@@ -73,6 +76,7 @@ export class WormInput {
     playRule: false,
     endTurn: false,
     restart: false,
+    escape: false,
     weapon: null as WeaponId | null,
     cardSlot: null as number | null,
   };
@@ -86,6 +90,7 @@ export class WormInput {
     if (window.matchMedia?.('(pointer: coarse)').matches) this.device = 'touch';
 
     window.addEventListener('keydown', e => {
+      if (e.key === 'Shift') this.shiftDown = true;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const raw = e.key;
       const k = raw.toLowerCase();
@@ -96,7 +101,9 @@ export class WormInput {
       this.device = 'key';
       this.keys.add(k);
 
-      if (k === 'j' || k === 'enter') {
+      if (k === 'escape') {
+        this.keyPulses.escape = true;
+      } else if (k === 'j' || k === 'enter') {
         this.keyPulses.jump = true;
         this.keyPulses.restart = true;
       } else if (k === 'k' || k === 'backspace') {
@@ -127,11 +134,13 @@ export class WormInput {
     });
 
     window.addEventListener('keyup', e => {
+      if (e.key === 'Shift') this.shiftDown = false;
       this.keys.delete(e.key.toLowerCase());
     });
 
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.shiftDown = false;
       this.stick.id = -1;
       this.stick.fireDown = false;
       this.stick.fireId = -1;
@@ -284,6 +293,7 @@ export class WormInput {
     this.pickedCardSlot = this.keyPulses.cardSlot;
     this.weaponStep = padStep;
     this.restartPressed = this.keyPulses.restart || padRestart;
+    this.escapePressed = this.keyPulses.escape;
 
     this.keyPulses.jump = false;
     this.keyPulses.backflip = false;
@@ -296,6 +306,7 @@ export class WormInput {
     this.keyPulses.playRule = false;
     this.keyPulses.endTurn = false;
     this.keyPulses.restart = false;
+    this.keyPulses.escape = false;
     this.keyPulses.weapon = null;
     this.keyPulses.cardSlot = null;
   }

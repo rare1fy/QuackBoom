@@ -131,6 +131,8 @@ const STATIC_TEXT_KEYS = [
   'hud.rack.desc',
   'hud.cards.info',
   'hud.cards.end',
+  'hud.sling.origin',
+  'hud.sling.info',
 ];
 
 /** 将 3D 武器微缩模型归一化居中包进指定尺寸的容器组（对细长枪械/球棒做视觉饱满补偿） */
@@ -1345,7 +1347,20 @@ export class WormHud {
     sim: Sim,
     dt: number,
     time: number,
-    ctrl: { stickX: number; stickY: number; fireDown: boolean },
+    ctrl: {
+      stickX: number;
+      stickY: number;
+      fireDown: boolean;
+      sling?: {
+        active: boolean;
+        cancel: boolean;
+        fine: boolean;
+        startX: number;
+        startY: number;
+        angleDeg: number;
+        powerPct: number;
+      };
+    },
   ): void {
     this.lastSim = sim;
     const L = this.L;
@@ -1961,11 +1976,45 @@ export class WormHud {
       L.text.hide('hud.opt');
     }
 
-    // ---- ⑤ 同步世界中存活角色头顶的队色像素名与血量 / 击飞百分比 ----
-    this.drawWormTags(sim, k);
+    // ---- ⑤ 同步拉弓起拉锚点标与实时「仰角° · 力度%」精细读数 ----
+    if (ctrl.sling?.active) {
+      const sx = Math.max(24, Math.min(this.W - 24, ctrl.sling.startX));
+      const sy = Math.max(24, Math.min(this.H - 24, ctrl.sling.startY));
+      label(L, 'hud.sling.origin', {
+        text: '+',
+        x: sx,
+        y: sy,
+        pixScale: smallTxt,
+        color: ctrl.sling.cancel ? TXT_DANGER : TXT_BRASS,
+        align: 'center',
+      });
+      // 读数稳置在行动肥鸭头顶正上方（自动接管其头顶名牌位，彻底零遮挡零碰撞！）
+      const aw = sim.activeWorm;
+      const headPt = aw
+        ? worldToUi(V3(aw.x, aw.y + 1.85 * (aw.bodyScale || 1), 0))
+        : { x: sx, y: sy - 28, z: 0 };
+      const infoX = Math.max(106, Math.min(this.W - 106, headPt.z < 1 ? headPt.x : sx));
+      const infoY = Math.max(66, Math.min(this.H - 36, headPt.z < 1 ? headPt.y : sy - 28));
+      label(L, 'hud.sling.info', {
+        text: ctrl.sling.cancel
+          ? '松手取消（右键亦可取消）'
+          : `${ctrl.sling.fine ? '微调 · ' : ''}仰角 ${ctrl.sling.angleDeg}° · 力度 ${ctrl.sling.powerPct}%`,
+        x: infoX,
+        y: infoY,
+        pixScale: smallTxt,
+        color: ctrl.sling.cancel ? TXT_DANGER : ctrl.sling.fine ? '#72f2ff' : TXT_BRASS,
+        align: 'center',
+      });
+    } else {
+      L.text.hide('hud.sling.origin');
+      L.text.hide('hud.sling.info');
+    }
+
+    // ---- ⑥ 同步世界中存活角色头顶的队色像素名与血量 / 击飞百分比 ----
+    this.drawWormTags(sim, k, !!ctrl.sling?.active);
   }
 
-  private drawWormTags(sim: Sim, k: number): void {
+  private drawWormTags(sim: Sim, k: number, slingActive = false): void {
     const L = this.L;
     const placed: Array<{ x: number; y: number }> = [];
     const tagScale = this.overviewOn || k < 0.78 ? 0.55 : 1;
@@ -1976,7 +2025,7 @@ export class WormHud {
 
     for (let i = 0; i < MAX_WORMS_UI; i++) {
       const w = sim.worms[i];
-      if (!w || !w.alive) {
+      if (!w || !w.alive || (slingActive && w.id === sim.activeId)) {
         L.text.hide(`worm.name.${i}`);
         L.text.hide(`worm.hp.${i}`);
         continue;

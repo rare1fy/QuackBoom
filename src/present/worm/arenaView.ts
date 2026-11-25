@@ -68,99 +68,99 @@ interface BiomeLook {
 
 const BIOME_LOOKS: Record<BiomeId, BiomeLook> = {
   meadow: {
-    skyZenith: 0x2e7ec8,
-    skyMid: 0x6fc0ea,
-    skyHorizon: 0xf4e6c8,
-    sunDisc: 0xfff6d6,
+    skyZenith: 0x1868cf,
+    skyMid: 0x4caef5,
+    skyHorizon: 0xfff1d2,
+    sunDisc: 0xfff8d8,
     sunPos: [-0.28, 0.32],
-    fog: 0xaadbf0,
-    fogDensity: 0.0038,
-    hemiSky: 0xdff2ff,
-    hemiGround: 0x705e46,
-    sunColor: 0xfff3dc,
-    sunIntensity: 2.3,
-    fillColor: 0x8cc4ff,
-    rimColor: 0xb5deff,
-    capTop: 0x62bf46,
-    capRim: 0x459932,
-    midBands: [0xb07b4e, 0x97653c, 0x7e512e],
-    deepBands: [0x555e6e, 0x434b59],
-    waterShallow: 0x26b8d4,
-    waterDeep: 0x126694,
-    waterCut: 0x1988ad,
-    waterSpec: 0xfff7d8,
-    foam: 0xf5fdff,
-    farMount: 0x759ab5,
-    farCap: 0x9ec4d8,
-    midRock: 0x7d6552,
-    midCap: 0x58ab48,
-    vistaAccent: 0xe04838,
-    cloudTop: 0xfffdf8,
-    cloudBot: 0xcbe2f4,
+    fog: 0x7acaf2,
+    fogDensity: 0.0012,
+    hemiSky: 0xd8f0ff,
+    hemiGround: 0x6e5036,
+    sunColor: 0xfff4dc,
+    sunIntensity: 2.48,
+    fillColor: 0x74bcff,
+    rimColor: 0xb2e2ff,
+    capTop: 0x4ec23b,
+    capRim: 0x339926,
+    midBands: [0xc78048, 0xab6734, 0x8c4f24],
+    deepBands: [0x3f4d66, 0x2d384d],
+    waterShallow: 0x16bed6,
+    waterDeep: 0x0a568f,
+    waterCut: 0x128cb5,
+    waterSpec: 0xfff6d2,
+    foam: 0xf7feff,
+    farMount: 0x5689b5,
+    farCap: 0xeaf6ff,
+    midRock: 0x8c5e3e,
+    midCap: 0x4ab83b,
+    vistaAccent: 0xe64032,
+    cloudTop: 0xffffff,
+    cloudBot: 0xc6e4fa,
   },
   rust: {
-    skyZenith: 0x2c4a63,
-    skyMid: 0x668ca4,
-    skyHorizon: 0xe8b686,
-    sunDisc: 0xffdca8,
+    skyZenith: 0x1c4170,
+    skyMid: 0x4682b0,
+    skyHorizon: 0xffa862,
+    sunDisc: 0xffdc9c,
     sunPos: [0.3, 0.24],
-    fog: 0x9ab8c8,
-    fogDensity: 0.0042,
-    hemiSky: 0xd8e8f2,
-    hemiGround: 0x5c4b42,
-    sunColor: 0xffebd0,
-    sunIntensity: 2.25,
-    fillColor: 0x8cb4d8,
-    rimColor: 0xb4d6f0,
-    capTop: 0x8ea2b4,
-    capRim: 0x687b8c,
-    midBands: [0xbd5f3a, 0xa04b2c, 0x833b23],
-    pillarAccent: 0x566676,
-    deepBands: [0x424c58, 0x333b46],
-    waterShallow: 0x2a8999,
-    waterDeep: 0x14495a,
-    waterCut: 0x1c6878,
-    waterSpec: 0xffe2b8,
-    foam: 0xe4f5f6,
-    farMount: 0x627c8e,
-    farCap: 0x829aab,
-    midRock: 0x525e6b,
-    midCap: 0x788a99,
-    vistaAccent: 0xe69c28,
-    cloudTop: 0xfaf2e8,
-    cloudBot: 0xb6cad6,
+    fog: 0x74a9cc,
+    fogDensity: 0.0013,
+    hemiSky: 0xd0e8fa,
+    hemiGround: 0x5c4033,
+    sunColor: 0xffe6c4,
+    sunIntensity: 2.45,
+    fillColor: 0x74addc,
+    rimColor: 0xffcc92,
+    capTop: 0x527a99,
+    capRim: 0x3a5b75,
+    midBands: [0xc4643a, 0xa64e29, 0x873b1d],
+    pillarAccent: 0x42596e,
+    deepBands: [0x303c4a, 0x212a36],
+    waterShallow: 0x18a2b0,
+    waterDeep: 0x0b4861,
+    waterCut: 0x12788c,
+    waterSpec: 0xffdca4,
+    foam: 0xe8fafc,
+    farMount: 0x466b87,
+    farCap: 0x7397b0,
+    midRock: 0x4b5d6e,
+    midCap: 0x5d85a3,
+    vistaAccent: 0xf09c24,
+    cloudTop: 0xfff6ec,
+    cloudBot: 0xb2d2e6,
   },
   magma: {
-    skyZenith: 0x241428,
-    skyMid: 0x6c2c3d,
-    skyHorizon: 0xe86c32,
-    sunDisc: 0xffb86c,
+    skyZenith: 0x1a0b29,
+    skyMid: 0x82203b,
+    skyHorizon: 0xff6e24,
+    sunDisc: 0xffc262,
     sunPos: [0.05, 0.28],
-    fog: 0x82444a,
-    fogDensity: 0.0042,
-    hemiSky: 0xffcfb2,
-    hemiGround: 0x4d252a,
-    sunColor: 0xffe0b8,
-    sunIntensity: 2.25,
-    fillColor: 0xdc7c68,
-    rimColor: 0xffb07c,
-    capTop: 0x554a64,
-    capRim: 0x3f364c,
-    midBands: [0x744750, 0x603841, 0x4d2c34],
-    deepBands: [0x3b262e, 0x2d1c23],
-    magmaVein: 0xf46422,
-    waterShallow: 0xf0621f,
-    waterDeep: 0x8a1f0c,
-    waterCut: 0xc83e14,
-    waterSpec: 0xffe680,
-    foam: 0xffcf52,
-    farMount: 0x4e2b38,
-    farCap: 0x723d48,
-    midRock: 0x3f2730,
-    midCap: 0x583844,
-    vistaAccent: 0xff6820,
-    cloudTop: 0xf4bca0,
-    cloudBot: 0x7d424e,
+    fog: 0x6e2836,
+    fogDensity: 0.0013,
+    hemiSky: 0xffbe96,
+    hemiGround: 0x4a1a20,
+    sunColor: 0xffd8a8,
+    sunIntensity: 2.45,
+    fillColor: 0xdc6248,
+    rimColor: 0xffa25c,
+    capTop: 0x45385c,
+    capRim: 0x2e2440,
+    midBands: [0x70303d, 0x57222d, 0x3e1720],
+    deepBands: [0x2c141c, 0x1f0d13],
+    magmaVein: 0xff5c18,
+    waterShallow: 0xff661a,
+    waterDeep: 0x991808,
+    waterCut: 0xd93c10,
+    waterSpec: 0xffea78,
+    foam: 0xffd242,
+    farMount: 0x421b2b,
+    farCap: 0x732c3d,
+    midRock: 0x361723,
+    midCap: 0x522637,
+    vistaAccent: 0xff6618,
+    cloudTop: 0xffc2a6,
+    cloudBot: 0x753042,
   },
 };
 
@@ -185,10 +185,10 @@ let sharedGlowMat: THREE.Material | null = null;
 function getLowPolyMat(): THREE.Material {
   if (!sharedLowPolyMat) {
     sharedLowPolyMat = getSharedPbrMat({
-      envMapIntensity: 1.15,
-      rimStrength: 0.24,
-      defaultRoughness: 0.56,
-      defaultMetalness: 0.08,
+      envMapIntensity: 0.72,
+      rimStrength: 0.14,
+      defaultRoughness: 0.58,
+      defaultMetalness: 0.06,
     });
   }
   return sharedLowPolyMat;
@@ -1863,14 +1863,14 @@ function createLowPolyOceanMesh(look: BiomeLook, waterY: number): {
         // 浪尖次表面透光翡翠感
         float sss = clamp(vWave * 2.8 + 0.25, 0.0, 1.0) * (1.0 - distZ * 0.65) * 0.18;
 
-        vec3 col = mix(base + uShallow * sss, uSkyHorizon * 0.96, fresnel * 0.58);
+        vec3 col = mix(base + uShallow * sss, uSkyHorizon * 0.94, fresnel * 0.32);
         col += uSpec * (specTight + specBroad);
 
         float camDist = length(cameraPosition - vWPos);
-        float fogF = 1.0 - exp(-uFogDen * uFogDen * camDist * camDist * 0.62);
-        col = mix(col, uFogCol, clamp(fogF, 0.0, 0.92));
+        float fogF = 1.0 - exp(-uFogDen * uFogDen * camDist * camDist * 0.55);
+        col = mix(col, uFogCol, clamp(fogF, 0.0, 0.85));
 
-        gl_FragColor = vec4(col, 0.88);
+        gl_FragColor = vec4(col, 0.9);
       }
     `,
   });
@@ -1891,11 +1891,11 @@ export function buildArenaView(sim: Sim): ArenaView {
 
   const initLook = BIOME_LOOKS[sim.terrain.biome] ?? BIOME_LOOKS.meadow;
 
-  // 1. 灯光组：《逃离鸭科夫》级主阳投影光 + 半球漫射天光 + 暖侧补光 + 立体冷逆轮廓光（Rim Backlight）
-  const hemi = new THREE.HemisphereLight(initLook.hemiSky, initLook.hemiGround, 0.95);
+  // 1. 灯光组：《逃离鸭科夫》级高反差暖阳主投影光 + 克制天光漫射 + 微侧补光 + 立体逆光轮廓
+  const hemi = new THREE.HemisphereLight(initLook.hemiSky, initLook.hemiGround, 0.58);
   root.add(hemi);
 
-  const sun = new THREE.DirectionalLight(initLook.sunColor, initLook.sunIntensity * 1.12);
+  const sun = new THREE.DirectionalLight(initLook.sunColor, initLook.sunIntensity * 1.18);
   sun.castShadow = true;
   let isPhone = false;
   try {
@@ -1910,15 +1910,15 @@ export function buildArenaView(sim: Sim): ArenaView {
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.024;
   sun.shadow.radius = 2.2;
-  sun.position.set(-12, 26, 18);
+  sun.position.set(-13, 25, 21);
   root.add(sun);
   root.add(sun.target);
 
-  const fill = new THREE.DirectionalLight(initLook.fillColor, 0.52);
+  const fill = new THREE.DirectionalLight(initLook.fillColor, 0.24);
   fill.position.set(14, 9, 16);
   root.add(fill);
 
-  const rimBack = new THREE.DirectionalLight(initLook.rimColor, 0.92);
+  const rimBack = new THREE.DirectionalLight(initLook.rimColor, 0.78);
   rimBack.position.set(10, 18, -18);
   root.add(rimBack);
 
@@ -2049,10 +2049,10 @@ export function buildArenaView(sim: Sim): ArenaView {
   let shownWaterY = sim.waterY;
 
   const terrainSlabMat = getSharedPbrMat({
-    envMapIntensity: 1.05,
-    rimStrength: 0.16,
-    defaultRoughness: 0.65,
-    defaultMetalness: 0.05,
+    envMapIntensity: 0.65,
+    rimStrength: 0.12,
+    defaultRoughness: 0.68,
+    defaultMetalness: 0.04,
   });
 
   function applyBiomeTheme(terrain: Terrain) {
@@ -2067,7 +2067,7 @@ export function buildArenaView(sim: Sim): ArenaView {
     hemi.color.setHex(look.hemiSky);
     hemi.groundColor.setHex(look.hemiGround);
     sun.color.setHex(look.sunColor);
-    sun.intensity = look.sunIntensity * 1.12;
+    sun.intensity = look.sunIntensity * 1.18;
     fill.color.setHex(look.fillColor);
     rimBack.color.setHex(look.rimColor);
     setRim(look.rimColor, 0.38);
@@ -2186,7 +2186,7 @@ export function buildArenaView(sim: Sim): ArenaView {
     const step = ((sCam.right - sCam.left) / sun.shadow.mapSize.x) * 2;
     const sx = Math.round(camX / step) * step;
     const sy = Math.round(camY / step) * step;
-    sun.position.set(sx - 12, sy + 24, 18);
+    sun.position.set(sx - 13, sy + 23, 21);
     sun.target.position.set(sx, sy, 0);
     sun.target.updateMatrixWorld();
 
