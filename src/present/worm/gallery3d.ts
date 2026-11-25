@@ -1,7 +1,7 @@
-// 《嘎嘎乱炸》鹅鸭全角色 3D 模型并排陈列检阅台（Gallery3D）
-// 把已制作的全部 4 款战术肥鸭 + 5 款村霸大鹅（含潮汕狮头鹅与皇冠 Boss）连同手持武器同台微距陈列，支持鼠标拖拽 360° 旋转与多视角切换。
+// 《嘎嘎乱炸》鹅鸭 + 原版经典炮虫 3D 倒角体素模型并排陈列检阅台（Gallery3D）
+// 把重塑后的全 4 款 PBR 倒角体素肥鸭 + 初代经典炮虫基准参照 + 全 5 款村霸大鹅（含狮头鹅与皇冠 Boss）同台微距陈列，支持鼠标拖拽 360° 旋转与多视角切换。
 import * as THREE from 'three';
-import type { BirdKind, WeaponId } from '../../core/worm/data';
+import type { BirdKind, SpeciesId, WeaponId } from '../../core/worm/data';
 import { scene, V3 } from '../engine/world';
 import { getSharedPbrMat } from '../look/pbr';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
@@ -37,6 +37,7 @@ interface LineupEntry {
   title: string;
   sub: string;
   team: 0 | 1;
+  species?: SpeciesId;
   bird: BirdKind;
   slot: number;
   hat: number;
@@ -49,104 +50,118 @@ interface LineupEntry {
 }
 
 const LINEUP_SPECS: LineupEntry[] = [
-  // 上排：战术肥鸭帮（全 4 款花色 + 4 款头饰 + 手持体素武器对照）
+  // 上排：战术肥鸭帮（全 4 款 PBR 倒角体素肥鸭） + 右侧 ⑤ 原版经典炮虫基准参照
   {
     key: 'd0',
     title: '① 雪球肚滑（肥鸭）',
-    sub: '圆球白羽 · 军绿钢盔 · 体素火箭筒',
+    sub: '倒角体素白羽 · 军绿盔 · 火箭筒',
     team: 0,
     bird: 'duck',
     slot: 0,
     hat: 0,
     weapon: 'bazooka',
-    x: -1.98,
-    y: 36.28,
+    x: -2.36,
+    y: 36.4,
     z: -0.1,
   },
   {
     key: 'd1',
     title: '② 尖叫小黄（肥鸭）',
-    sub: '搪胶黄羽 · 黄铜护目镜 · 体素香蕉弹',
+    sub: '搪胶黄体素 · 黄铜护目镜 · 香蕉弹',
     team: 0,
     bird: 'duck',
     slot: 1,
     hat: 1,
     weapon: 'banana',
-    x: -0.66,
-    y: 36.28,
+    x: -1.18,
+    y: 36.4,
     z: -0.1,
   },
   {
     key: 'd2',
     title: '③ 绿头猛男（绿头野鸭）',
-    sub: '翠绿头白颈环 · 武道头带 · 体素猎枪',
+    sub: '翠绿金属头白环 · 头带 · 双管猎枪',
     team: 0,
     bird: 'duck',
     slot: 2,
     hat: 2,
     weapon: 'shotgun',
-    x: 0.66,
-    y: 36.28,
+    x: 0.0,
+    y: 36.4,
     z: -0.1,
   },
   {
     key: 'd3',
     title: '④ 铁锅墩墩（壮汉鸭）',
-    sub: '奶油暖羽 · 漆皮大檐帽 · 体素球棒',
+    sub: '奶油暖体素 · 军官大檐帽 · 棒球棍',
     team: 0,
     bird: 'duck',
     slot: 3,
     hat: 3,
     weapon: 'bat',
-    x: 1.98,
-    y: 36.28,
+    x: 1.18,
+    y: 36.4,
+    z: -0.1,
+  },
+  {
+    key: 'w0',
+    title: '⑤ 原版炮虫（基准参照）',
+    sub: '初代 0.054m 倒角体素 · 方盒眉眼',
+    team: 0,
+    species: 'worm',
+    bird: 'duck',
+    slot: 0,
+    hat: 0,
+    weapon: 'grenade',
+    x: 2.36,
+    y: 36.4,
     z: -0.1,
   },
 
-  // 下排：村霸大鹅帮（全 5 款：白鹅/护院鹅/潮汕狮头鹅 + 两大皇冠 Boss）
+  // 下排：村霸大鹅帮（全 5 款 PBR 倒角体素大鹅：白鹅/护院鹅/潮汕狮头鹅 + 两大皇冠 Boss）
   {
     key: 'g0',
-    title: '⑤ 村口白霸（大白鹅）',
-    sub: 'S弯长鹅脖+红额瘤 · 钴蓝盔 · 体素手雷',
+    title: '⑥ 村口白霸（大白鹅）',
+    sub: 'S弯体素长脖+红额瘤 · 钴蓝盔 · 手雷',
     team: 1,
     bird: 'goose',
     slot: 0,
     hat: 0,
     weapon: 'grenade',
     x: -2.36,
-    y: 34.68,
+    y: 34.54,
     z: 0.14,
   },
   {
     key: 'g1',
-    title: '⑥ 铁嘴护院（护院鹅）',
-    sub: 'S弯长鹅脖+红额瘤 · 头带 · 体素雷管',
+    title: '⑦ 铁嘴护院（护院鹅）',
+    sub: 'S弯体素长脖+红额瘤 · 头带 · 雷管',
     team: 1,
     bird: 'goose',
     slot: 2,
     hat: 2,
     weapon: 'dynamite',
     x: -1.18,
-    y: 34.68,
+    y: 34.54,
     z: 0.14,
   },
   {
     key: 'g2',
-    title: '⑦ 潮汕狮头鹅（灰褐鹅）',
-    sub: '灰褐羽深褐鬃颈 · 护目镜 · 体素信标',
+    title: '⑧ 潮汕狮头鹅（灰褐鹅）',
+    sub: '灰褐羽深鬃颈+咽袋 · 护目镜 · 信标',
     team: 1,
     bird: 'goose',
     slot: 1,
     hat: 1,
     weapon: 'airstrike',
     x: 0.0,
-    y: 34.68,
+    y: 34.54,
     z: 0.14,
   },
   {
     key: 'g3',
-    title: '⑧ BOSS·红包村霸',
-    sub: '巨型大白鹅王 · 硕大红瘤 · 三叉金冠',
+    title: '⑨ BOSS·红包村霸',
+    sub: '巨型体素白鹅王 · 硕大红瘤 · 五齿金冠',
     team: 1,
     bird: 'goose',
     slot: 0,
@@ -155,13 +170,13 @@ const LINEUP_SPECS: LineupEntry[] = [
     scale: 1.15,
     weapon: null,
     x: 1.18,
-    y: 34.68,
+    y: 34.54,
     z: 0.14,
   },
   {
     key: 'g4',
-    title: '⑨ BOSS·吞天鹅皇',
-    sub: '巨型狮头鹅皇 · 琥珀大瘤 · 三叉金冠',
+    title: '⑩ BOSS·吞天鹅皇',
+    sub: '巨型狮头鹅皇 · 琥珀大瘤 · 五齿金冠',
     team: 1,
     bird: 'goose',
     slot: 1,
@@ -170,7 +185,7 @@ const LINEUP_SPECS: LineupEntry[] = [
     scale: 1.18,
     weapon: null,
     x: 2.36,
-    y: 34.68,
+    y: 34.54,
     z: 0.14,
   },
 ];
@@ -288,24 +303,24 @@ export class WormGallery {
       envMapIntensity: 0.4,
     });
 
-    // 深色微缩摄影棚背景挡板（衬托雪白羽毛、黄铜高光与体素武器棱角）
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.85, 0.18), backdropMat);
+    // 深色微缩摄影棚背景挡板（衬托倒角体素边角 AO、黄铜高光与体素武器统一质感）
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(6.9, 3.85, 0.18), backdropMat);
     backWall.position.set(0, 35.92, -0.78);
     backWall.receiveShadow = true;
     this.worldRoot.add(backWall);
     this.stageMeshes.push(backWall);
 
-    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(6.92, 0.1, 0.28), brassMat);
+    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(7.02, 0.1, 0.28), brassMat);
     frameTop.position.set(0, 37.84, -0.74);
-    const frameBot = new THREE.Mesh(new THREE.BoxGeometry(6.92, 0.12, 0.95), darkWalnutMat);
+    const frameBot = new THREE.Mesh(new THREE.BoxGeometry(7.02, 0.12, 0.95), darkWalnutMat);
     frameBot.position.set(0, 34.04, -0.2);
     this.worldRoot.add(frameTop, frameBot);
     this.stageMeshes.push(frameTop, frameBot);
 
-    // 上下双层胡桃木陈列长台
+    // 上下双层等宽胡桃木体素陈列长台（上排 5 席 + 下排 5 席）
     for (const [sy, sz, sw] of [
-      [36.2, -0.1, 5.45],
-      [34.6, 0.14, 6.05],
+      [36.32, -0.1, 6.08],
+      [34.46, 0.14, 6.08],
     ] as const) {
       const shelf = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.11, 0.78), darkWalnutMat);
       shelf.position.set(0, sy, sz);
@@ -319,29 +334,30 @@ export class WormGallery {
       this.stageMeshes.push(shelf, trim, topPlank);
     }
 
-    // 逐个实例化全部 9 款肥鸭与大鹅模型标本
-    const padGeo = new THREE.CylinderGeometry(0.32, 0.35, 0.05, 20);
+    // 逐个实例化全部 10 款倒角体素角色标本（方台黄铜底座与体素美学完全统一）
+    const padGeo = new THREE.BoxGeometry(0.62, 0.052, 0.62);
     for (const spec of LINEUP_SPECS) {
       const pad = new THREE.Mesh(padGeo, brassMat);
-      pad.position.set(spec.x, spec.y - 0.01, spec.z);
+      pad.position.set(spec.x, spec.y - 0.008, spec.z);
       pad.receiveShadow = true;
       this.worldRoot.add(pad);
 
       const holder = new THREE.Group();
-      holder.position.set(spec.x, spec.y + 0.015, spec.z);
+      holder.position.set(spec.x, spec.y + 0.018, spec.z);
       const sc = spec.scale ?? 1;
       holder.scale.setScalar(sc);
 
       const rig = buildWormRig(spec.team, spec.hat, {
         ui: false,
+        species: spec.species ?? 'duck',
         bird: spec.bird,
         slot: spec.slot,
         isBoss: spec.isBoss,
         weapon: spec.weapon,
       });
-      // 将武器挂架并入旋转组外侧展示位：既随角色 360° 同步旋转，又绝不遮挡鹅鸭脸部与肚腩！
+      // 武器挂架并入旋转组外侧展示位：随角色 360° 旋转且绝不遮挡体素五官与肚腩
       rig.turnGroup.add(rig.aimPivot);
-      rig.aimPivot.position.set(-0.26, 0.25, 0.14);
+      rig.aimPivot.position.set(-0.27, 0.25, 0.14);
       rig.aimPivot.rotation.set(0, -1.15, 0.22);
       rig.aimPivot.scale.setScalar(0.72);
       rig.turnGroup.rotation.y = this.yaw;
@@ -377,8 +393,20 @@ export class WormGallery {
   }
 
   setYaw(rad: number): void {
-    this.presetIdx = 0;
     this.yaw = rad;
+    let bestIdx = 0;
+    let bestDiff = 1e9;
+    for (let i = 0; i < VIEW_PRESETS.length; i++) {
+      const py = VIEW_PRESETS[i].yaw;
+      if (py !== null) {
+        const d = Math.abs(py - rad);
+        if (d < bestDiff) {
+          bestDiff = d;
+          bestIdx = i;
+        }
+      }
+    }
+    this.presetIdx = bestIdx;
     for (const it of this.items) {
       it.rig.turnGroup.rotation.y = this.yaw;
     }
@@ -459,18 +487,19 @@ export class WormGallery {
     for (let i = 0; i < this.items.length; i++) {
       const it = this.items[i];
       it.rig.turnGroup.rotation.y = this.yaw;
-      // 轻柔呼吸方便看清骨骼分件
       const br = Math.sin(time * 2.4 + i * 0.7) * 0.018;
       it.rig.turnGroup.scale.set(1 - br * 0.5, 1 + br, 1 - br * 0.5);
 
       const p = worldToUi(V3(it.spec.x, it.spec.y - 0.14, it.spec.z + 0.35));
       if (p.z < 1) {
+        const titleCol =
+          it.spec.species === 'worm' ? TXT_BRASS : it.spec.team === 0 ? TXT_RED : TXT_BLUE;
         label(L, `gal.t.${it.spec.key}`, {
           text: it.spec.title,
           x: p.x,
           y: p.y,
           pixScale: smallTxt,
-          color: it.spec.team === 0 ? TXT_RED : TXT_BLUE,
+          color: titleCol,
           align: 'center',
         });
         label(L, `gal.s.${it.spec.key}`, {
@@ -485,7 +514,7 @@ export class WormGallery {
     }
 
     label(L, 'gal.head', {
-      text: '鹅鸭全角色 3D 模型陈列检阅（上排：4款战术肥鸭 · 下排：5款村霸大鹅）',
+      text: 'PBR 倒角体素全角色陈列（上排：4款战术肥鸭+⑤原版炮虫参照 · 下排：5款村霸大鹅）',
       x: this.W / 2,
       y: Math.max(22, Math.round(28 * k)),
       pixScale: k >= 0.88 ? 1.5 : 1,
@@ -493,7 +522,7 @@ export class WormGallery {
       align: 'center',
     });
     label(L, 'gal.tip', {
-      text: '按住鼠标左右拖拽可 360° 旋转模型 · 对比圆球曲面鹅鸭与手持方格体素武器',
+      text: '统一采用初代炮虫 0.054m 倒角体素块 + 四级边角 AO + 鸭科夫 PBR 物理材质 · 按住鼠标左右拖拽 360° 检阅',
       x: this.W / 2,
       y: Math.max(44, Math.round(54 * k)),
       pixScale: smallTxt,

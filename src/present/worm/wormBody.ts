@@ -1,15 +1,16 @@
-// 《逃离鸭科夫》级圆润 PBR 微缩玩偶角色建模与骨骼绑定：战术肥鸭帮（Duck） vs 村霸大鹅帮（Goose）
-// 极致 Draw Call 与材质分离：每个骨骼合并为单个带逐顶点 aPbr(roughness, metalness) 的圆润网格：
-// 丝绒羽毛 (rough=0.66)、高光溏心橘嘴/鹅头肉瘤 (0.24)、绿头野鸭金属光泽羽 (0.28/0.22)、烤漆钢盔 (0.34/0.44)、亮黄铜徽章 (0.20/0.88)。
+// 《嘎嘎乱炸》PBR 倒角体素角色建模与骨骼绑定：战术肥鸭帮（Duck） vs 村霸大鹅帮（Goose） + 原版经典炮虫参照（Worm）
+// 100% 传承原版炮虫 VoxChar(0.054m) 倒角体素块 + 四级边角 AO + 方盒粗眉像素高光眼工艺，
+// 同时融合《逃离鸭科夫》逐体素 aPbr(roughness, metalness) 物理渲染（丝绒羽、溏心橘嘴/鹅头肉瘤、翠绿金属野鸭头、烤漆钢盔、亮黄铜徽与烤鸭受创釉面）。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { VoxChar } from '../look/voxkit';
 import { glow } from '../look/toon';
 import { createActorPbrMat, getSharedPbrMat, type ActorPbrMaterial } from '../look/pbr';
 import type { Bone } from '../actors/rig';
 import type { BirdKind, SpeciesId, WeaponId } from '../../core/worm/data';
 import { buildWeaponMesh } from './weapons3d';
 
-/** 动作位移基准单位（兼容旧版位移动画标度） */
+/** 角色单体素格边长（米）：与初代经典炮虫完全一致（0.054m） */
 export const WORM_CELL = 0.054;
 
 export interface TeamPalette {
@@ -33,7 +34,7 @@ export const TEAM_PAL: [TeamPalette, TeamPalette] = [
     skinRing: 0xe6dfd0,
     belly: 0xfffdf6,
     bellyShade: 0xe8e0cf,
-    blush: 0xff7a78,
+    blush: 0xff7676,
     main: 0xe44b32,
     mainBright: 0xff6e4a,
     mainDark: 0x9e2b1b,
@@ -58,7 +59,8 @@ const BRASS = 0xdba638;
 const BRASS_BRIGHT = 0xf8d464;
 const LEATHER = 0x52331f;
 const IRON_DARK = 0x262c36;
-const OLIVE_HELM = 0x455f3b;
+const OLIVE_HELM = 0x45613a;
+const OLIVE_HI = 0x5f8250;
 const OLIVE_DARK = 0x2f4428;
 const BROW_COL = 0x2d1a12;
 
@@ -99,8 +101,8 @@ function getArrowMat(): THREE.Material {
   if (!sharedArrowMat) {
     sharedArrowMat = getSharedPbrMat({
       flatShading: true,
-      envMapIntensity: 1.25,
-      rimStrength: 0.35,
+      envMapIntensity: 1.2,
+      rimStrength: 0.32,
       defaultRoughness: 0.28,
       defaultMetalness: 0.65,
     });
@@ -108,156 +110,8 @@ function getArrowMat(): THREE.Material {
   return sharedArrowMat;
 }
 
-// ================================================================ 圆润 PBR 骨骼几何体雕塑器（0 方块锯齿，单骨骼 1 Draw Call）
-
-interface SculptOpts {
-  p?: [number, number, number];
-  r?: [number, number, number];
-  s?: [number, number, number] | number;
-  color: number;
-  topColor?: number;
-  roughness?: number;
-  metalness?: number;
-}
-
-class PbrSculptor {
-  readonly bones: Record<string, Bone> = {};
-  private buckets = new Map<Bone, THREE.BufferGeometry[]>();
-  private _m4 = new THREE.Matrix4();
-  private _pos = new THREE.Vector3();
-  private _quat = new THREE.Quaternion();
-  private _euler = new THREE.Euler();
-  private _scl = new THREE.Vector3();
-  private _c1 = new THREE.Color();
-  private _c2 = new THREE.Color();
-
-  bone(name: string, parent: THREE.Object3D, x = 0, y = 0, z = 0): Bone {
-    const b = new THREE.Object3D() as Bone;
-    b.name = name;
-    b.position.set(x, y, z);
-    parent.add(b);
-    this.bones[name] = b;
-    return b;
-  }
-
-  add(bone: Bone, srcGeo: THREE.BufferGeometry, o: SculptOpts): void {
-    const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
-    srcGeo.dispose();
-
-    for (const k of Object.keys(g.attributes)) {
-      if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
-    }
-
-    const p = o.p ?? [0, 0, 0];
-    const r = o.r ?? [0, 0, 0];
-    const s = typeof o.s === 'number' ? [o.s, o.s, o.s] : (o.s ?? [1, 1, 1]);
-    this._pos.set(p[0], p[1], p[2]);
-    this._euler.set(r[0], r[1], r[2]);
-    this._quat.setFromEuler(this._euler);
-    this._scl.set(s[0], s[1], s[2]);
-    this._m4.compose(this._pos, this._quat, this._scl);
-    g.applyMatrix4(this._m4);
-
-    if (!g.attributes.normal) {
-      g.computeVertexNormals();
-    } else {
-      g.normalizeNormals();
-    }
-
-    const posA = g.attributes.position as THREE.BufferAttribute;
-    const nrmA = g.attributes.normal as THREE.BufferAttribute;
-    const n = posA.count;
-    const rgb = new Float32Array(n * 3);
-    const pbr = new Float32Array(n * 2);
-
-    const rough = o.roughness ?? 0.64;
-    const metal = o.metalness ?? 0.03;
-    this._c1.setHex(o.color);
-    this._c2.setHex(o.topColor ?? o.color);
-
-    let minY = 1e9;
-    let maxY = -1e9;
-    if (o.topColor !== undefined) {
-      for (let i = 0; i < n; i++) {
-        const py = posA.getY(i);
-        if (py < minY) minY = py;
-        if (py > maxY) maxY = py;
-      }
-    }
-    const spanY = Math.max(0.005, maxY - minY);
-
-    for (let i = 0; i < n; i++) {
-      const ny = nrmA.getY(i);
-      let cr = this._c1.r;
-      let cg = this._c1.g;
-      let cb = this._c1.b;
-      if (o.topColor !== undefined) {
-        const t = Math.max(0, Math.min(1, (posA.getY(i) - minY) / spanY));
-        cr += (this._c2.r - cr) * t;
-        cg += (this._c2.g - cg) * t;
-        cb += (this._c2.b - cb) * t;
-      }
-      // 轻柔底部自身环境遮蔽（Self-AO），让圆肚子与下颌转折更立体饱满
-      const ao = 0.92 + 0.1 * ny;
-      rgb[i * 3] = cr * ao;
-      rgb[i * 3 + 1] = cg * ao;
-      rgb[i * 3 + 2] = cb * ao;
-
-      pbr[i * 2] = rough;
-      pbr[i * 2 + 1] = metal;
-    }
-
-    g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
-    g.setAttribute('aPbr', new THREE.BufferAttribute(pbr, 2));
-
-    let list = this.buckets.get(bone);
-    if (!list) {
-      list = [];
-      this.buckets.set(bone, list);
-    }
-    list.push(g);
-  }
-
-  /** 添加对称双侧圆润零件（翅膀、脚蹼、腮红、眼白、护目镜筒） */
-  addSym(bone: Bone, makeGeo: () => THREE.BufferGeometry, o: SculptOpts): void {
-    const p = o.p ?? [0, 0, 0];
-    const r = o.r ?? [0, 0, 0];
-    this.add(bone, makeGeo(), o);
-    if (Math.abs(p[0]) > 1e-4) {
-      this.add(bone, makeGeo(), {
-        ...o,
-        p: [-p[0], p[1], p[2]],
-        r: [r[0], -r[1], -r[2]],
-      });
-    }
-  }
-
-  compile(mat: THREE.Material, castShadowBone?: Bone): THREE.Mesh[] {
-    const meshes: THREE.Mesh[] = [];
-    for (const [bone, list] of this.buckets) {
-      if (list.length === 0) continue;
-      const merged = mergeGeometries(list, false)!;
-      for (const g of list) g.dispose();
-      merged.computeBoundingSphere();
-      const mesh = new THREE.Mesh(merged, mat);
-      mesh.castShadow = castShadowBone ? bone === castShadowBone : true;
-      mesh.receiveShadow = true;
-      bone.add(mesh);
-      meshes.push(mesh);
-    }
-    for (const b of Object.values(this.bones)) {
-      b.rest = {
-        p: b.position.clone(),
-        r: b.rotation.clone(),
-        s: b.scale.clone(),
-      };
-    }
-    this.buckets.clear();
-    return meshes;
-  }
-}
-
-function mergeUnlitColoredParts(parts: Array<{ geo: THREE.BufferGeometry; color: number; mul?: number }>): THREE.BufferGeometry {
+/** 将多个带独立颜色的方盒几何体统一转换为非索引顶点色 BufferGeometry 并合并 */
+function mergeColoredParts(parts: Array<{ geo: THREE.BufferGeometry; color: number; mul?: number }>): THREE.BufferGeometry {
   const list: THREE.BufferGeometry[] = [];
   const c = new THREE.Color();
   for (const item of parts) {
@@ -282,6 +136,105 @@ function mergeUnlitColoredParts(parts: Array<{ geo: THREE.BufferGeometry; color:
   for (const g of list) g.dispose();
   merged.computeBoundingSphere();
   return merged;
+}
+
+/**
+ * 原版炮虫核心黑科技升级版：将双白方盒眼球直接并入 VoxChar 生成的 head 几何体（0 额外 Draw Call），
+ * 同时完整补齐 aVox / aOpen / aSize / aPbr 四组属性，赋予眼白温润瓷感高光（rough=0.16）。
+ */
+function appendBoxesIntoVoxGeo(
+  baseGeo: THREE.BufferGeometry,
+  boxes: THREE.BufferGeometry[],
+  hexColor: number,
+  rm: [number, number] = [0.16, 0.02]
+): void {
+  const posAttr = baseGeo.getAttribute('position') as THREE.BufferAttribute;
+  const normAttr = baseGeo.getAttribute('normal') as THREE.BufferAttribute;
+  const colAttr = baseGeo.getAttribute('color') as THREE.BufferAttribute;
+  const voxAttr = baseGeo.getAttribute('aVox') as THREE.BufferAttribute | undefined;
+  const openAttr = baseGeo.getAttribute('aOpen') as THREE.BufferAttribute | undefined;
+  const sizeAttr = baseGeo.getAttribute('aSize') as THREE.BufferAttribute | undefined;
+  const pbrAttr = baseGeo.getAttribute('aPbr') as THREE.BufferAttribute | undefined;
+  const baseIdx = baseGeo.getIndex();
+  if (!posAttr || !normAttr || !colAttr || !baseIdx) return;
+
+  let extraVerts = 0;
+  let extraIndices = 0;
+  for (const b of boxes) {
+    extraVerts += b.attributes.position.count;
+    extraIndices += b.index ? b.index.count : 0;
+  }
+
+  const baseVerts = posAttr.count;
+  const totalVerts = baseVerts + extraVerts;
+  const newPos = new Float32Array(totalVerts * 3);
+  const newNorm = new Float32Array(totalVerts * 3);
+  const newCol = new Float32Array(totalVerts * 3);
+  newPos.set(posAttr.array as Float32Array);
+  newNorm.set(normAttr.array as Float32Array);
+  newCol.set(colAttr.array as Float32Array);
+
+  const newVox = voxAttr ? new Float32Array(totalVerts * 2) : null;
+  const newOpen = openAttr ? new Float32Array(totalVerts * 4) : null;
+  const newSize = sizeAttr ? new Float32Array(totalVerts * 2) : null;
+  const newPbr = pbrAttr ? new Float32Array(totalVerts * 2) : null;
+  if (newVox && voxAttr) newVox.set(voxAttr.array as Float32Array);
+  if (newOpen && openAttr) newOpen.set(openAttr.array as Float32Array);
+  if (newSize && sizeAttr) newSize.set(sizeAttr.array as Float32Array);
+  if (newPbr && pbrAttr) newPbr.set(pbrAttr.array as Float32Array);
+
+  const IndexArrayCtor = totalVerts > 65535 ? Uint32Array : Uint16Array;
+  const newIdx = new IndexArrayCtor(baseIdx.count + extraIndices);
+  newIdx.set(baseIdx.array as ArrayLike<number>);
+
+  const col = new THREE.Color(hexColor);
+  let vOff = baseVerts;
+  let iOff = baseIdx.count;
+
+  for (const b of boxes) {
+    const bp = b.attributes.position.array as Float32Array;
+    const bn = b.attributes.normal.array as Float32Array;
+    const vc = b.attributes.position.count;
+    newPos.set(bp, vOff * 3);
+    newNorm.set(bn, vOff * 3);
+    for (let i = 0; i < vc; i++) {
+      const ny = bn[i * 3 + 1];
+      const shade = ny < -0.5 ? 0.88 : ny > 0.5 ? 1.03 : 0.98;
+      newCol[(vOff + i) * 3] = col.r * shade;
+      newCol[(vOff + i) * 3 + 1] = col.g * shade;
+      newCol[(vOff + i) * 3 + 2] = col.b * shade;
+      if (newVox) {
+        newVox[(vOff + i) * 2] = 0.5;
+        newVox[(vOff + i) * 2 + 1] = 0.5;
+      }
+      if (newSize) {
+        newSize[(vOff + i) * 2] = 1;
+        newSize[(vOff + i) * 2 + 1] = 1;
+      }
+      if (newPbr) {
+        newPbr[(vOff + i) * 2] = rm[0];
+        newPbr[(vOff + i) * 2 + 1] = rm[1];
+      }
+    }
+    if (b.index) {
+      const bi = b.index.array;
+      for (let j = 0; j < bi.length; j++) {
+        newIdx[iOff + j] = bi[j] + vOff;
+      }
+      iOff += bi.length;
+    }
+    vOff += vc;
+  }
+
+  baseGeo.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+  baseGeo.setAttribute('normal', new THREE.BufferAttribute(newNorm, 3));
+  baseGeo.setAttribute('color', new THREE.BufferAttribute(newCol, 3));
+  if (newVox) baseGeo.setAttribute('aVox', new THREE.BufferAttribute(newVox, 2));
+  if (newOpen) baseGeo.setAttribute('aOpen', new THREE.BufferAttribute(newOpen, 4));
+  if (newSize) baseGeo.setAttribute('aSize', new THREE.BufferAttribute(newSize, 2));
+  if (newPbr) baseGeo.setAttribute('aPbr', new THREE.BufferAttribute(newPbr, 2));
+  baseGeo.setIndex(new THREE.BufferAttribute(newIdx, 1));
+  baseGeo.computeBoundingSphere();
 }
 
 export interface WormRig {
@@ -309,561 +262,438 @@ export interface WormRig {
   dispose(): void;
 }
 
-interface HeadMountSpec {
-  headBone: Bone;
-  eyeLocalY: number;
-  eyeLocalZ: number;
-  eyeSpanX: number;
-  pupilR: number;
-  browY: number;
+interface EyeSpec {
+  headPivotY: number;
+  headPivotZ: number;
+  eyeGridY: number;
+  eyeGridZ: number;
+  spanX: number;
+  whiteW: number;
+  whiteH: number;
+  pupilW: number;
+  pupilH: number;
   browW: number;
+  browYOff: number;
+  browCant: number;
   jetZ: number;
   arrowTopY: number;
 }
 
-/** 为肥鸭或大鹅头部戴上《逃离鸭科夫》风圆润 PBR 战术装备（军绿烤漆钢盔 / 黄铜护目镜 / 特攻头带 / 皇冠大檐帽） */
-function addDuckovHeadgear(
-  sc: PbrSculptor,
-  head: Bone,
+/**
+ * 为头部叠加《逃离鸭科夫》风 PBR 倒角体素战术头饰：
+ * - Boss: 黑铁重装战盔 + 五齿亮黄铜皇冠 + 发光红宝石额章
+ * - hat 0: 军绿(鸭队)/钴蓝(鹅队)阶梯圆拱体素钢盔 + 皮革下巴带 + 亮铜盾徽
+ * - hat 1: 蒸汽黄铜双筒体素飞行护目镜 + 发光青/橙镜片 + 头顶翘呆毛
+ * - hat 2: 特攻武道体素头带 + 亮铜护额片 + 随风飘动双尾带（bandTail 骨骼）
+ * - hat 3: 漆皮帽舌战术军官大檐帽 + 金帽带与金帽徽
+ */
+function addDuckovVoxHat(
+  v: VoxChar,
   hat: number,
   topY: number,
-  headR: number,
+  maxX: 2 | 3,
   pal: TeamPalette,
   isBoss: boolean,
-  tuftCol: number
+  tuftCol: number,
+  tuftRough = 0.62
 ): void {
+  const innerX = Math.max(1, maxX - 1);
   if (isBoss) {
-    // 守关鹅王专属：黑金重装统帅冠盔 + 亮黄铜三叉皇冠尖刺
-    sc.add(head, new THREE.SphereGeometry(headR * 1.12, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), {
-      p: [0, topY - headR * 0.36, -0.01],
-      s: [1.05, 0.92, 1.08],
-      color: IRON_DARK,
-      roughness: 0.28,
-      metalness: 0.78,
-    });
-    sc.add(head, new THREE.TorusGeometry(headR * 1.08, 0.022, 8, 20), {
-      p: [0, topY - headR * 0.24, -0.01],
-      r: [Math.PI / 2 + 0.08, 0, 0],
-      color: BRASS_BRIGHT,
-      roughness: 0.18,
-      metalness: 0.92,
-    });
-    for (const ang of [-0.55, 0, 0.55]) {
-      sc.add(head, new THREE.ConeGeometry(0.036, 0.11, 7), {
-        p: [Math.sin(ang) * headR * 0.78, topY + headR * 0.52, Math.cos(ang) * headR * 0.68],
-        r: [0.16, 0, -ang * 0.4],
-        color: BRASS_BRIGHT,
-        roughness: 0.16,
-        metalness: 0.94,
-      });
-    }
-    // 红色宝石额章
-    sc.add(head, new THREE.OctahedronGeometry(0.034, 1), {
-      p: [0, topY + headR * 0.15, headR * 1.06],
-      color: 0xff2f24,
-      roughness: 0.15,
-      metalness: 0.25,
-    });
+    v.part('head');
+    v.mat(0.28, 0.78);
+    v.symBox(0, topY, -2, maxX, topY, 2, IRON_DARK);
+    v.sym(maxX, topY - 1, 0, IRON_DARK);
+    v.mat(0.18, 0.92);
+    v.symBox(0, topY + 1, -2, maxX, topY + 1, 2, BRASS_BRIGHT);
+    // 皇冠五齿金尖刺（正中主峰 + 两侧翼尖 + 后冠齿）
+    v.mat(0.16, 0.94);
+    v.symBox(0, topY + 2, 1, 0, topY + 5, 2, BRASS_BRIGHT);
+    v.sym(maxX, topY + 2, 1, BRASS_BRIGHT);
+    v.sym(maxX, topY + 3, 1, BRASS_BRIGHT);
+    v.sym(maxX, topY + 4, 2, BRASS_BRIGHT);
+    v.sym(innerX, topY + 2, -2, BRASS_BRIGHT);
+    v.sym(innerX, topY + 3, -2, BRASS_BRIGHT);
+    // 额前炽红宝石章
+    v.mat(0.14, 0.25);
+    v.symBox(0, topY + 1, 3, 0, topY + 2, 3, 0xff2f24, 1);
+    v.mat();
     return;
   }
 
   const hIdx = ((hat % 4) + 4) % 4;
+  v.part('head');
   if (hIdx === 0) {
-    // 经典《逃离鸭科夫》军绿/队色圆拱战术钢盔 + 皮革下巴带 + 黄铜五角徽章
-    const helmCol = pal === TEAM_PAL[0] ? OLIVE_HELM : pal.mainDark;
-    const helmTop = pal === TEAM_PAL[0] ? 0x5c7c4e : pal.main;
-    sc.add(head, new THREE.SphereGeometry(headR * 1.12, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), {
-      p: [0, topY - headR * 0.36, -0.015],
-      r: [-0.1, 0, 0],
-      s: [1.06, 0.9, 1.1],
-      color: helmCol,
-      topColor: helmTop,
-      roughness: 0.34,
-      metalness: 0.44,
-    });
-    // 钢盔卷边护沿
-    sc.add(head, new THREE.TorusGeometry(headR * 1.12, 0.02, 8, 20), {
-      p: [0, topY - headR * 0.32, -0.015],
-      r: [Math.PI / 2 - 0.1, 0, 0],
-      s: [1.04, 1.08, 1],
-      color: pal === TEAM_PAL[0] ? OLIVE_DARK : IRON_DARK,
-      roughness: 0.38,
-      metalness: 0.55,
-    });
-    // 队色战术弹力绑带与正前亮黄铜盾章
-    sc.add(head, new THREE.TorusGeometry(headR * 1.08, 0.016, 7, 18), {
-      p: [0, topY - headR * 0.14, -0.01],
-      r: [Math.PI / 2 - 0.1, 0, 0],
-      color: pal.main,
-      roughness: 0.58,
-      metalness: 0.08,
-    });
-    sc.add(head, new THREE.CylinderGeometry(0.032, 0.032, 0.018, 8), {
-      p: [0, topY - headR * 0.08, headR * 1.08],
-      r: [Math.PI / 2, 0, 0],
-      color: BRASS_BRIGHT,
-      roughness: 0.2,
-      metalness: 0.9,
-    });
-    sc.addSym(head, () => new THREE.CapsuleGeometry(0.011, 0.08, 4, 6), {
-      p: [headR * 0.95, topY - headR * 0.58, 0.01],
-      color: LEATHER,
-      roughness: 0.62,
-      metalness: 0.05,
-    });
+    const isDuckTeam = pal === TEAM_PAL[0];
+    const hDark = isDuckTeam ? OLIVE_DARK : pal.mainDark;
+    const hMain = isDuckTeam ? OLIVE_HELM : pal.main;
+    const hHi = isDuckTeam ? OLIVE_HI : pal.mainBright;
+
+    // 阶梯圆拱烤漆体素钢盔
+    v.mat(0.34, 0.46);
+    v.symBox(0, topY, -3, maxX, topY, 3, hDark);
+    v.symBox(0, topY + 1, -3, maxX, topY + 2, 2, hMain);
+    v.symBox(0, topY + 3, -2, innerX, topY + 3, 1, hHi);
+    // 队色战术松紧盔带
+    v.mat(0.58, 0.08);
+    v.symBox(1, topY + 1, 2, innerX, topY + 1, 3, pal.main);
+    // 正前亮黄铜盾徽 + 两侧皮革下巴带
+    v.mat(0.2, 0.9);
+    v.symBox(0, topY + 1, 3, 0, topY + 2, 3, BRASS_BRIGHT);
+    v.mat(0.6, 0.05);
+    v.sym(maxX, topY - 2, 0, LEATHER);
+    v.sym(maxX, topY - 1, 0, LEATHER);
   } else if (hIdx === 1) {
-    // 蒸汽黄铜双筒飞行护目镜 + 皮革绑带 + 头顶翘呆毛
-    sc.add(head, new THREE.TorusGeometry(headR * 0.98, 0.022, 8, 20), {
-      p: [0, topY - headR * 0.16, 0],
-      r: [Math.PI / 2 - 0.14, 0, 0],
-      color: LEATHER,
-      roughness: 0.58,
-      metalness: 0.06,
-    });
-    sc.addSym(head, () => new THREE.CylinderGeometry(0.048, 0.048, 0.036, 12), {
-      p: [headR * 0.44, topY - headR * 0.08, headR * 0.92],
-      r: [Math.PI / 2 - 0.15, 0, 0],
-      color: BRASS,
-      roughness: 0.22,
-      metalness: 0.88,
-    });
-    sc.addSym(head, () => new THREE.SphereGeometry(0.039, 12, 8), {
-      p: [headR * 0.44, topY - headR * 0.07, headR * 1.04],
-      s: [1, 1, 0.45],
-      color: pal.lens,
-      roughness: 0.12,
-      metalness: 0.28,
-    });
-    // 翘呆毛
-    sc.add(head, new THREE.ConeGeometry(0.032, 0.1, 7), {
-      p: [0, topY + headR * 0.42, -0.01],
-      r: [-0.28, 0, 0.12],
-      color: tuftCol,
-      roughness: 0.65,
-      metalness: 0.02,
-    });
+    // 皮革头箍 + 双筒黄铜体素护目镜 + 发光镜片 + 翘呆毛
+    v.mat(0.58, 0.06);
+    v.symBox(0, topY, -3, maxX, topY + 1, 1, LEATHER);
+    v.mat(0.22, 0.88);
+    v.symBox(1, topY, 2, maxX, topY + 2, 3, BRASS);
+    v.sym(0, topY + 1, 3, BRASS_BRIGHT);
+    v.symBox(1, topY + 1, 4, Math.min(2, maxX), topY + 1, 4, pal.lens, 1);
+    v.mat(tuftRough, 0.03);
+    v.symBox(0, topY + 2, -1, 0, topY + 3, 0, tuftCol);
+    v.sym(0, topY + 4, -1, tuftCol);
   } else if (hIdx === 2) {
-    // 特攻武道头带 + 亮铜护额片 + 后脑飘带结
-    sc.add(head, new THREE.TorusGeometry(headR * 0.99, 0.028, 8, 20), {
-      p: [0, topY - headR * 0.2, 0],
-      r: [Math.PI / 2 - 0.06, 0, 0],
-      color: pal.main,
-      roughness: 0.62,
-      metalness: 0.04,
-    });
-    sc.add(head, new THREE.BoxGeometry(0.095, 0.045, 0.02), {
-      p: [0, topY - headR * 0.18, headR * 1.01],
-      color: BRASS_BRIGHT,
-      roughness: 0.22,
-      metalness: 0.88,
-    });
-    sc.add(head, new THREE.SphereGeometry(0.032, 8, 6), {
-      p: [0, topY - headR * 0.22, -headR * 1.02],
-      color: pal.mainBright,
-      roughness: 0.6,
-      metalness: 0.04,
-    });
+    // 特攻武道体素头带 + 亮黄铜护额片 + 后脑随风飘带（bandTail 骨骼）
+    v.mat(0.62, 0.04);
+    v.symBox(0, topY, -3, maxX, topY + 1, 2, pal.main);
+    v.mat(tuftRough, 0.03);
+    v.symBox(0, topY + 2, -2, innerX, topY + 2, 1, tuftCol);
+    v.mat(0.2, 0.9);
+    v.symBox(0, topY, 3, 1, topY + 1, 3, BRASS_BRIGHT);
+
+    if (v.bonesAbs.has('bandTail')) {
+      v.part('bandTail');
+      v.mat(0.62, 0.04);
+      v.box(-2, topY - 2, -4, -1, topY, -3, pal.main);
+      v.box(-3, topY - 4, -5, -2, topY - 2, -4, pal.mainBright);
+      v.box(0, topY - 2, -4, 1, topY, -3, pal.mainDark);
+      v.box(1, topY - 3, -5, 2, topY - 1, -4, pal.main);
+      v.part('head');
+    }
   } else {
-    // 战术军官大檐帽（黑亮漆皮帽檐 + 队色高帽冠 + 金帽徽）
-    sc.add(head, new THREE.CylinderGeometry(headR * 0.94, headR * 0.9, 0.055, 16), {
-      p: [0, topY + 0.01, 0],
-      color: IRON_DARK,
-      roughness: 0.3,
-      metalness: 0.45,
-    });
-    sc.add(head, new THREE.CylinderGeometry(headR * 1.18, headR * 1.05, 0.09, 16), {
-      p: [0, topY + 0.075, -0.01],
-      r: [-0.08, 0, 0],
-      color: pal.main,
-      topColor: pal.mainBright,
-      roughness: 0.5,
-      metalness: 0.1,
-    });
-    // 前伸漆皮帽舌
-    sc.add(head, new THREE.CylinderGeometry(headR * 0.88, headR * 0.88, 0.02, 14, 1, false, -Math.PI * 0.45, Math.PI * 0.9), {
-      p: [0, topY - 0.01, headR * 0.46],
-      r: [0.16, 0, 0],
-      s: [1.0, 1, 0.78],
-      color: 0x1a1e26,
-      roughness: 0.18,
-      metalness: 0.35,
-    });
-    sc.add(head, new THREE.OctahedronGeometry(0.028, 0), {
-      p: [0, topY + 0.065, headR * 1.06],
-      color: BRASS_BRIGHT,
-      roughness: 0.2,
-      metalness: 0.9,
-    });
+    // 战术军官体素大檐帽（黑亮漆皮前帽舌 + 金帽箍 + 宽顶军帽冠 + 金帽徽）
+    v.mat(0.18, 0.38);
+    v.symBox(0, topY, 2, innerX, topY, 3, 0x1a1e26);
+    v.mat(0.22, 0.88);
+    v.symBox(0, topY + 1, -2, innerX, topY + 1, 3, BRASS);
+    v.mat(0.5, 0.1);
+    v.symBox(0, topY + 2, -3, maxX, topY + 3, 3, pal.main);
+    v.symBox(0, topY + 4, -2, innerX, topY + 4, 2, pal.mainBright);
+    v.mat(0.18, 0.92);
+    v.symBox(0, topY + 2, 3, 0, topY + 3, 3, BRASS_BRIGHT);
   }
+  v.mat();
 }
 
-/** ① 雕塑《逃离鸭科夫》风圆润战术肥鸭（雪球白鸭 / 奶黄小黄鸭 / 绿头野鸭 Mallard / 暖白特攻鸭） */
-function sculptTacticalDuck(
-  sc: PbrSculptor,
-  turnGroup: THREE.Group,
-  slot: number,
-  hat: number,
-  pal: TeamPalette,
-  isBoss: boolean
-): HeadMountSpec {
+/** ① 战术肥鸭帮（4 款花色：雪白肥鸭 / 尖叫搪胶小黄鸭 / 绿头猛男野鸭 Mallard / 奶油壮鸭） */
+function populateDuckVox(v: VoxChar, hat: number, slot: number, pal: TeamPalette, isBoss: boolean): EyeSpec {
   const variant = ((slot % 4) + 4) % 4;
-  // 0: 雪白肥鸭, 1: 尖叫小黄鸭, 2: 绿头猛男野鸭(Mallard), 3: 奶油滑铲鸭
-  const isMallard = variant === 2;
   const isYellow = variant === 1;
-  const bodyCol = isYellow ? 0xffd638 : isMallard ? 0xd8dde2 : variant === 3 ? 0xf7eed8 : 0xfaf8f2;
-  const bodyTop = isYellow ? 0xffe875 : isMallard ? 0xeaf0f5 : 0xffffff;
-  const chestCol = isMallard ? 0x8f4728 : isYellow ? 0xffe469 : 0xffffff;
-  const headCol = isMallard ? 0x176e46 : bodyCol;
-  const headTop = isMallard ? 0x269862 : bodyTop;
-  const headRough = isMallard ? 0.28 : isYellow ? 0.46 : 0.64;
-  const headMetal = isMallard ? 0.24 : 0.03;
-  const bodyRough = isYellow ? 0.46 : 0.66;
+  const isMallard = variant === 2;
+  const isBuff = variant === 3;
 
-  const billTop = isYellow ? 0xff6e18 : 0xff8818;
-  const billDark = 0xd9620c;
-  const tongue = 0xff5478;
+  const bodyCol = isYellow ? 0xffd638 : isMallard ? 0xd8dfe6 : isBuff ? 0xf6ead0 : 0xfaf8f2;
+  const bodyTop = isYellow ? 0xffe97a : isMallard ? 0xedf2f7 : isBuff ? 0xfff9eb : 0xffffff;
+  const bodyShade = isYellow ? 0xe0ad1b : isMallard ? 0xb4c0cc : isBuff ? 0xd4be98 : 0xdfd9cb;
+  const chestCol = isMallard ? 0x944827 : bodyTop;
+  const tailTipCol = isMallard ? 0x1b3b2e : bodyTop;
 
-  const belly = sc.bone('belly', turnGroup, 0, 0.12, 0);
-  const wings = sc.bone('wings', belly, 0, 0.18, -0.01);
-  const head = sc.bone('head', belly, 0, 0.34, 0.03);
-  const jaw = sc.bone('jaw', head, 0, 0.055, 0.11);
+  const headCol = isMallard ? 0x167048 : bodyCol;
+  const headTop = isMallard ? 0x269c64 : bodyTop;
+  const headShade = isMallard ? 0x0e4d31 : bodyShade;
+  const headRough = isMallard ? 0.28 : isYellow ? 0.42 : 0.62;
+  const headMetal = isMallard ? 0.26 : 0.03;
+  const bodyRough = isYellow ? 0.42 : 0.62;
 
-  // 1) 橘色宽鸭蹼大脚掌 + 短粗鸭腿
-  sc.addSym(belly, () => new THREE.SphereGeometry(0.078, 12, 8), {
-    p: [0.105, -0.095, 0.045],
-    s: [0.95, 0.32, 1.38],
-    color: billTop,
-    roughness: 0.34,
-    metalness: 0.04,
-  });
-  sc.addSym(belly, () => new THREE.CylinderGeometry(0.028, 0.034, 0.075, 8), {
-    p: [0.105, -0.055, 0.01],
-    color: billDark,
-    roughness: 0.38,
-    metalness: 0.04,
-  });
+  const billTop = isYellow ? 0xff6a14 : 0xff8818;
+  const billHi = isYellow ? 0xff8533 : 0xffa438;
+  const billDark = 0xd9620b;
+  const tongue = 0xff4f72;
 
-  // 2) 圆滚梨形肥鸭肚腩 + 蓬松挺胸 + 上翘俏皮鸭屁股尾羽
-  sc.add(belly, new THREE.SphereGeometry(0.215, 20, 15), {
-    p: [0, 0.105, -0.01],
-    s: [1.05, 0.96, 1.12],
-    color: bodyCol,
-    topColor: bodyTop,
-    roughness: bodyRough,
-    metalness: 0.02,
-  });
-  sc.add(belly, new THREE.SphereGeometry(0.165, 16, 12), {
-    p: [0, 0.135, 0.085],
-    s: [0.95, 0.92, 0.85],
-    color: chestCol,
-    roughness: bodyRough,
-    metalness: 0.02,
-  });
+  const hIdx = ((hat % 4) + 4) % 4;
+  v.bone('belly', 'root', 0, 2.0, 0);
+  v.bone('wings', 'belly', 0, 3.8, -0.2);
+  v.bone('head', 'belly', 0, 6.4, 0.3);
+  v.bone('jaw', 'head', 0, 7.2, 2.2);
+  if (hIdx === 2 && !isBoss) {
+    v.bone('bandTail', 'head', 0, 12.2, -3.0);
+  }
+
+  // 1) 宽扁橘色体素鸭蹼脚掌 + 圆滚梨形肥鸭肚腩 + 上翘鸭屁股 + 鸭科夫战术弹挂胸带
+  v.part('belly');
+  v.mat(0.32, 0.04);
+  v.symBox(1, 0, 0, 3, 0, 3, billTop);
+  v.sym(2, 0, 4, billTop);
+  v.symBox(2, 1, 0, 2, 1, 1, billDark);
+
+  v.mat(bodyRough, 0.03);
+  v.symBox(0, 1, -3, 3, 5, 2, bodyCol);
+  v.symBox(0, 2, 2, 2, 5, 3, chestCol);
+  v.symBox(0, 1, -4, 2, 3, -3, bodyShade);
+  // 俏皮高翘体素鸭尾羽
+  v.symBox(0, 3, -5, 2, 4, -4, bodyCol);
+  v.symBox(0, 4, -6, 1, 6, -5, tailTipCol);
+
+  // 战术皮革胸带 + 两侧战术弹匣小包 + 胸前亮黄铜快拆方扣
+  v.mat(0.56, 0.06);
+  v.symBox(0, 4, -2, 3, 4, 2, LEATHER);
+  v.mat(0.46, 0.18);
+  v.symBox(3, 2, 1, 3, 3, 2, pal.mainDark);
+  v.mat(0.2, 0.9);
+  v.symBox(0, 4, 3, 0, 5, 3, BRASS_BRIGHT);
+
+  // 绿头野鸭标志性雪白颈环（紧贴翠绿鸭头下方 y=5）
   if (isMallard) {
-    // 绿头野鸭标志性的雪白颈环！
-    sc.add(belly, new THREE.TorusGeometry(0.128, 0.022, 8, 18), {
-      p: [0, 0.295, 0.025],
-      r: [Math.PI / 2 - 0.12, 0, 0],
-      color: 0xffffff,
-      roughness: 0.55,
-      metalness: 0.02,
-    });
+    v.mat(0.55, 0.02);
+    v.symBox(0, 5, -2, 2, 5, 3, 0xffffff);
   }
-  // 翘鸭尾（两簇上翘圆锥羽）
-  sc.add(belly, new THREE.ConeGeometry(0.088, 0.19, 10), {
-    p: [0, 0.17, -0.24],
-    r: [-0.88, 0, 0],
-    s: [1.1, 1, 0.72],
-    color: bodyCol,
-    topColor: bodyTop,
-    roughness: bodyRough,
-  });
-  // 《逃离鸭科夫》战术斜挎背带 + 胸前亮黄铜快拆扣与小弹挂包
-  sc.add(belly, new THREE.TorusGeometry(0.205, 0.022, 8, 20), {
-    p: [0, 0.145, 0.0],
-    r: [1.15, 0.42, 0],
-    s: [1.04, 1.08, 0.92],
-    color: LEATHER,
-    roughness: 0.56,
-    metalness: 0.06,
-  });
-  sc.add(belly, new THREE.BoxGeometry(0.068, 0.058, 0.032), {
-    p: [0, 0.175, 0.225],
-    r: [-0.15, 0, 0],
-    color: BRASS_BRIGHT,
-    roughness: 0.2,
-    metalness: 0.88,
-  });
-  sc.addSym(belly, () => new THREE.BoxGeometry(0.052, 0.075, 0.065), {
-    p: [0.195, 0.09, 0.06],
-    r: [0, 0.25, -0.12],
-    color: pal.mainDark,
-    roughness: 0.48,
-    metalness: 0.18,
-  });
 
-  // 3) 两侧圆润水滴状扑腾短鸭翅
-  sc.addSym(wings, () => new THREE.SphereGeometry(0.115, 14, 10), {
-    p: [0.225, -0.02, -0.02],
-    r: [0.22, 0.12, -0.18],
-    s: [0.38, 0.82, 1.28],
-    color: bodyCol,
-    topColor: bodyTop,
-    roughness: bodyRough,
-  });
+  // 2) 两侧阶梯体素扑腾短鸭翅
+  v.part('wings');
+  v.mat(bodyRough, 0.03);
+  v.symBox(3, 2, -2, 4, 5, 1, bodyShade);
+  v.symBox(4, 3, -3, 4, 4, 0, bodyTop);
+  v.sym(4, 4, -4, bodyTop);
 
-  // 4) 圆润饱满大鸭头 + 溏心半光泽宽扁橘鸭嘴 + 双白眼球 + 粉腮红
-  const headR = 0.168;
-  sc.add(head, new THREE.SphereGeometry(headR, 20, 15), {
-    p: [0, 0.115, 0],
-    s: [1.04, 0.98, 1.02],
-    color: headCol,
-    topColor: headTop,
-    roughness: headRough,
-    metalness: headMetal,
-  });
-  // 宽扁圆润上鸭嘴（光泽搪胶橘）
-  sc.add(head, new THREE.SphereGeometry(0.105, 16, 12), {
-    p: [0, 0.082, 0.175],
-    r: [0.06, 0, 0],
-    s: [1.08, 0.38, 1.22],
-    color: billTop,
-    topColor: 0xffa53b,
-    roughness: 0.24,
-    metalness: 0.05,
-  });
-  sc.addSym(head, () => new THREE.SphereGeometry(0.013, 6, 5), {
-    p: [0.032, 0.108, 0.215],
-    color: billDark,
-    roughness: 0.4,
-  });
-  // 腮红与圆润立体眼白
-  sc.addSym(head, () => new THREE.SphereGeometry(0.032, 10, 8), {
-    p: [0.125, 0.095, 0.115],
-    s: [0.85, 0.58, 0.5],
-    color: pal.blush,
-    roughness: 0.6,
-  });
-  sc.addSym(head, () => new THREE.SphereGeometry(0.048, 14, 10), {
-    p: [0.068, 0.148, 0.138],
-    s: [0.92, 1.16, 0.58],
-    color: 0xffffff,
-    roughness: 0.16,
-    metalness: 0.02,
-  });
+  // 3) 饱满方中带圆体素鸭头（y=6..11 留足 3 格开阔眉眼窗，与原版炮虫五官同样灵动醒目！）
+  v.part('head');
+  v.mat(headRough, headMetal);
+  v.symBox(0, 6, -2, 2, 11, 2, headCol);
+  v.symBox(3, 7, -1, 3, 11, 1, headCol);
+  v.symBox(0, 7, -3, 1, 11, -3, headShade);
+  v.mat(0.6, 0.02);
+  v.symBox(2, 8, 2, 3, 8, 2, pal.blush);
 
-  addDuckovHeadgear(sc, head, hat, 0.255, headR, pal, isBoss, bodyTop);
+  // 宽扁前伸铲状高光上鸭嘴（y=7..8 扁平前探，绝不遮挡上方 y=9..11 方盒大眼！）
+  v.mat(0.24, 0.05);
+  v.symBox(0, 8, 2, 2, 8, 5, billHi);
+  v.sym(0, 8, 5, billTop);
+  v.sym(1, 8, 4, billDark);
 
-  // 5) 可大张合的下半片扁鸭嘴 + 粉嫩小舌头
-  sc.add(jaw, new THREE.SphereGeometry(0.092, 14, 10), {
-    p: [0, 0.0, 0.065],
-    s: [0.98, 0.28, 1.12],
-    color: billDark,
-    roughness: 0.28,
-    metalness: 0.04,
-  });
-  sc.add(jaw, new THREE.SphereGeometry(0.058, 10, 8), {
-    p: [0, 0.014, 0.058],
-    s: [0.85, 0.22, 0.95],
-    color: tongue,
-    roughness: 0.32,
-  });
+  addDuckovVoxHat(v, hat, 12, 3, pal, isBoss, headTop, headRough);
+
+  // 4) 可张合下半片橘鸭嘴 + 粉嫩体素舌头
+  v.part('jaw');
+  v.mat(0.28, 0.04);
+  v.symBox(0, 7, 2, 2, 7, 5, billDark);
+  v.mat(0.34, 0.02);
+  v.symBox(0, 7, 3, 1, 7, 4, tongue);
+  v.mat();
 
   return {
-    headBone: head,
-    eyeLocalY: 0.148,
-    eyeLocalZ: 0.162,
-    eyeSpanX: 0.068,
-    pupilR: 0.026,
-    browY: 0.205,
-    browW: 0.075,
-    jetZ: -0.22,
-    arrowTopY: 1.18,
+    headPivotY: 6.4,
+    headPivotZ: 0.3,
+    eyeGridY: 10.1,
+    eyeGridZ: 2.6,
+    spanX: 1.15,
+    whiteW: 1.72,
+    whiteH: 2.4,
+    pupilW: 0.92,
+    pupilH: 1.3,
+    browW: 2.12,
+    browYOff: 1.48,
+    browCant: 0.05,
+    jetZ: -3.8,
+    arrowTopY: 1.22,
   };
 }
 
-/** ② 雕塑村霸大鹅帮（可伸缩 S 型长弯鹅脖 `neck` + 高光大红鹅头肉瘤 + 潮汕狮头鹅/大白鹅配色） */
-function sculptVillageGoose(
-  sc: PbrSculptor,
-  turnGroup: THREE.Group,
-  slot: number,
-  hat: number,
-  pal: TeamPalette,
-  isBoss: boolean
-): HeadMountSpec {
+/** ② 村霸大鹅帮（可伸缩 S 弯长体素鹅脖 `neck` + 高光大红/琥珀鹅头肉瘤 + 潮汕狮头鹅深鬃颈与咽袋） */
+function populateGooseVox(v: VoxChar, hat: number, slot: number, pal: TeamPalette, isBoss: boolean): EyeSpec {
   const variant = ((slot % 4) + 4) % 4;
-  // 1 或灰面狮爷：潮汕狮头鹅灰褐羽 + 深褐后颈纹；其余：村口雪白恶霸大鹅
-  const isLionGoose = variant === 1 || (isBoss && hat === 3 && slot === 1);
-  const bodyCol = isLionGoose ? 0x91867b : 0xf9f9f6;
-  const bodyTop = isLionGoose ? 0xa89c90 : 0xffffff;
-  const neckFront = isLionGoose ? 0xebe3d5 : 0xfcfcfa;
-  const neckBack = isLionGoose ? 0x4d3f35 : 0xe4e7ec;
-  // 标志性鹅头肉瘤（红包村霸亮赤橙红，狮头鹅深琥珀黑红）
-  const knobCol = isLionGoose ? 0xc83e18 : 0xf53d1b;
-  const billCol = isLionGoose ? 0xd85c18 : 0xff7618;
-  const billDark = 0xb8460b;
-  const tongue = 0xff4668;
+  const isLionGoose = variant === 1;
 
-  const belly = sc.bone('belly', turnGroup, 0, 0.13, 0);
-  const wings = sc.bone('wings', belly, 0, 0.21, -0.02);
-  // 独立铰接 S 型长鹅脖！可向前低伏伸长哈气啄人！
-  const neck = sc.bone('neck', belly, 0, 0.34, 0.055);
-  const head = sc.bone('head', neck, 0, 0.245, 0.035);
-  const jaw = sc.bone('jaw', head, 0, 0.04, 0.105);
+  const bodyCol = isLionGoose ? 0x968a7e : 0xf8f9fb;
+  const bodyTop = isLionGoose ? 0xb3a79a : 0xffffff;
+  const bodyShade = isLionGoose ? 0x756a60 : 0xd5dde8;
+  const neckFront = isLionGoose ? 0xede4d4 : 0xffffff;
+  const neckBack = isLionGoose ? 0x4a3b30 : 0xdce3ed;
 
-  // 1) 强壮大鹅橘红脚蹼与长胫骨
-  sc.addSym(belly, () => new THREE.SphereGeometry(0.086, 12, 8), {
-    p: [0.11, -0.105, 0.045],
-    s: [0.96, 0.32, 1.45],
-    color: billCol,
-    roughness: 0.34,
-  });
-  sc.addSym(belly, () => new THREE.CylinderGeometry(0.03, 0.036, 0.095, 8), {
-    p: [0.11, -0.055, 0.01],
-    color: billDark,
-    roughness: 0.38,
-  });
+  // 大鹅灵魂特征：油亮饱满的前额大肉瘤（村口白鹅鲜赤橙红，潮汕狮头鹅深琥珀赤红）
+  const knobCol = isLionGoose ? 0xc83816 : 0xf53618;
+  const knobHi = isLionGoose ? 0xe8562a : 0xff5e3a;
+  const billCol = isLionGoose ? 0xd85c18 : 0xff7418;
+  const billHi = isLionGoose ? 0xf0782c : 0xff9436;
+  const billDark = 0xb5430b;
+  const tongue = 0xff4265;
 
-  // 2) 昂首挺胸的大鹅躯干 + 高翘尾羽 + 恶霸铆钉皮带/护肩
-  sc.add(belly, new THREE.SphereGeometry(0.228, 20, 15), {
-    p: [0, 0.125, -0.015],
-    r: [-0.14, 0, 0],
-    s: [1.02, 1.04, 1.18],
-    color: bodyCol,
-    topColor: bodyTop,
-    roughness: 0.65,
-    metalness: 0.02,
-  });
-  sc.add(belly, new THREE.SphereGeometry(0.175, 16, 12), {
-    p: [0, 0.185, 0.09],
-    s: [0.94, 0.98, 0.88],
-    color: neckFront,
-    roughness: 0.64,
-  });
-  sc.add(belly, new THREE.ConeGeometry(0.095, 0.22, 10), {
-    p: [0, 0.205, -0.265],
-    r: [-0.95, 0, 0],
-    s: [1.08, 1, 0.75],
-    color: bodyTop,
-    roughness: 0.65,
-  });
-  // 村霸大鹅战术胸带与金属柳钉肩章
-  sc.add(belly, new THREE.TorusGeometry(0.215, 0.024, 8, 20), {
-    p: [0, 0.165, 0.0],
-    r: [1.18, -0.38, 0],
-    s: [1.02, 1.12, 0.94],
-    color: IRON_DARK,
-    roughness: 0.38,
-    metalness: 0.62,
-  });
-  sc.add(belly, new THREE.OctahedronGeometry(0.044, 1), {
-    p: [0, 0.205, 0.238],
-    color: isBoss ? BRASS_BRIGHT : pal.mainBright,
-    roughness: 0.22,
-    metalness: 0.85,
-  });
-
-  // 3) 宽阔有力的大鹅双翼（可威胁性展开扇动）
-  sc.addSym(wings, () => new THREE.SphereGeometry(0.135, 14, 10), {
-    p: [0.235, -0.01, -0.03],
-    r: [0.18, 0.14, -0.2],
-    s: [0.36, 0.88, 1.42],
-    color: bodyCol,
-    topColor: bodyTop,
-    roughness: 0.64,
-  });
-
-  // 4) 标志性 S 型修长弯鹅脖（3 段平滑渐变圆柱胶囊体贴合）
-  sc.add(neck, new THREE.CapsuleGeometry(0.078, 0.11, 6, 14), {
-    p: [0, 0.055, 0.005],
-    r: [0.18, 0, 0],
-    color: neckFront,
-    roughness: 0.64,
-  });
-  sc.add(neck, new THREE.CapsuleGeometry(0.068, 0.12, 6, 14), {
-    p: [0, 0.165, 0.022],
-    r: [-0.14, 0, 0],
-    color: neckFront,
-    roughness: 0.64,
-  });
-  if (isLionGoose) {
-    // 狮头鹅后颈深褐鬃纹条
-    sc.add(neck, new THREE.CapsuleGeometry(0.045, 0.2, 5, 10), {
-      p: [0, 0.12, -0.042],
-      r: [0.02, 0, 0],
-      color: neckBack,
-      roughness: 0.66,
-    });
+  const hIdx = ((hat % 4) + 4) % 4;
+  v.bone('belly', 'root', 0, 2.2, 0);
+  v.bone('wings', 'belly', 0, 4.4, -0.2);
+  // 独立铰接 5 层高 S 弯修长体素鹅脖！冲锋时向前低伏伸直哈气啄人！
+  v.bone('neck', 'belly', 0, 6.2, 0.4);
+  v.bone('head', 'neck', 0, 10.8, 0.8);
+  v.bone('jaw', 'head', 0, 11.4, 2.4);
+  if (hIdx === 2 && !isBoss) {
+    v.bone('bandTail', 'head', 0, 16.0, -2.5);
   }
 
-  // 5) 凶悍鹅头 + 标志性高光大红/深橘「鹅头肉瘤」(Forehead Knob) + 锥长鹅喙
-  const headR = 0.138;
-  sc.add(head, new THREE.SphereGeometry(headR, 18, 14), {
-    p: [0, 0.085, 0.0],
-    s: [0.98, 0.98, 1.1],
-    color: neckFront,
-    topColor: isLionGoose ? neckBack : 0xffffff,
-    roughness: 0.62,
-  });
-  // 大鹅灵魂特征：饱满油亮的前额大肉瘤（BOSS 鹅肉瘤更大更威猛！）
-  const knobR = isBoss ? 0.072 : 0.056;
-  sc.add(head, new THREE.SphereGeometry(knobR, 14, 12), {
-    p: [0, 0.142, 0.125],
-    s: [1.08, 0.96, 0.95],
-    color: knobCol,
-    topColor: 0xff6b3d,
-    roughness: 0.2,
-    metalness: 0.08,
-  });
-  // 修长锥形上鹅嘴（比鸭嘴更厚更尖更有攻击感）
-  sc.add(head, new THREE.ConeGeometry(0.078, 0.21, 14), {
-    p: [0, 0.068, 0.195],
-    r: [Math.PI / 2 + 0.08, 0, 0],
-    s: [1.05, 1.0, 0.56],
-    color: billCol,
-    topColor: 0xff9c38,
-    roughness: 0.24,
-    metalness: 0.05,
-  });
-  // 立体眼白
-  sc.addSym(head, () => new THREE.SphereGeometry(0.043, 14, 10), {
-    p: [0.064, 0.112, 0.108],
-    s: [0.88, 1.12, 0.58],
-    color: 0xffffff,
-    roughness: 0.16,
-  });
+  // 1) 高挑强壮鹅腿脚蹼 + 昂首挺胸宽厚鹅躯 + 高翘尾羽 + 黑铁铆钉恶霸胸甲带
+  v.part('belly');
+  v.mat(0.32, 0.04);
+  v.symBox(1, 0, 0, 3, 0, 3, billCol);
+  v.sym(2, 0, 4, billCol);
+  v.symBox(2, 1, 0, 2, 2, 1, billDark);
 
-  addDuckovHeadgear(sc, head, hat, 0.205, headR, pal, isBoss, neckFront);
+  v.mat(0.62, 0.03);
+  v.symBox(0, 2, -4, 3, 5, 2, bodyCol);
+  v.symBox(0, 3, 2, 2, 6, 3, neckFront);
+  v.symBox(0, 2, -5, 2, 3, -4, bodyShade);
+  // 威武高翘大鹅尾羽
+  v.symBox(0, 4, -6, 2, 5, -5, bodyCol);
+  v.symBox(0, 5, -7, 1, 7, -6, bodyTop);
 
-  // 6) 下鹅喙 + 哈气红舌（伸脖冲锋时大张嘴哈气！）
-  sc.add(jaw, new THREE.ConeGeometry(0.064, 0.18, 12), {
-    p: [0, -0.004, 0.082],
-    r: [Math.PI / 2 + 0.1, 0, 0],
-    s: [0.95, 1.0, 0.42],
-    color: billDark,
-    roughness: 0.28,
-  });
-  sc.add(jaw, new THREE.SphereGeometry(0.044, 10, 8), {
-    p: [0, 0.01, 0.065],
-    s: [0.75, 0.22, 1.1],
-    color: tongue,
-    roughness: 0.3,
-  });
+  // 村霸大鹅黑铁铆钉胸带 + 亮金/钴蓝胸章
+  v.mat(0.34, 0.68);
+  v.symBox(0, 5, -3, 3, 5, 2, IRON_DARK);
+  v.mat(0.22, 0.88);
+  v.sym(3, 6, 0, BRASS);
+  v.mat(0.2, 0.9);
+  v.symBox(0, 5, 3, 0, 6, 3, isBoss ? BRASS_BRIGHT : pal.mainBright);
+
+  // 2) 宽阔有力的大鹅双翼（展开扇动极具压迫感）
+  v.part('wings');
+  v.mat(0.62, 0.03);
+  v.symBox(3, 3, -3, 4, 6, 1, bodyShade);
+  v.symBox(4, 4, -5, 4, 6, 0, bodyTop);
+  v.sym(4, 6, -6, bodyTop);
+
+  // 3) 标志性 S 型修长体素弯鹅脖（y=6..10 先微收后仰再昂首前探，侧面剪影一眼认出大鹅！）
+  v.part('neck');
+  v.mat(0.62, 0.03);
+  v.symBox(0, 6, -1, 1, 6, 2, neckFront);
+  v.symBox(0, 7, -2, 1, 8, 1, neckFront);
+  v.symBox(0, 9, -1, 1, 10, 2, neckFront);
+  // 后颈背脊深色鬃羽条（潮汕狮头鹅标志性深褐后颈纹）
+  v.symBox(0, 6, -1, 0, 6, -1, neckBack);
+  v.symBox(0, 7, -2, 0, 8, -2, neckBack);
+  v.symBox(0, 9, -1, 0, 10, -1, neckBack);
+
+  // 4) 凶悍鹅头（y=11..15）+ 中线高光鹅头大肉瘤（严控在中轴与额顶，100% 露出两侧凶悍方眼与倒八字怒眉！）
+  v.part('head');
+  v.mat(0.62, 0.03);
+  v.symBox(0, 11, -1, 2, 15, 2, neckFront);
+  v.symBox(0, 11, -2, 1, 15, -2, isLionGoose ? neckBack : bodyShade);
+  if (isLionGoose) {
+    v.symBox(0, 15, -2, 1, 15, 1, neckBack);
+  }
+  v.mat(0.6, 0.02);
+  v.sym(2, 12, 2, pal.blush);
+
+  // 锥形前刺上鹅喙（y=12 基部 4 格宽 -> 尖端收窄为 2 格宽，锋利凶悍）
+  v.mat(0.24, 0.05);
+  v.symBox(0, 12, 2, 1, 12, 4, billCol);
+  v.symBox(0, 12, 5, 0, 12, 6, billHi);
+  if (isLionGoose) {
+    // 潮汕狮头鹅特有下颌垂肉咽袋
+    v.symBox(0, 10, 2, 0, 11, 3, billDark);
+  }
+
+  // 大鹅灵魂高光肉瘤（沿鼻梁中轴 x∈[-1..0] 隆起至额顶 y=15..16，与两侧 x=±1.55 眼白瞳孔零遮挡！）
+  v.mat(0.18, 0.06);
+  v.symBox(0, 13, 3, 0, 13, 4, knobCol);
+  v.symBox(0, 14, 2, 0, 15, 4, knobHi);
+  if (isBoss) {
+    v.symBox(0, 15, 2, 1, 16, 4, knobHi);
+    v.symBox(0, 15, 4, 0, 16, 5, knobCol);
+  }
+
+  addDuckovVoxHat(v, hat, 16, 2, pal, isBoss, neckFront, 0.62);
+
+  // 5) 尖长下鹅喙 + 哈气红舌
+  v.part('jaw');
+  v.mat(0.28, 0.04);
+  v.symBox(0, 11, 2, 1, 11, 4, billDark);
+  v.symBox(0, 11, 5, 0, 11, 5, billDark);
+  v.mat(0.32, 0.02);
+  v.symBox(0, 11, 3, 0, 11, 4, tongue);
+  v.mat();
 
   return {
-    headBone: head,
-    eyeLocalY: 0.112,
-    eyeLocalZ: 0.132,
-    eyeSpanX: 0.064,
-    pupilR: 0.023,
-    browY: 0.162,
-    browW: 0.076,
-    jetZ: -0.23,
-    arrowTopY: 1.36,
+    headPivotY: 10.8,
+    headPivotZ: 0.8,
+    eyeGridY: 13.85,
+    eyeGridZ: 2.62,
+    spanX: 1.52,
+    whiteW: 1.52,
+    whiteH: 2.25,
+    pupilW: 0.88,
+    pupilH: 1.24,
+    browW: 1.98,
+    browYOff: 1.38,
+    browCant: -0.24,
+    jetZ: -4.2,
+    arrowTopY: 1.44,
   };
 }
 
-/** 构建单只肥鸭或大鹅的完整 PBR 骨骼装备演员（同时支持主战场与 3D 营地/结算 UI 展示） */
+/** ③ 原版经典软萌炮虫（1:1 复刻初代 worm-04 体素块造型与节肢软尾，供图鉴同台基准对照与实验室切换） */
+function populateWormVox(v: VoxChar, team: 0 | 1, hat: number, pal: TeamPalette, isBoss: boolean): EyeSpec {
+  const skin = team === 0 ? 0xf4a394 : 0xefa7b4;
+  const skinLight = team === 0 ? 0xf9bcb0 : 0xf7c2cc;
+  const skinRing = team === 0 ? 0xdf8678 : 0xd78998;
+  const belly = team === 0 ? 0xfde0d2 : 0xfce3e8;
+  const bellyShade = team === 0 ? 0xeec2b0 : 0xeac4cd;
+
+  const hIdx = ((hat % 4) + 4) % 4;
+  v.bone('tail', 'root', 0, 1.5, -2.0);
+  v.bone('belly', 'root', 0, 2.0, 0);
+  v.bone('head', 'belly', 0, 6.2, 0.2);
+  if (hIdx === 2 && !isBoss) {
+    v.bone('bandTail', 'head', 0, 11.5, -3.0);
+  }
+
+  v.part('tail');
+  v.mat(0.48, 0.04);
+  v.symBox(0, 0, -4, 1, 1, -1, skin);
+  v.symBox(0, 1, -5, 1, 2, -3, skinRing);
+  v.symBox(0, 2, -6, 0, 4, -5, skinLight);
+
+  v.part('belly');
+  v.mat(0.48, 0.04);
+  v.symBox(0, 0, -2, 2, 1, 2, skinRing);
+  v.symBox(0, 1, -2, 2, 5, 2, skin);
+  v.symBox(3, 1, -1, 3, 4, 1, skin);
+  v.symBox(0, 1, -3, 1, 4, -3, skinRing);
+  v.symBox(0, 1, 2, 1, 4, 3, belly);
+  v.symBox(0, 2, 3, 1, 2, 3, bellyShade);
+  v.symBox(3, 3, 0, 4, 4, 2, skinLight);
+  v.mat(0.54, 0.08);
+  v.symBox(0, 5, -2, 2, 5, 2, pal.main);
+  v.symBox(3, 4, 0, 3, 5, 1, pal.mainDark);
+  v.mat(0.2, 0.9);
+  v.symBox(0, 5, 3, 0, 5, 3, BRASS_BRIGHT);
+
+  v.part('head');
+  v.mat(0.48, 0.04);
+  v.symBox(0, 6, -2, 2, 11, 2, skin);
+  v.symBox(3, 7, -1, 3, 10, 1, skin);
+  v.symBox(0, 7, -3, 1, 10, -3, skinRing);
+  v.symBox(0, 6, 2, 1, 7, 3, skinLight);
+  v.symBox(2, 7, 2, 2, 8, 2, pal.blush);
+
+  addDuckovVoxHat(v, hat, 11, 3, pal, isBoss, skinLight, 0.48);
+
+  return {
+    headPivotY: 6.2,
+    headPivotZ: 0.2,
+    eyeGridY: 9.4,
+    eyeGridZ: 2.55,
+    spanX: 1.05,
+    whiteW: 1.75,
+    whiteH: 2.7,
+    pupilW: 0.92,
+    pupilH: 1.34,
+    browW: 2.15,
+    browYOff: 1.62,
+    browCant: 0,
+    jetZ: -3.4,
+    arrowTopY: 1.2,
+  };
+}
+
+/** 构建单只 PBR 倒角体素肥鸭 / 大鹅 / 经典炮虫完整骨骼演员（同时支持主战场与 3D 营地/结算 UI） */
 export function buildWormRig(
   team: 0 | 1,
   hat: number,
@@ -889,143 +719,188 @@ export function buildWormRig(
         : 'goose');
   const slot = opts?.slot ?? (hat % 4);
   const isBoss = !!opts?.isBoss;
-  const pal = TEAM_PAL[team];
+  const pal = TEAM_PAL[team] ?? TEAM_PAL[0];
+  const s = WORM_CELL;
+
+  const v = new VoxChar(s);
+  const eyeSpec =
+    species === 'worm'
+      ? populateWormVox(v, team, hat, pal, isBoss)
+      : bird === 'goose'
+        ? populateGooseVox(v, hat, slot, pal, isBoss)
+        : populateDuckVox(v, hat, slot, pal, isBoss);
+
+  const built = v.build({
+    jitter: 0.025,
+    glow: 2.0,
+    rim: 0.42,
+    self: 0.1,
+    edge: 0.16,
+  });
 
   const disposables: Array<{ dispose(): void }> = [];
   const solidMat = createActorPbrMat(isUi);
   disposables.push(solidMat);
 
-  const root = new THREE.Group();
-  root.name = `bird_rig_${bird}_${team}`;
-
-  const turnGroup = new THREE.Group();
-  turnGroup.name = 'turn_group';
-  turnGroup.rotation.y = 1.15;
-  root.add(turnGroup);
-
-  const sc = new PbrSculptor();
-  const mount =
-    bird === 'goose'
-      ? sculptVillageGoose(sc, turnGroup, slot, hat, pal, isBoss)
-      : sculptTacticalDuck(sc, turnGroup, slot, hat, pal, isBoss);
-
-  const bellyBone = sc.bones.belly;
-  const meshes = sc.compile(solidMat, isUi ? undefined : bellyBone);
-  for (const m of meshes) {
-    if (isUi) m.castShadow = false;
-    disposables.push(m.geometry);
+  // 替换体素部件材质为支持倒角高光 + 逐体素 PBR + 烤鸭釉面的 ActorPbrMaterial
+  for (const m of built.meshes) {
+    m.material = solidMat;
+    m.castShadow = !isUi && (m.name === 'belly' || m.name === 'neck');
+    m.receiveShadow = false;
+  }
+  if (isUi) {
+    built.root.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.castShadow = false;
+        m.receiveShadow = false;
+      }
+    });
   }
 
-  // ---------------------------------------------------------------- 双黑亮瞳孔 + 双点灵魂高光（合并为 1 个 Mesh = 1 Draw Call）
-  const pupilMat = getPupilMat();
-  const pupilGroup = new THREE.Group();
-  pupilGroup.position.set(0, mount.eyeLocalY, mount.eyeLocalZ);
+  // ---------------------------------------------------------------- 1. 双白方盒眼球直接并入 head 几何体（0 额外 Draw Call）
+  const headBone = built.bones.head;
+  const ey = (eyeSpec.eyeGridY - eyeSpec.headPivotY) * s;
+  const ez = (eyeSpec.eyeGridZ - eyeSpec.headPivotZ) * s;
 
-  const pr = mount.pupilR;
-  const sx = mount.eyeSpanX;
-  const pupilParts: Array<{ geo: THREE.BufferGeometry; color: number; mul?: number }> = [];
-  for (const side of [-1, 1] as const) {
-    const ox = side * sx;
-    const pBall = new THREE.SphereGeometry(pr, 10, 8);
-    pBall.scale(0.92, 1.14, 0.52);
-    pBall.translate(ox, 0, 0);
-    pupilParts.push({ geo: pBall, color: 0x10131a });
-
-    const hiBig = new THREE.SphereGeometry(pr * 0.42, 7, 6);
-    hiBig.scale(1, 1, 0.45);
-    hiBig.translate(ox + pr * 0.34, pr * 0.38, pr * 0.45);
-    pupilParts.push({ geo: hiBig, color: 0xffffff, mul: 1.25 });
-
-    const hiSmall = new THREE.SphereGeometry(pr * 0.22, 6, 5);
-    hiSmall.scale(1, 1, 0.45);
-    hiSmall.translate(ox - pr * 0.28, -pr * 0.28, pr * 0.44);
-    pupilParts.push({ geo: hiSmall, color: 0xdff4ff, mul: 1.1 });
+  const eyeLGeo = new THREE.BoxGeometry(eyeSpec.whiteW * s, eyeSpec.whiteH * s, 1.12 * s).translate(
+    -eyeSpec.spanX * s,
+    ey,
+    ez
+  );
+  const eyeRGeo = new THREE.BoxGeometry(eyeSpec.whiteW * s, eyeSpec.whiteH * s, 1.12 * s).translate(
+    eyeSpec.spanX * s,
+    ey,
+    ez
+  );
+  const headMesh = built.meshes.find(m => m.name === 'head');
+  if (headMesh) {
+    appendBoxesIntoVoxGeo(headMesh.geometry, [eyeLGeo, eyeRGeo], 0xfafcff, [0.16, 0.02]);
   }
-  const mergedPupilGeo = mergeUnlitColoredParts(pupilParts);
-  disposables.push(mergedPupilGeo);
-  const pupilMesh = new THREE.Mesh(mergedPupilGeo, pupilMat);
-  pupilGroup.add(pupilMesh);
-  mount.headBone.add(pupilGroup);
+  eyeLGeo.dispose();
+  eyeRGeo.dispose();
 
-  const pupilRDummy = new THREE.Group();
+  // ---------------------------------------------------------------- 2. 方盒黑瞳孔 + 双像素白高光（合并为 1 个顶点色 Mesh = 1 Draw Call）
+  const pxSpan = eyeSpec.spanX + 0.06;
+  const pL = new THREE.BoxGeometry(eyeSpec.pupilW * s, eyeSpec.pupilH * s, 0.44 * s);
+  pL.translate(-pxSpan * s, 0, 0);
+  const pR = new THREE.BoxGeometry(eyeSpec.pupilW * s, eyeSpec.pupilH * s, 0.44 * s);
+  pR.translate(pxSpan * s, 0, 0);
 
-  // ---------------------------------------------------------------- 可动立体双粗眉（单 InstancedMesh(2) = 1 Draw Call）
-  const browGeo = new THREE.CapsuleGeometry(0.014, mount.browW * 0.72, 4, 8);
-  browGeo.rotateZ(Math.PI / 2);
+  const glintBig = 0.36 * s;
+  const glintSmall = 0.2 * s;
+  const gL1 = new THREE.BoxGeometry(glintBig, glintBig, 0.52 * s);
+  gL1.translate((-pxSpan + 0.17) * s, 0.3 * s, 0.05 * s);
+  const gR1 = new THREE.BoxGeometry(glintBig, glintBig, 0.52 * s);
+  gR1.translate((pxSpan + 0.17) * s, 0.3 * s, 0.05 * s);
+  const gL2 = new THREE.BoxGeometry(glintSmall, glintSmall, 0.5 * s);
+  gL2.translate((-pxSpan - 0.16) * s, -0.26 * s, 0.04 * s);
+  const gR2 = new THREE.BoxGeometry(glintSmall, glintSmall, 0.5 * s);
+  gR2.translate((pxSpan - 0.16) * s, -0.26 * s, 0.04 * s);
+
+  const pupilsMergedGeo = mergeColoredParts([
+    { geo: pL, color: 0x12151e },
+    { geo: pR, color: 0x12151e },
+    { geo: gL1, color: 0xffffff, mul: 1.2 },
+    { geo: gR1, color: 0xffffff, mul: 1.2 },
+    { geo: gL2, color: 0xdcf2ff, mul: 1.05 },
+    { geo: gR2, color: 0xdcf2ff, mul: 1.05 },
+  ]);
+  disposables.push(pupilsMergedGeo);
+
+  const pupilHomeY = ey - 0.08 * s;
+  const pupilHomeZ = ez + 0.5 * s;
+  const pupilL = new THREE.Group();
+  pupilL.position.set(0, pupilHomeY, pupilHomeZ);
+  const pupilsMesh = new THREE.Mesh(pupilsMergedGeo, getPupilMat());
+  pupilsMesh.castShadow = false;
+  pupilsMesh.receiveShadow = false;
+  pupilL.add(pupilsMesh);
+  headBone.add(pupilL);
+
+  const pupilR = new THREE.Group();
+  headBone.add(pupilR);
+
+  // ---------------------------------------------------------------- 3. 方盒立体双粗眉（单 InstancedMesh(2) = 1 Draw Call）
+  const browGeo = new THREE.BoxGeometry(eyeSpec.browW * s, 0.68 * s, 0.86 * s);
   disposables.push(browGeo);
   const browInst = new THREE.InstancedMesh(browGeo, getBrowMat(isUi), 2);
+  browInst.castShadow = false;
+  browInst.receiveShadow = false;
   browInst.frustumCulled = false;
-  mount.headBone.add(browInst);
+  headBone.add(browInst);
 
   const browL = new THREE.Object3D();
   const browR = new THREE.Object3D();
   const browPivotL = new THREE.Object3D();
   const browPivotR = new THREE.Object3D();
-  browPivotL.position.set(sx * 1.02, mount.browY, mount.eyeLocalZ + 0.012);
-  browPivotR.position.set(-sx * 1.02, mount.browY, mount.eyeLocalZ + 0.012);
-  // 大鹅天生自带倒八字村霸凶眉底角，肥鸭带憨萌微扬眉
-  if (bird === 'goose') {
-    browPivotL.rotation.z = -0.22;
-    browPivotR.rotation.z = 0.22;
-  }
+  browPivotL.position.set((-eyeSpec.spanX - 0.1) * s, ey + eyeSpec.browYOff * s, ez + 0.38 * s);
+  browPivotR.position.set((eyeSpec.spanX + 0.1) * s, ey + eyeSpec.browYOff * s, ez + 0.38 * s);
+  // 大鹅自带村霸倒八字怒眉底角，肥鸭带憨萌微挑眉
+  browPivotL.rotation.z = eyeSpec.browCant;
+  browPivotR.rotation.z = -eyeSpec.browCant;
   browPivotL.add(browL);
   browPivotR.add(browR);
-  mount.headBone.add(browPivotL, browPivotR);
+  headBone.add(browPivotL, browPivotR);
 
   const _bm4 = new THREE.Matrix4();
   const _bq = new THREE.Quaternion();
   const _bs = new THREE.Vector3(1, 1, 1);
   const _bp = new THREE.Vector3();
+  const _be = new THREE.Euler();
   const syncFace = () => {
     _bp.copy(browPivotL.position).add(browL.position);
-    _bq.setFromEuler(
-      new THREE.Euler(
-        browL.rotation.x,
-        browL.rotation.y,
-        browPivotL.rotation.z + browL.rotation.z
-      )
-    );
+    _be.set(browL.rotation.x, browL.rotation.y, browPivotL.rotation.z + browL.rotation.z);
+    _bq.setFromEuler(_be);
     _bm4.compose(_bp, _bq, _bs);
     browInst.setMatrixAt(0, _bm4);
 
     _bp.copy(browPivotR.position).add(browR.position);
-    _bq.setFromEuler(
-      new THREE.Euler(
-        browR.rotation.x,
-        browR.rotation.y,
-        browPivotR.rotation.z + browR.rotation.z
-      )
-    );
+    _be.set(browR.rotation.x, browR.rotation.y, browPivotR.rotation.z + browR.rotation.z);
+    _bq.setFromEuler(_be);
     _bm4.compose(_bp, _bq, _bs);
     browInst.setMatrixAt(1, _bm4);
     browInst.instanceMatrix.needsUpdate = true;
   };
   syncFace();
 
-  // ---------------------------------------------------------------- 背部双联 PBR 喷火背囊 + 双喷口烈焰
+  // ---------------------------------------------------------------- 4. 背部双联体素喷火背囊 + 方块喷口烈焰
   const jetpackGroup = new THREE.Group();
   jetpackGroup.name = 'jetpack_back';
-  jetpackGroup.position.set(0, 0.16, mount.jetZ);
+  jetpackGroup.position.set(0, 1.6 * s, eyeSpec.jetZ * s);
+  jetpackGroup.rotation.y = Math.PI;
+  jetpackGroup.scale.setScalar(0.84);
   jetpackGroup.visible = false;
 
   const jetMesh = buildWeaponMesh('jetpack', { ui: isUi });
-  jetMesh.scale.setScalar(0.86);
+  jetMesh.traverse(o => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) m.castShadow = false;
+  });
   jetpackGroup.add(jetMesh);
 
-  const flameGeo = new THREE.ConeGeometry(0.068, 0.28, 7);
-  flameGeo.rotateX(Math.PI);
+  const flameGeo = new THREE.BoxGeometry(0.11, 0.28, 0.11);
   flameGeo.translate(0, -0.14, 0);
   const flameMat = glow(0xff9426, 2.2);
   disposables.push(flameGeo, flameMat);
 
   const jetFlameL = new THREE.Mesh(flameGeo, flameMat);
-  jetFlameL.position.set(0.095, -0.18, 0);
+  jetFlameL.position.set(-0.105, -0.24, 0);
   const jetFlameR = new THREE.Mesh(flameGeo, flameMat);
-  jetFlameR.position.set(-0.095, -0.18, 0);
+  jetFlameR.position.set(0.105, -0.24, 0);
   jetpackGroup.add(jetFlameL, jetFlameR);
-  bellyBone.add(jetpackGroup);
+  built.bones.belly.add(jetpackGroup);
 
-  // ---------------------------------------------------------------- 身侧前景武器俯仰支点
+  // ---------------------------------------------------------------- 5. 根层级、转向节点、前景持枪支点与棱角体素队色指示箭头
+  const root = new THREE.Group();
+  root.name = `bird_rig_${species === 'worm' ? 'worm' : bird}_${team}`;
+
+  const turnGroup = new THREE.Group();
+  turnGroup.name = 'turn_group';
+  turnGroup.rotation.y = 1.15;
+  turnGroup.add(built.root);
+  root.add(turnGroup);
+
   const aimPivot = new THREE.Group();
   aimPivot.name = 'aim_pivot';
   aimPivot.position.set(0.11, 0.36, 0.24);
@@ -1042,23 +917,29 @@ export function buildWormRig(
     jetpackGroup.visible = true;
   }
 
-  // ---------------------------------------------------------------- 头顶悬浮 PBR 金属队色指示箭头
   const arrowMarker = new THREE.Group();
   arrowMarker.name = 'active_arrow';
-  arrowMarker.position.set(0, mount.arrowTopY, 0);
+  arrowMarker.position.set(0, eyeSpec.arrowTopY, 0);
   arrowMarker.visible = false;
 
-  const coneGeo = new THREE.ConeGeometry(0.14, 0.22, 6);
-  coneGeo.rotateX(Math.PI);
-  const ringGeo = new THREE.CylinderGeometry(0.155, 0.155, 0.045, 6);
-  ringGeo.translate(0, 0.115, 0);
-  const arrowGeo = mergeUnlitColoredParts([
-    { geo: coneGeo, color: pal.mainBright },
-    { geo: ringGeo, color: BRASS_BRIGHT },
+  const stemGeo = new THREE.BoxGeometry(0.11, 0.16, 0.11);
+  stemGeo.translate(0, 0.15, 0);
+  const collarGeo = new THREE.BoxGeometry(0.17, 0.05, 0.17);
+  collarGeo.translate(0, 0.055, 0);
+  const tipGeo = new THREE.ConeGeometry(0.17, 0.22, 4);
+  tipGeo.rotateY(Math.PI / 4);
+  tipGeo.rotateX(Math.PI);
+  tipGeo.translate(0, -0.06, 0);
+  const arrowGeo = mergeColoredParts([
+    { geo: stemGeo, color: pal.mainBright },
+    { geo: collarGeo, color: BRASS_BRIGHT },
+    { geo: tipGeo, color: pal.mainBright },
   ]);
   disposables.push(arrowGeo);
 
   const arrowMesh = new THREE.Mesh(arrowGeo, getArrowMat());
+  arrowMesh.castShadow = false;
+  arrowMesh.receiveShadow = false;
   arrowMarker.add(arrowMesh);
   root.add(arrowMarker);
 
@@ -1068,15 +949,15 @@ export function buildWormRig(
     veggieCurved: false,
     root,
     turnGroup,
-    bones: sc.bones,
-    meshes,
+    bones: built.bones,
+    meshes: built.meshes,
     solidMat,
-    pupilHomeY: mount.eyeLocalY,
-    pupilHomeZ: mount.eyeLocalZ,
+    pupilHomeY,
+    pupilHomeZ,
     browL,
     browR,
-    pupilL: pupilGroup,
-    pupilR: pupilRDummy,
+    pupilL,
+    pupilR,
     syncFace,
     jetpackGroup,
     jetFlameL,
@@ -1086,12 +967,20 @@ export function buildWormRig(
     arrowMarker,
     dispose() {
       root.parent?.remove(root);
+      built.root.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) m.geometry.dispose();
+      });
+      weaponHolder.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) m.geometry.dispose();
+      });
       for (const d of disposables) d.dispose();
     },
   };
 }
 
-/** 构建用于 3D UI 展台（结算纪念台 / 营地主界面）的圆润 PBR 鹅鸭微缩模型标本 */
+/** 构建用于 3D UI 展台（结算纪念台 / 营地主界面）的 PBR 倒角体素微缩模型标本 */
 export function buildWormSpecimen(
   team: 0 | 1,
   hat: number,

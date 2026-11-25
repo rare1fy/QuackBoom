@@ -258,7 +258,7 @@ export function createActorPbrMat(isUi = false): ActorPbrMaterial {
     vertexColors: true,
     roughness: 1.0,
     metalness: 1.0,
-    envMapIntensity: isUi ? 0.48 : 0.76,
+    envMapIntensity: isUi ? 0.52 : 0.82,
   }) as ActorPbrMaterial;
   mat.roastUniform = roastUniform;
 
@@ -267,11 +267,27 @@ export function createActorPbrMat(isUi = false): ActorPbrMaterial {
     sh.uniforms.uRoast = roastUniform;
     sh.uniforms.uRimCol = { value: rimCol };
     sh.vertexShader =
-      'attribute vec2 aPbr;\nvarying vec2 vPbr;\n' +
-      sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPbr = aPbr;');
+      'attribute vec2 aPbr;\nattribute vec2 aVox;\nattribute vec2 aSize;\nattribute vec4 aOpen;\nvarying vec2 vPbr;\nvarying vec2 vVox;\nvarying vec2 vSize;\nvarying vec4 vOpen;\n' +
+      sh.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n vPbr = aPbr;\n vVox = aVox;\n vSize = aSize;\n vOpen = aOpen;'
+      );
     sh.fragmentShader =
-      'varying vec2 vPbr;\nuniform float uRoast;\nuniform vec3 uRimCol;\n' +
+      'varying vec2 vPbr;\nvarying vec2 vVox;\nvarying vec2 vSize;\nvarying vec4 vOpen;\nuniform float uRoast;\nuniform vec3 uRimCol;\n' +
       sh.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          if (vSize.x > 0.01) {
+            float dEdge = 1.0;
+            if (vOpen.x > 0.5) dEdge = min(dEdge, vVox.x);
+            if (vOpen.y > 0.5) dEdge = min(dEdge, vSize.x - vVox.x);
+            if (vOpen.z > 0.5) dEdge = min(dEdge, vVox.y);
+            if (vOpen.w > 0.5) dEdge = min(dEdge, vSize.y - vVox.y);
+            float bev = 1.0 + 0.16 * (1.0 - smoothstep(0.03, 0.11, dEdge));
+            diffuseColor.rgb *= bev;
+          }`
+        )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
@@ -294,7 +310,7 @@ export function createActorPbrMat(isUi = false): ActorPbrMaterial {
           #include <opaque_fragment>`
         );
   };
-  mat.customProgramCacheKey = () => `worm_actor_pbr_${isUi ? 'ui' : 'w'}`;
+  mat.customProgramCacheKey = () => `worm_actor_vox_pbr_${isUi ? 'ui' : 'w'}`;
   return mat;
 }
 
