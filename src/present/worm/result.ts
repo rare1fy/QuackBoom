@@ -1,5 +1,4 @@
-// 《嘎嘎乱炸》A1 荒野乱斗风对局结算面板（WormResult）
-// 三星金章弹出 + MVP 体素鹅鸭高清肖像卡 + 赏金战损统计 + 蓝金斜切【回大厅强化 / 下一关!】双按钮。
+// 《嘎嘎乱炸》A1 荒野乱斗风对局结算面板（WormResult — 1536×1024 设计空间居中适配 + 四切面按钮）
 import { HERO_SPECS, type HeroId } from '../../core/worm/campaign';
 import { CALLOUTS, TEAM_NAMES } from '../../core/worm/names';
 import type { Sim, Worm } from '../../core/worm/sim';
@@ -24,10 +23,12 @@ import {
   BS_YELLOW_LIP,
   BS_YELLOW_TOP,
   BrawlQuad,
+  drawBrawlFx,
   drawBrawlIcon,
   drawBrawlText,
   drawHeroAvatarCard,
   drawSkewPanel,
+  makeUiViewport,
 } from './brawlUiKit';
 
 export interface ResultRewardView {
@@ -87,11 +88,9 @@ export class WormResult {
   ): void {
     this.visible = true;
     const L = this.L;
-    const k = Math.max(0.56, Math.min(1.04, Math.min(L.h / 660, L.w / 1180)));
+    const vp = makeUiViewport(L.w, L.h);
 
     const pop = 1 - Math.pow(Math.max(0, 1 - Math.min(1, age / 0.34)), 3);
-    const cx = Math.round(L.w * 0.5);
-    const cy = Math.round(L.h * 0.42 - (1 - pop) * 26 * k);
 
     let redAlive = 0;
     let blueAlive = 0;
@@ -119,38 +118,45 @@ export class WormResult {
     const litStars = Math.min(earnedStars, Math.max(0, Math.floor((age - 0.16) / 0.16) + 1));
     const mvpHero = guessMvpHeroId(mvp);
 
-    const bW = Math.round(740 * k);
-    const bH = Math.round(360 * k);
-    this.qBoard.update(
+    this.qBoard.place(
       L,
-      cx,
-      cy,
-      bW,
-      bH,
-      `res|${sim.winner}|${litStars}|${reward?.coinsAdded ?? 0}|${redDmg}|${blueDmg}|${mvp?.name ?? ''}`,
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 16 * k, 36 * k, w - 32 * k, h - 52 * k, {
+      vp,
+      248,
+      148,
+      1040,
+      528,
+      0.5,
+      0.5,
+      `resA1|${sim.winner}|${litStars}|${reward?.coinsAdded ?? 0}|${redDmg}|${blueDmg}|${mvp?.name ?? ''}`,
+      ctx => {
+        if (won) {
+          drawBrawlFx(ctx, 'loot_confetti', 110, 110, 210, 170, -0.2);
+          drawBrawlFx(ctx, 'loot_confetti', 930, 110, 210, 170, 0.25);
+        }
+
+        drawSkewPanel(ctx, 24, 54, 992, 444, {
           skew: -0.05,
           topCol: BS_NAVY_TOP,
           botCol: BS_NAVY_BOT,
           lipCol: BS_NAVY_LIP,
-          lipH: 8 * k,
-          borderW: 4.2 * k,
-          radius: 14 * k,
+          lipH: 12,
+          borderW: 5.5,
+          radius: 18,
+          bevel: 10,
           glowCol: won ? '#ffe938' : undefined,
-          glowW: won ? 6 * k : 0,
+          glowW: won ? 10 : 0,
         });
 
-        // 顶部大绶带 + 三星勋章
-        const ribW = 460 * k;
-        drawSkewPanel(ctx, (w - ribW) * 0.5, 6 * k, ribW, 64 * k, {
-          skew: -0.09,
+        // 顶部金翼/大绶带
+        drawSkewPanel(ctx, 188, 8, 664, 92, {
+          skew: -0.14,
           topCol: won ? BS_BLUE_TOP : sim.winner === 1 ? BS_RED_TOP : BS_PURPLE_TOP,
           botCol: won ? BS_BLUE_BOT : sim.winner === 1 ? BS_RED_BOT : BS_PURPLE_BOT,
           lipCol: won ? BS_BLUE_LIP : BS_RED_LIP,
-          lipH: 5 * k,
-          borderW: 3.8 * k,
-          radius: 10 * k,
+          lipH: 9,
+          borderW: 5.2,
+          radius: 14,
+          bevel: 8,
         });
 
         const winTitle = won
@@ -162,98 +168,103 @@ export class WormResult {
               ? '闯关惜败 · 再战!'
               : CALLOUTS.win_blue
             : '两败俱伤 · 平局!';
-        drawBrawlText(ctx, winTitle, w * 0.5, 38 * k, {
-          size: Math.round(28 * k),
-          color: won ? '#ffe94a' : '#ffffff',
+        drawBrawlText(ctx, winTitle, 520, 54, {
+          size: 44,
+          color: won ? '#ffee42' : '#ffffff',
+          botColor: '#ffffff',
+          strokeW: 11,
         });
 
-        // 三星展示列
         for (let s = 0; s < 3; s++) {
           ctx.save();
           if (s >= litStars) ctx.filter = 'grayscale(1) brightness(0.6)';
-          drawBrawlIcon(ctx, 'star', w * 0.34 + (s - 1) * 58 * k, 108 * k, (s === 1 ? 58 : 48) * k);
+          drawBrawlIcon(ctx, 'star', 350 + (s - 1) * 86, 158, s === 1 ? 86 : 70);
           ctx.restore();
         }
 
-        // 左侧战报统计
-        const lx = 48 * k;
+        const lx = 72;
         const coinTxt =
           reward && reward.coinsAdded > 0
             ? `缴获赏金: +${reward.coinsAdded} 金币${reward.firstClear ? ' (首通大奖!)' : ''}`
             : `对局轮次: 第 ${sim.round} 轮 (共 ${sim.totalTurns} 手)`;
-        drawBrawlText(ctx, coinTxt, lx, 166 * k, {
-          size: Math.round(19 * k),
+        drawBrawlText(ctx, coinTxt, lx, 246, {
+          size: 28,
           align: 'left',
           color: '#ffe94a',
+          strokeW: 7,
         });
-        drawBrawlText(ctx, `累计重创: ${TEAM_NAMES[0]} ${redDmg}  ·  ${TEAM_NAMES[1]} ${blueDmg}`, lx, 206 * k, {
-          size: Math.round(17 * k),
+        drawBrawlText(ctx, `累计重创: ${TEAM_NAMES[0]} ${redDmg}  ·  ${TEAM_NAMES[1]} ${blueDmg}`, lx, 304, {
+          size: 25,
           align: 'left',
           color: '#ffffff',
+          strokeW: 6.5,
         });
-        drawBrawlText(ctx, `存活兵力: ${TEAM_NAMES[0]} ${redAlive}只  ·  ${TEAM_NAMES[1]} ${blueAlive}只`, lx, 244 * k, {
-          size: Math.round(17 * k),
+        drawBrawlText(ctx, `存活兵力: ${TEAM_NAMES[0]} ${redAlive}只  ·  ${TEAM_NAMES[1]} ${blueAlive}只`, lx, 360, {
+          size: 25,
           align: 'left',
           color: '#cfe3ff',
+          strokeW: 6.5,
         });
         if (mvp) {
-          drawBrawlText(ctx, `全场最佳: ${mvp.name} (${mvp.kills}杀 · ${Math.round(mvp.damageDealt)}伤)`, lx, 282 * k, {
-            size: Math.round(17 * k),
+          drawBrawlText(ctx, `全场最佳: ${mvp.name} (${mvp.kills}杀 · ${Math.round(mvp.damageDealt)}伤)`, lx, 418, {
+            size: 25,
             align: 'left',
             color: '#75ff8e',
+            strokeW: 6.5,
           });
         }
 
-        // 右侧 MVP 角色金卡
-        const cardW = 206 * k;
-        const cardH = 216 * k;
-        const rx = w - cardW - 44 * k;
-        const ry = 88 * k;
-        drawHeroAvatarCard(ctx, mvpHero, rx, ry, cardW, cardH, {
+        // 右侧 MVP 高精肖像金卡
+        drawHeroAvatarCard(ctx, mvpHero, 686, 128, 286, 326, {
           topCol: won ? BS_YELLOW_TOP : BS_SKY_TOP,
           botCol: won ? BS_YELLOW_BOT : BS_SKY_BOT,
           lipCol: won ? BS_YELLOW_LIP : BS_SKY_LIP,
-          lipH: 5 * k,
+          lipH: 9,
           selected: won,
-          borderW: 3.6 * k,
-          radius: 10 * k,
+          borderW: 5.0,
+          radius: 14,
           skew: -0.06,
+          portraitScale: 0.96,
         });
-        drawBrawlIcon(ctx, 'trophy', rx + 28 * k, ry + 22 * k, 40 * k);
-        drawBrawlText(ctx, mvp?.name ?? HERO_SPECS[mvpHero].name, rx + cardW * 0.5, ry + cardH - 22 * k, {
-          size: Math.round(18 * k),
+        drawBrawlIcon(ctx, 'trophy', 728, 162, 60);
+        drawBrawlText(ctx, mvp?.name ?? HERO_SPECS[mvpHero].name, 829, 422, {
+          size: 28,
           color: '#ffffff',
+          strokeW: 7.5,
         });
       },
-      { scale: Math.max(0.2, pop) },
+      { scale: Math.max(0.2, pop), offsetY: -(1 - pop) * 34 },
     );
 
     this.buttonsReady = age > 0.36;
     if (this.buttonsReady) {
       const bPop = 1 - Math.pow(Math.max(0, 1 - Math.min(1, (age - 0.36) / 0.22)), 3);
-      const btnY = cy + Math.round(218 * k);
-      const btnW = Math.round(268 * k);
-      const btnH = Math.round(72 * k);
 
-      this.qLobbyBtn.update(
+      this.qLobbyBtn.place(
         L,
-        cx - Math.round(152 * k),
-        btnY,
-        btnW,
-        btnH,
-        'resLobby',
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 8 * k, 5 * k, w - 16 * k, h - 14 * k, {
+        vp,
+        342,
+        712,
+        408,
+        122,
+        0.5,
+        0.5,
+        'resLobbyA1',
+        ctx => {
+          drawSkewPanel(ctx, 12, 8, 384, 94, {
+            skew: -0.16,
             topCol: BS_SKY_TOP,
             botCol: BS_SKY_BOT,
             lipCol: BS_SKY_LIP,
-            lipH: 6 * k,
-            borderW: 3.6 * k,
-            radius: 10 * k,
+            lipH: 11,
+            borderW: 5.2,
+            radius: 12,
+            bevel: 9,
           });
-          drawBrawlText(ctx, '‹ 回大厅强化', w * 0.5, h * 0.45, {
-            size: Math.round(22 * k),
+          drawBrawlText(ctx, '‹ 回大厅强化', 204, 55, {
+            size: 34,
             color: '#ffffff',
+            strokeW: 8.5,
           });
         },
         { scale: Math.max(0.1, bPop) },
@@ -265,26 +276,32 @@ export class WormResult {
           : sim.stage
             ? '重战本关!'
             : `再来一局!${device === 'key' ? ' [Enter]' : ''}`;
-      this.qPrimaryBtn.update(
+      this.qPrimaryBtn.place(
         L,
-        cx + Math.round(152 * k),
-        btnY,
-        btnW,
-        btnH,
-        `resPri|${primaryTxt}`,
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 8 * k, 5 * k, w - 16 * k, h - 14 * k, {
+        vp,
+        788,
+        712,
+        424,
+        122,
+        0.5,
+        0.5,
+        `resPriA1|${primaryTxt}`,
+        ctx => {
+          drawSkewPanel(ctx, 12, 8, 400, 94, {
+            skew: -0.16,
             topCol: BS_YELLOW_TOP,
             botCol: BS_YELLOW_BOT,
             lipCol: BS_YELLOW_LIP,
-            lipH: 6 * k,
-            borderW: 3.8 * k,
-            radius: 10 * k,
+            lipH: 11,
+            borderW: 5.2,
+            radius: 12,
+            bevel: 9,
           });
-          drawBrawlText(ctx, primaryTxt, w * 0.5, h * 0.45, {
-            size: Math.round(22 * k),
+          drawBrawlText(ctx, primaryTxt, 212, 55, {
+            size: 34,
             color: '#ffffff',
-            maxWidth: w - 28 * k,
+            strokeW: 8.5,
+            maxWidth: 356,
           });
         },
         { scale: Math.max(0.1, bPop) },

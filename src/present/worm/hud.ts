@@ -1,13 +1,12 @@
-// 《嘎嘎乱炸》B5 荒野乱斗（Brawl Stars）斜切街机风实战战斗 HUD（WormHud）
-// 1:1 还原 B5_实战拉弓瞄准与战斗HUD页：
-// - 左上：【全岛远景】（望远镜图标） + 【大厅】（暂停/返航）斜切方钮
-// - 顶中：【肥鸭帮 X只】（红底鸭盔徽章） — 【⏱ XX秒 | 顺风 ►► X.X】（钴蓝斜切风向计时条） — 【恶鹅帮 X只】（蓝底白鹅徽章）
-// - 角色头顶：高对比荒野风分段生命条 + 血量胶囊 + 首领皇冠图标
+// 《嘎嘎乱炸》B5 荒野乱斗（Brawl Stars）1536×1024 像素级对位实战 HUD（WormHud）
+// 1:1 复刻 B5_局内战斗HUD_弹弓蓄力 原画量尺 + 9 锚点自适应：
+// - 左上：【全岛远景】(x=26..141) + 【暂停】(x=151..262) 四切面钴蓝方钮
+// - 顶中：【肥鸭帮 3只】(x=334..632) — 【⏱ 19秒 | 顺风 ▸▸ 2.6】(x=625..965) — 【恶鹅帮 3只】(x=958..1233) 破框徽章顶栏
+// - 角色头顶：高对比荒野分段血条 + 右端黑底血量胶囊 + 首领皇冠角标
 // - 拉弓瞄准时：角色旁侧亮黄描边【仰角 42° · 力度 78%】精准读数签
-// - 右下：4 张高对比斜切武器卡（迎风火箭筒/散花香蕉弹/双管猎枪/喷气背囊） + 【军火库】8格全武库弹层 + 【收手跳过 ►►】
+// - 右下：4 张斜切武器卡 (x=820..1525, y=762..978) + 【收手跳过 ▸▸】(x=1312..1520, y=685..760) + 【全部武器 ▴】
 import {
   CARD_COSTS,
-  MAX_CARD_MANA,
   WEAPON_IDS,
   WEAPONS,
   type WeaponId,
@@ -54,6 +53,8 @@ import {
   drawBrawlText,
   drawSkewBadge,
   drawSkewPanel,
+  makeUiViewport,
+  type UiViewport,
 } from './brawlUiKit';
 
 export interface HudActions {
@@ -107,32 +108,26 @@ export class WormHud {
   stickHome = { x: 96, y: 610 };
   stickSize = 112;
 
-  private W = 1280;
-  private H = 720;
-  private k = 1;
+  private vp: UiViewport = makeUiViewport(1536, 1024);
   private actions: HudActions;
   private lastSim: Sim | null = null;
 
-  // 左上与顶部组件
   private qSpyBtn: BrawlQuad;
   private qHomeBtn: BrawlQuad;
   private qTopBar: BrawlQuad;
   private qMutPill: BrawlQuad;
 
-  // 右下 4 张武器卡 + 收手跳过 + 全武库钮 + 引信副钮 + 8格武库弹层
   private qCards: [BrawlQuad, BrawlQuad, BrawlQuad, BrawlQuad];
   private qSkipBtn: BrawlQuad;
   private qCrateBtn: BrawlQuad;
   private qOptBtn: BrawlQuad;
   private qRackModal: BrawlQuad;
 
-  // 走位扩展控件（兼容 walk / sling 实验室模式）
   private qStick: BrawlQuad;
   private qJumpBtn: BrawlQuad;
   private qFlipBtn: BrawlQuad;
   private qFireBtn: BrawlQuad;
 
-  // 实时拉弓读数签 + 12 个角色头顶荒野分段血条
   private qSlingTag: BrawlQuad;
   private qWormBars: BrawlQuad[] = [];
 
@@ -149,7 +144,6 @@ export class WormHud {
   private flipSp = new Spring(320, 18);
   private fireSp = new Spring(310, 18);
 
-  // 当前显示的 4 槽快捷武器缓存
   private shownQuickSlots: WeaponId[] = [...DEFAULT_QUICK_WEAPONS];
 
   constructor(private L: UiLayer, actions: HudActions = {}) {
@@ -167,7 +161,7 @@ export class WormHud {
     this.qMutPill = new BrawlQuad(host, 23);
 
     this.qCards = [
-      new BrawlQuad(host, 25),
+      new BrawlQuad(host, 26),
       new BrawlQuad(host, 25),
       new BrawlQuad(host, 25),
       new BrawlQuad(host, 25),
@@ -182,7 +176,7 @@ export class WormHud {
     this.qFlipBtn = new BrawlQuad(host, 25);
     this.qFireBtn = new BrawlQuad(host, 25);
 
-    this.layout(this.W, this.H);
+    this.layout(1280, 720);
   }
 
   private allQuads(): BrawlQuad[] {
@@ -214,13 +208,12 @@ export class WormHud {
   }
 
   layout(w: number, h: number): void {
-    this.W = Math.max(320, w);
-    this.H = Math.max(240, h);
-    this.k = Math.max(0.54, Math.min(1.05, Math.min(this.H / 700, this.W / 1260)));
-    this.stickSize = Math.round(112 * this.k);
+    this.vp = makeUiViewport(w, h);
+    const u = this.vp.u;
+    this.stickSize = Math.round(156 * u);
     this.stickHome = {
-      x: Math.round(88 * this.k),
-      y: Math.round(this.H - 86 * this.k),
+      x: Math.round(126 * u),
+      y: Math.round(this.vp.h - 120 * u),
     };
   }
 
@@ -277,7 +270,6 @@ export class WormHud {
     const moveStyle = sim?.moveStyle ?? 'tap';
     const playRule = sim?.playRule ?? 'classic';
 
-    // 1. 展开的 8 格全武库面板点选
     if (this.crateOpen && this.qRackModal.hit(x, y)) {
       const rx0 = this.qRackModal.cx - this.qRackModal.w * 0.46;
       const rx1 = this.qRackModal.cx + this.qRackModal.w * 0.46;
@@ -297,7 +289,6 @@ export class WormHud {
       return true;
     }
 
-    // 2. 左上全岛远景 & 暂停回大厅
     if (this.qSpyBtn.hit(x, y)) {
       this.spySp.kick(12);
       const prev = this.overviewOn;
@@ -315,7 +306,6 @@ export class WormHud {
       return true;
     }
 
-    // 3. 右下 4 张荒野武器卡点选
     for (let i = 0; i < 4; i++) {
       if (this.qCards[i].hit(x, y, 2)) {
         this.cardSp[i].kick(12);
@@ -333,7 +323,6 @@ export class WormHud {
       }
     }
 
-    // 4. 收手跳过 / 8格武库 / 手雷引信与空袭方向副钮
     if (this.qSkipBtn.hit(x, y)) {
       this.skipSp.kick(12);
       this.actions.onEndTurn?.();
@@ -349,7 +338,6 @@ export class WormHud {
       return true;
     }
 
-    // 5. 兼容自由滑步（walk）与弹射飞跃（sling）控制按钮
     if (this.qFireBtn.hit(x, y)) {
       st.fireDown = true;
       st.fireId = id;
@@ -384,7 +372,7 @@ export class WormHud {
     return false;
   }
 
-  // ================================================================ 每帧绘制
+  // ================================================================ 每帧绘制（1536×1024 原画量尺 + 9 锚点自适应）
 
   draw(
     sim: Sim,
@@ -413,73 +401,82 @@ export class WormHud {
     this.hideAll();
 
     const L = this.L;
-    const k = this.k;
-    const topY = Math.round(40 * k);
+    const vp = this.vp;
+    const u = vp.u;
 
-    // 1. 左上：【全岛远景】 + 【暂停/大厅】荒野方钮（对应 B5 左上）
-    const sqW = Math.round(78 * k);
-    const sqH = Math.round(68 * k);
+    // 1. 左上：【全岛远景】(x=24..144, y=10..108) + 【暂停】(x=148..266, y=10..108)
     const spyPress = this.spySp.step(0, dt);
-    this.qSpyBtn.update(
+    this.qSpyBtn.place(
       L,
-      Math.round(16 * k + sqW * 0.5),
-      topY,
-      sqW,
-      sqH,
-      `spy|${this.overviewOn}`,
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
-          skew: -0.07,
+      vp,
+      24,
+      10,
+      120,
+      98,
+      0,
+      0,
+      `spyB5|${this.overviewOn}`,
+      ctx => {
+        drawSkewPanel(ctx, 8, 6, 104, 78, {
+          skew: -0.09,
           topCol: this.overviewOn ? BS_YELLOW_TOP : BS_BLUE_TOP,
           botCol: this.overviewOn ? BS_YELLOW_BOT : BS_BLUE_BOT,
           lipCol: this.overviewOn ? BS_YELLOW_LIP : BS_BLUE_LIP,
-          lipH: 5 * k,
-          borderW: 3.2 * k,
-          radius: 9 * k,
+          lipH: 8,
+          borderW: 4.8,
+          radius: 12,
+          bevel: 7,
         });
-        drawBrawlIcon(ctx, 'binoculars', w * 0.5, 25 * k, 36 * k);
-        drawBrawlText(ctx, this.overviewOn ? '返回近景' : '全岛远景', w * 0.5, 49 * k, {
-          size: Math.round(12.5 * k),
+        drawBrawlIcon(ctx, 'binoculars', 60, 36, 54);
+        drawBrawlText(ctx, this.overviewOn ? '返回近景' : '全岛远景', 60, 70, {
+          size: 19,
           color: '#ffffff',
+          strokeW: 5.5,
         });
       },
-      { scale: 1 - spyPress * 0.05, offsetY: spyPress * 3 * k },
+      { scale: 1 - spyPress * 0.05, offsetY: spyPress * 4 },
     );
 
     if (this.actions.onReturnLobby) {
       const homePress = this.homeSp.step(0, dt);
-      this.qHomeBtn.update(
+      this.qHomeBtn.place(
         L,
-        Math.round(22 * k + sqW * 1.5),
-        topY,
-        sqW,
-        sqH,
-        'homeBtn',
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
-            skew: -0.07,
+        vp,
+        148,
+        10,
+        116,
+        98,
+        0,
+        0,
+        'pauseB5',
+        ctx => {
+          drawSkewPanel(ctx, 8, 6, 100, 78, {
+            skew: -0.09,
             topCol: BS_BLUE_TOP,
             botCol: BS_BLUE_BOT,
             lipCol: BS_BLUE_LIP,
-            lipH: 5 * k,
-            borderW: 3.2 * k,
-            radius: 9 * k,
+            lipH: 8,
+            borderW: 4.8,
+            radius: 12,
+            bevel: 7,
           });
-          drawBrawlText(ctx, '❚❚', w * 0.5, 24 * k, {
-            size: Math.round(21 * k),
+          drawBrawlText(ctx, '❚❚', 58, 35, {
+            size: 30,
             slant: 0,
             color: '#ffffff',
+            strokeW: 7.5,
           });
-          drawBrawlText(ctx, '暂停', w * 0.5, 49 * k, {
-            size: Math.round(13 * k),
+          drawBrawlText(ctx, '暂停', 58, 70, {
+            size: 20,
             color: '#ffffff',
+            strokeW: 5.5,
           });
         },
-        { scale: 1 - homePress * 0.05, offsetY: homePress * 3 * k },
+        { scale: 1 - homePress * 0.05, offsetY: homePress * 4 },
       );
     }
 
-    // 2. 顶部中央：红蓝双阵营徽章 + 倒计时与风向斜切横条（1:1 复刻 B5 顶栏！）
+    // 2. 顶部中央：红蓝双阵营破框徽章 + 倒计时与风向斜切横条 (B5 原画实测 x=330..1240, y=6..102)
     const alive0 = sim.worms.filter(w => w.team === 0 && w.alive).length;
     const alive1 = sim.worms.filter(w => w.team === 1 && w.alive).length;
     const timerSec = Math.max(0, Math.ceil(sim.turnTimer));
@@ -489,105 +486,98 @@ export class WormHud {
       Math.abs(sim.wind) < 0.08 ? '·' : sim.wind > 0 ? (Math.abs(sim.wind) > 0.45 ? '▸▸' : '▸') : Math.abs(sim.wind) > 0.45 ? '◂◂' : '◂';
     const windDirWord = Math.abs(sim.wind) < 0.08 ? '无风' : sim.wind > 0 ? '顺风' : '逆风';
 
-    const topW = Math.round(670 * k);
-    const topH = Math.round(64 * k);
-    this.qTopBar.update(
+    this.qTopBar.place(
       L,
-      Math.round(this.W * 0.50),
-      topY,
-      topW,
-      topH,
-      `top|${alive0}|${alive1}|${timerSec}|${urgent}|${sim.phase}|${windDirWord}|${windArrows}|${windVal.toFixed(1)}`,
-      (ctx, w, h) => {
-        // 中央深蓝计时风向胶囊
-        const midW = 246 * k;
-        const midX = (w - midW) * 0.5;
-        drawSkewPanel(ctx, midX, 8 * k, midW, h - 18 * k, {
-          skew: -0.12,
-          topCol: urgent ? BS_RED_TOP : '#1e58c9',
-          botCol: urgent ? BS_RED_BOT : '#0f3282',
-          lipCol: '#081a47',
-          lipH: 4 * k,
-          borderW: 3.2 * k,
-          radius: 8 * k,
+      vp,
+      326,
+      4,
+      920,
+      102,
+      0.5,
+      0,
+      `topB5|${alive0}|${alive1}|${timerSec}|${urgent}|${sim.phase}|${windDirWord}|${windArrows}|${windVal.toFixed(1)}`,
+      ctx => {
+        // 中央深蓝计时与风向长条 (x=298..636)
+        drawSkewPanel(ctx, 298, 20, 338, 60, {
+          skew: -0.16,
+          topCol: urgent ? BS_RED_TOP : '#1e5ed4',
+          botCol: urgent ? BS_RED_BOT : '#0e3282',
+          lipCol: '#071947',
+          lipH: 6,
+          borderW: 4.6,
+          radius: 10,
+          bevel: 6,
         });
         const phaseTxt = sim.phase === 'retreat' ? `撤离 ${timerSec}秒` : `⏱ ${timerSec}秒`;
-        drawBrawlText(ctx, `${phaseTxt} | ${windDirWord} ${windArrows} ${windVal.toFixed(1)}`, w * 0.5, h * 0.45, {
-          size: Math.round(16.5 * k),
+        drawBrawlText(ctx, `${phaseTxt} | ${windDirWord} ${windArrows} ${windVal.toFixed(1)}`, 467, 50, {
+          size: 25,
           color: urgent ? '#fff280' : '#ffffff',
-          maxWidth: midW - 18 * k,
+          strokeW: 6.5,
+          maxWidth: 312,
         });
 
-        // 左侧红底【肥鸭帮 X只】
-        const sideW = 192 * k;
-        drawSkewPanel(ctx, midX - sideW - 8 * k, 6 * k, sideW, h - 16 * k, {
-          skew: -0.12,
+        // 左侧红底【肥鸭帮 X只】 + 左破框鸭头盔徽章
+        drawSkewPanel(ctx, 14, 14, 276, 70, {
+          skew: -0.16,
           topCol: BS_RED_TOP,
           botCol: BS_RED_BOT,
           lipCol: BS_RED_LIP,
-          lipH: 5 * k,
-          borderW: 3.4 * k,
-          radius: 8 * k,
+          lipH: 7,
+          borderW: 4.8,
+          radius: 11,
+          bevel: 7,
           glowCol: sim.activeTeam === 0 ? '#ffe938' : undefined,
-          glowW: 4 * k,
         });
-        drawBrawlIcon(ctx, 'crest_duck', midX - sideW + 24 * k, h * 0.44, 52 * k);
-        drawBrawlText(ctx, `${TEAM_NAMES[0]} ${alive0}只`, midX - sideW * 0.40, h * 0.46, {
-          size: Math.round(18 * k),
+        drawBrawlIcon(ctx, 'crest_duck', 58, 48, 86);
+        drawBrawlText(ctx, `${TEAM_NAMES[0]} ${alive0}只`, 184, 50, {
+          size: 28,
           color: '#ffffff',
+          strokeW: 7.5,
         });
 
-        // 右侧蓝底【恶鹅帮 X只】
-        const rx = midX + midW + 8 * k;
-        drawSkewPanel(ctx, rx, 6 * k, sideW, h - 16 * k, {
-          skew: -0.12,
+        // 右侧天蓝【恶鹅帮 X只】 + 左破框白鹅徽章
+        drawSkewPanel(ctx, 644, 14, 266, 70, {
+          skew: -0.16,
           topCol: BS_SKY_TOP,
           botCol: BS_SKY_BOT,
           lipCol: BS_SKY_LIP,
-          lipH: 5 * k,
-          borderW: 3.4 * k,
-          radius: 8 * k,
+          lipH: 7,
+          borderW: 4.8,
+          radius: 11,
+          bevel: 7,
           glowCol: sim.activeTeam === 1 ? '#ffe938' : undefined,
-          glowW: 4 * k,
         });
-        drawBrawlIcon(ctx, 'crest_goose', rx + 30 * k, h * 0.44, 50 * k);
-        drawBrawlText(ctx, `${TEAM_NAMES[1]} ${alive1}只`, rx + sideW * 0.58, h * 0.46, {
-          size: Math.round(18 * k),
+        drawBrawlIcon(ctx, 'crest_goose', 686, 48, 84);
+        drawBrawlText(ctx, `${TEAM_NAMES[1]} ${alive1}只`, 806, 50, {
+          size: 28,
           color: '#ffffff',
+          strokeW: 7.5,
         });
       },
     );
 
-    // 关卡/词条提示小条（不挡视野）
     if (sim.mutators.size > 0) {
       const mNames = [...sim.mutators].map(m => MUTATOR_TEXT[m].name).join(' + ');
-      this.qMutPill.update(
-        L,
-        Math.round(this.W * 0.50),
-        topY + Math.round(46 * k),
-        Math.round(320 * k),
-        Math.round(30 * k),
-        `mut|${mNames}`,
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 8 * k, 2 * k, w - 16 * k, h - 6 * k, {
-            skew: -0.1,
-            topCol: BS_PURPLE_TOP,
-            botCol: BS_PURPLE_BOT,
-            lipCol: BS_PURPLE_LIP,
-            lipH: 2 * k,
-            borderW: 2.4 * k,
-            radius: 6 * k,
-          });
-          drawBrawlText(ctx, `乱斗词条: ${mNames}`, w * 0.5, h * 0.45, {
-            size: Math.round(12.5 * k),
-            color: '#ffe94a',
-            maxWidth: w - 28 * k,
-          });
-        },
-      );
+      this.qMutPill.place(L, vp, 548, 104, 440, 42, 0.5, 0, `mutB5|${mNames}`, ctx => {
+        drawSkewPanel(ctx, 10, 4, 420, 32, {
+          skew: -0.14,
+          topCol: BS_PURPLE_TOP,
+          botCol: BS_PURPLE_BOT,
+          lipCol: BS_PURPLE_LIP,
+          lipH: 3,
+          borderW: 3.5,
+          radius: 8,
+          chisel: false,
+        });
+        drawBrawlText(ctx, `乱斗词条: ${mNames}`, 220, 20, {
+          size: 18,
+          color: '#ffe94a',
+          maxWidth: 392,
+        });
+      });
     }
 
-    // 3. 右下角：4 张荒野斜切武器卡 + 【军火库】 + 【收手跳过 ►►】（1:1 复刻 B5 右下！）
+    // 3. 右下角：4 张荒野斜切四切面武器卡 (B5 原画实测 x=816..1528, y=758..988)
     const curW = sim.weapon;
     const slots: WeaponId[] =
       sim.playRule === 'cards'
@@ -598,14 +588,7 @@ export class WormHud {
     }
     this.shownQuickSlots = slots;
 
-    const cardW = Math.round(118 * k);
-    const cardH = Math.round(142 * k);
-    const cardGap = Math.round(116 * k);
-    const trayRightX = Math.round(this.W - 14 * k - cardW * 0.5);
-    const cardY = Math.round(this.H - 8 * k - cardH * 0.5);
-
     for (let i = 0; i < 4; i++) {
-      const cx = trayRightX - (3 - i) * cardGap;
       const wid = slots[i];
       const hasCard = sim.playRule !== 'cards' || i < sim.cardHand.length;
       if (!hasCard) continue;
@@ -620,125 +603,135 @@ export class WormHud {
           : sim.canUse(sim.activeTeam, wid) && (infinite || ammo > 0);
       const cPress = this.cardSp[i].step(0, dt);
 
-      this.qCards[i].update(
+      this.qCards[i].mesh.renderOrder = selected ? 27 : 25;
+      this.qCards[i].place(
         L,
-        cx,
-        cardY - (selected ? Math.round(5 * k) : 0),
-        cardW,
-        cardH,
-        `wc${i}|${wid}|${selected}|${usable}|${infinite ? 'inf' : ammo}|${sim.playRule}|${cost}`,
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 8 * k, 8 * k, w - 16 * k, h - 18 * k, {
-            skew: -0.09,
-            topCol: !usable ? '#4a556e' : selected ? '#29a8ff' : '#1e78e6',
-            botCol: !usable ? '#2a3142' : selected ? '#0d5bd6' : '#0f459e',
+        vp,
+        808 + i * 176,
+        selected ? 752 : 762,
+        196,
+        232,
+        1,
+        1,
+        `wcB5_${i}|${wid}|${selected}|${usable}|${infinite ? 'inf' : ammo}|${sim.playRule}|${cost}`,
+        ctx => {
+          drawSkewPanel(ctx, 14, 12, 168, 198, {
+            skew: -0.14,
+            topCol: !usable ? '#4a556e' : selected ? '#36b8ff' : '#1e7be8',
+            botCol: !usable ? '#2a3142' : selected ? '#0d60de' : '#0f46a1',
             lipCol: !usable ? '#161b26' : '#072766',
-            lipH: 6 * k,
-            borderW: 3.6 * k,
-            radius: 10 * k,
+            lipH: 10,
+            borderW: 5.0,
+            radius: 13,
+            bevel: 8,
             glowCol: selected ? '#ffe938' : undefined,
-            glowW: selected ? 6 * k : 0,
+            glowW: selected ? 10 : 0,
           });
 
-          // 左上序号小方牌
+          // 左上序号小方签
           drawSkewBadge(
             ctx,
             sim.playRule === 'cards' ? `${cost}费` : `${i + 1}`,
-            25 * k,
-            21 * k,
-            sim.playRule === 'cards' ? 38 * k : 26 * k,
-            22 * k,
-            selected ? BS_YELLOW_TOP : '#dcebff',
-            selected ? BS_YELLOW_BOT : '#a8c6f0',
+            42,
+            30,
+            sim.playRule === 'cards' ? 56 : 38,
+            32,
+            selected ? BS_YELLOW_TOP : '#e0eeff',
+            selected ? BS_YELLOW_BOT : '#a8c8f2',
             '#3c5380',
-            Math.round(13 * k),
+            20,
+            -0.14,
           );
 
           ctx.save();
           if (!usable) ctx.filter = 'grayscale(0.85) brightness(0.75)';
-          drawBrawlIcon(ctx, WEAPON_ICON_MAP[wid], w * 0.52, 58 * k, 78 * k);
+          drawBrawlIcon(ctx, WEAPON_ICON_MAP[wid], 102, 92, 124);
           ctx.restore();
 
-          drawBrawlText(ctx, WEAPON_TEXT[wid].name, w * 0.5, 101 * k, {
-            size: Math.round(14.5 * k),
+          drawBrawlText(ctx, WEAPON_TEXT[wid].name, 98, 158, {
+            size: 24,
             color: '#ffffff',
-            maxWidth: w - 22 * k,
+            strokeW: 6.5,
+            maxWidth: 146,
           });
 
           const ammoTxt = sim.playRule === 'cards' ? `火药${cost}` : infinite ? '∞' : `×${Math.max(0, ammo)}`;
-          drawBrawlText(ctx, ammoTxt, w * 0.5, 121 * k, {
-            size: Math.round((infinite && sim.playRule !== 'cards' ? 20 : 16) * k),
-            color: selected ? '#ffe94a' : '#e6f2ff',
+          drawBrawlText(ctx, ammoTxt, 96, 190, {
+            size: infinite && sim.playRule !== 'cards' ? 32 : 25,
+            color: selected ? '#ffe94a' : '#ffffff',
+            strokeW: 7,
           });
         },
-        { scale: (selected ? 1.03 : 1) * (1 - cPress * 0.05), offsetY: cPress * 3 * k },
+        { scale: (selected ? 1.03 : 1) * (1 - cPress * 0.05), offsetY: cPress * 4 },
       );
     }
 
-    // 武器卡上方右侧：【收手跳过 ►►】与【全武库 8 格】胶囊
-    const pillY = cardY - Math.round(cardH * 0.5 + 24 * k);
-    const skipW = Math.round(132 * k);
-    const skipH = Math.round(42 * k);
+    // 武器卡上方右侧：【收手跳过 ▸▸】(x=1312..1520, y=684..758) + 【全部武器 ▴】
     const skipPress = this.skipSp.step(0, dt);
-    this.qSkipBtn.update(
+    this.qSkipBtn.place(
       L,
-      Math.round(this.W - 16 * k - skipW * 0.5),
-      pillY,
-      skipW,
-      skipH,
-      'skipBtn',
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 6 * k, 3 * k, w - 12 * k, h - 9 * k, {
-          skew: -0.1,
+      vp,
+      1312,
+      684,
+      210,
+      74,
+      1,
+      1,
+      'skipB5',
+      ctx => {
+        drawSkewPanel(ctx, 8, 6, 194, 54, {
+          skew: -0.16,
           topCol: BS_BLUE_TOP,
           botCol: BS_BLUE_BOT,
           lipCol: BS_BLUE_LIP,
-          lipH: 4 * k,
-          borderW: 3.0 * k,
-          radius: 8 * k,
+          lipH: 7,
+          borderW: 4.5,
+          radius: 10,
+          bevel: 6,
         });
-        drawBrawlText(ctx, '收手跳过 ▸▸', w * 0.5, h * 0.44, {
-          size: Math.round(14.5 * k),
+        drawBrawlText(ctx, '收手跳过 ▸▸', 105, 33, {
+          size: 23,
           color: '#ffffff',
+          strokeW: 6.5,
         });
       },
       { scale: 1 - skipPress * 0.05 },
     );
 
     if (sim.playRule !== 'cards') {
-      const crW = Math.round(122 * k);
-      const crH = Math.round(42 * k);
       const crPress = this.crateSp.step(this.crateOpen ? 0.2 : 0, dt);
-      this.qCrateBtn.update(
+      this.qCrateBtn.place(
         L,
-        Math.round(this.W - 22 * k - skipW - crW * 0.5),
-        pillY,
-        crW,
-        crH,
-        `crBtn|${this.crateOpen}`,
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 6 * k, 3 * k, w - 12 * k, h - 9 * k, {
-            skew: -0.1,
+        vp,
+        1112,
+        684,
+        196,
+        74,
+        1,
+        1,
+        `crB5|${this.crateOpen}`,
+        ctx => {
+          drawSkewPanel(ctx, 8, 6, 180, 54, {
+            skew: -0.16,
             topCol: this.crateOpen ? BS_YELLOW_TOP : BS_PURPLE_TOP,
             botCol: this.crateOpen ? BS_YELLOW_BOT : BS_PURPLE_BOT,
             lipCol: this.crateOpen ? BS_YELLOW_LIP : BS_PURPLE_LIP,
-            lipH: 4 * k,
-            borderW: 3.0 * k,
-            radius: 8 * k,
+            lipH: 7,
+            borderW: 4.5,
+            radius: 10,
+            bevel: 6,
           });
-          drawBrawlText(ctx, this.crateOpen ? '收起武库 ▾' : '全部武器 ▴', w * 0.5, h * 0.44, {
-            size: Math.round(14.5 * k),
+          drawBrawlText(ctx, this.crateOpen ? '收起武库 ▾' : '全部武器 ▴', 98, 33, {
+            size: 23,
             color: '#ffffff',
+            strokeW: 6.5,
           });
         },
         { scale: 1 - crPress * 0.04 },
       );
     }
 
-    // 手雷引信秒数 / 空袭方向调节胶囊
     if ((curW === 'grenade' || curW === 'airstrike') && !this.crateOpen) {
-      const optW = Math.round(136 * k);
-      const optH = Math.round(42 * k);
       const optPress = this.optSp.step(0, dt);
       const optTxt =
         curW === 'grenade'
@@ -746,91 +739,97 @@ export class WormHud {
           : sim.strikeDir >= 0
             ? '向右轰炸 ↻'
             : '向左轰炸 ↻';
-      this.qOptBtn.update(
+      this.qOptBtn.place(
         L,
-        trayRightX - 3 * cardGap,
-        pillY,
-        optW,
-        optH,
-        `opt|${optTxt}`,
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 6 * k, 3 * k, w - 12 * k, h - 9 * k, {
-            skew: -0.1,
+        vp,
+        896,
+        684,
+        210,
+        74,
+        1,
+        1,
+        `optB5|${optTxt}`,
+        ctx => {
+          drawSkewPanel(ctx, 8, 6, 194, 54, {
+            skew: -0.16,
             topCol: BS_ORANGE_TOP,
             botCol: BS_ORANGE_BOT,
             lipCol: BS_ORANGE_LIP,
-            lipH: 4 * k,
-            borderW: 3.0 * k,
-            radius: 8 * k,
+            lipH: 7,
+            borderW: 4.5,
+            radius: 10,
+            bevel: 6,
           });
-          drawBrawlText(ctx, optTxt, w * 0.5, h * 0.44, {
-            size: Math.round(14.5 * k),
+          drawBrawlText(ctx, optTxt, 105, 33, {
+            size: 22,
             color: '#ffffff',
+            strokeW: 6,
           });
         },
         { scale: 1 - optPress * 0.05 },
       );
     }
 
-    // 8 格全武器库弹出抽屉
     const rackV = this.rackSp.step(this.crateOpen ? 1 : 0, dt);
     if (rackV > 0.04 && sim.playRule !== 'cards') {
-      const rW = Math.round(468 * k);
-      const rH = Math.round(256 * k);
-      this.qRackModal.update(
+      this.qRackModal.place(
         L,
-        Math.round(this.W - 18 * k - rW * 0.5),
-        Math.round(pillY - 26 * k - rH * 0.5),
-        rW,
-        rH,
-        `rack|${curW}|${WEAPON_IDS.map(w => sim.ammoLeft(sim.activeTeam, w)).join(',')}`,
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 10 * k, 8 * k, w - 20 * k, h - 18 * k, {
+        vp,
+        836,
+        308,
+        684,
+        368,
+        1,
+        1,
+        `rackB5|${curW}|${WEAPON_IDS.map(w => sim.ammoLeft(sim.activeTeam, w)).join(',')}`,
+        ctx => {
+          drawSkewPanel(ctx, 12, 10, 660, 338, {
             skew: -0.04,
             topCol: BS_NAVY_TOP,
             botCol: BS_NAVY_BOT,
             lipCol: BS_NAVY_LIP,
-            lipH: 6 * k,
-            borderW: 3.8 * k,
-            radius: 11 * k,
+            lipH: 9,
+            borderW: 5.0,
+            radius: 14,
+            bevel: 8,
           });
-          drawBrawlText(ctx, `战术军火库 · 当前：${WEAPON_TEXT[curW].name}`, w * 0.5, 28 * k, {
-            size: Math.round(16.5 * k),
+          drawBrawlText(ctx, `战术军火库 · 当前：${WEAPON_TEXT[curW].name}`, 342, 40, {
+            size: 25,
             color: '#ffe94a',
+            strokeW: 6.5,
           });
 
-          const cellW = (w - 52 * k) / 4;
-          const cellH = 92 * k;
+          const cellW = 148;
+          const cellH = 128;
           for (let idx = 0; idx < WEAPON_IDS.length; idx++) {
             const wid = WEAPON_IDS[idx];
             const c = idx % 4;
             const r = Math.floor(idx / 4);
-            const x0 = 20 * k + c * (cellW + 4 * k);
-            const y0 = 46 * k + r * (cellH + 6 * k);
+            const x0 = 32 + c * 156;
+            const y0 = 68 + r * 136;
             const sel = wid === curW;
             const left = sim.ammoLeft(sim.activeTeam, wid);
             const inf = WEAPONS[wid].ammo < 0 || left < 0;
             const ok = sim.canUse(sim.activeTeam, wid) && (inf || left > 0);
 
             drawSkewPanel(ctx, x0, y0, cellW, cellH, {
-              skew: -0.05,
+              skew: -0.06,
               topCol: !ok ? '#3d465c' : sel ? BS_SKY_TOP : '#24488f',
               botCol: !ok ? '#252b3b' : sel ? BS_SKY_BOT : '#152c61',
               lipCol: '#0b1636',
-              lipH: 3 * k,
-              borderW: 2.6 * k,
-              radius: 7 * k,
+              lipH: 5,
+              borderW: 3.8,
+              radius: 10,
               glowCol: sel ? '#ffe938' : undefined,
-              glowW: 4 * k,
             });
-            drawBrawlIcon(ctx, WEAPON_ICON_MAP[wid], x0 + cellW * 0.5, y0 + 36 * k, 52 * k);
-            drawBrawlText(ctx, WEAPON_TEXT[wid].name, x0 + cellW * 0.5, y0 + 68 * k, {
-              size: Math.round(12 * k),
+            drawBrawlIcon(ctx, WEAPON_ICON_MAP[wid], x0 + cellW * 0.5, y0 + 50, 76);
+            drawBrawlText(ctx, WEAPON_TEXT[wid].name, x0 + cellW * 0.5, y0 + 98, {
+              size: 18,
               color: '#ffffff',
-              maxWidth: cellW - 8 * k,
+              maxWidth: cellW - 12,
             });
-            drawBrawlText(ctx, inf ? '∞' : `×${Math.max(0, left)}`, x0 + cellW - 14 * k, y0 + 16 * k, {
-              size: Math.round(12.5 * k),
+            drawBrawlText(ctx, inf ? '∞' : `×${Math.max(0, left)}`, x0 + cellW - 18, y0 + 22, {
+              size: 19,
               color: '#ffe94a',
             });
           }
@@ -847,163 +846,151 @@ export class WormHud {
         L,
         this.stickHome.x,
         this.stickHome.y,
-        Math.round(124 * k),
-        Math.round(124 * k),
+        Math.round(176 * u),
+        Math.round(176 * u),
         `stk|${Math.round(sx * 10)}|${Math.round(sy * 10)}`,
         (ctx, w, h) => {
           ctx.beginPath();
-          ctx.arc(w * 0.5, h * 0.5, 46 * k, 0, Math.PI * 2);
+          ctx.arc(w * 0.5, h * 0.5, 64 * u, 0, Math.PI * 2);
           ctx.fillStyle = 'rgba(14, 22, 48, 0.72)';
           ctx.fill();
-          ctx.lineWidth = 3.5 * k;
+          ctx.lineWidth = 4.5 * u;
           ctx.strokeStyle = BS_INK;
           ctx.stroke();
 
           ctx.beginPath();
-          ctx.arc(w * 0.5 + sx * 20 * k, h * 0.5 + sy * 20 * k, 22 * k, 0, Math.PI * 2);
+          ctx.arc(w * 0.5 + sx * 28 * u, h * 0.5 + sy * 28 * u, 30 * u, 0, Math.PI * 2);
           ctx.fillStyle = BS_YELLOW_TOP;
           ctx.fill();
-          ctx.lineWidth = 3.2 * k;
+          ctx.lineWidth = 4.0 * u;
           ctx.strokeStyle = BS_INK;
           ctx.stroke();
         },
       );
-      this.qJumpBtn.update(
+      this.qJumpBtn.place(L, vp, 210, 910, 124, 70, 0, 1, 'wJump', ctx => {
+        drawSkewPanel(ctx, 6, 5, 112, 54, {
+          topCol: BS_GREEN_TOP,
+          botCol: BS_GREEN_BOT,
+          lipCol: BS_GREEN_LIP,
+          lipH: 6,
+          borderW: 4,
+          radius: 10,
+        });
+        drawBrawlText(ctx, '前跳', 62, 32, { size: 22 });
+      });
+      this.qFlipBtn.place(L, vp, 210, 830, 124, 70, 0, 1, 'wFlip', ctx => {
+        drawSkewPanel(ctx, 6, 5, 112, 54, {
+          topCol: BS_SKY_TOP,
+          botCol: BS_SKY_BOT,
+          lipCol: BS_SKY_LIP,
+          lipH: 6,
+          borderW: 4,
+          radius: 10,
+        });
+        drawBrawlText(ctx, '后空翻', 62, 32, { size: 21 });
+      });
+      this.qFireBtn.place(
         L,
-        this.stickHome.x + Math.round(108 * k),
-        this.stickHome.y + Math.round(18 * k),
-        Math.round(86 * k),
-        Math.round(50 * k),
-        'wJump',
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 5 * k, 4 * k, w - 10 * k, h - 11 * k, {
-            topCol: BS_GREEN_TOP,
-            botCol: BS_GREEN_BOT,
-            lipCol: BS_GREEN_LIP,
-            lipH: 4 * k,
-            borderW: 3 * k,
-            radius: 8 * k,
-          });
-          drawBrawlText(ctx, '前跳', w * 0.5, h * 0.44, { size: Math.round(16 * k) });
-        },
-      );
-      this.qFlipBtn.update(
-        L,
-        this.stickHome.x + Math.round(108 * k),
-        this.stickHome.y - Math.round(38 * k),
-        Math.round(86 * k),
-        Math.round(50 * k),
-        'wFlip',
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 5 * k, 4 * k, w - 10 * k, h - 11 * k, {
-            topCol: BS_SKY_TOP,
-            botCol: BS_SKY_BOT,
-            lipCol: BS_SKY_LIP,
-            lipH: 4 * k,
-            borderW: 3 * k,
-            radius: 8 * k,
-          });
-          drawBrawlText(ctx, '后空翻', w * 0.5, h * 0.44, { size: Math.round(15 * k) });
-        },
-      );
-      this.qFireBtn.update(
-        L,
-        Math.round(this.W - 82 * k),
-        Math.round(pillY - 56 * k),
-        Math.round(128 * k),
-        Math.round(58 * k),
+        vp,
+        1320,
+        596,
+        196,
+        80,
+        1,
+        1,
         `wFire|${sim.charging ? Math.round(sim.charge * 20) : 0}`,
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
+        ctx => {
+          drawSkewPanel(ctx, 8, 6, 180, 62, {
             topCol: BS_YELLOW_TOP,
             botCol: BS_YELLOW_BOT,
             lipCol: BS_YELLOW_LIP,
-            lipH: 5 * k,
-            borderW: 3.4 * k,
-            radius: 9 * k,
+            lipH: 7,
+            borderW: 4.5,
+            radius: 10,
           });
-          drawBrawlText(ctx, sim.charging ? `${Math.round(sim.charge * 100)}%` : '蓄力开火', w * 0.5, h * 0.45, {
-            size: Math.round(18 * k),
+          drawBrawlText(ctx, sim.charging ? `${Math.round(sim.charge * 100)}%` : '蓄力开火', 98, 37, {
+            size: 26,
           });
         },
       );
     } else if (!this.overviewOn && sim.moveStyle === 'sling') {
       const leapArmed = sim.slingLeapArmed && sim.slingLeapsLeft > 0;
-      this.qJumpBtn.update(
-        L,
-        Math.round(82 * k),
-        Math.round(this.H - 46 * k),
-        Math.round(132 * k),
-        Math.round(54 * k),
-        `sLeap|${leapArmed}|${sim.slingLeapsLeft}`,
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
-            topCol: leapArmed ? BS_GREEN_TOP : BS_SKY_TOP,
-            botCol: leapArmed ? BS_GREEN_BOT : BS_SKY_BOT,
-            lipCol: leapArmed ? BS_GREEN_LIP : BS_SKY_LIP,
-            lipH: 5 * k,
-            borderW: 3.2 * k,
-            radius: 8 * k,
-          });
-          drawBrawlText(
-            ctx,
-            sim.slingLeapsLeft <= 0 ? '飞跃已用' : leapArmed ? '飞跃瞄准中' : '切换飞跃',
-            w * 0.5,
-            h * 0.45,
-            { size: Math.round(16 * k) },
-          );
-        },
-      );
+      this.qJumpBtn.place(L, vp, 24, 928, 188, 76, 0, 1, `sLeap|${leapArmed}|${sim.slingLeapsLeft}`, ctx => {
+        drawSkewPanel(ctx, 8, 6, 172, 58, {
+          topCol: leapArmed ? BS_GREEN_TOP : BS_SKY_TOP,
+          botCol: leapArmed ? BS_GREEN_BOT : BS_SKY_BOT,
+          lipCol: leapArmed ? BS_GREEN_LIP : BS_SKY_LIP,
+          lipH: 6,
+          borderW: 4.2,
+          radius: 10,
+        });
+        drawBrawlText(
+          ctx,
+          sim.slingLeapsLeft <= 0 ? '飞跃已用' : leapArmed ? '飞跃瞄准中' : '切换飞跃',
+          94,
+          35,
+          { size: 23 },
+        );
+      });
     }
 
-    // 5. 拉弓实时【仰角 42° · 力度 78%】亮黄描边读数牌（对应 B5 发射台旁读数签！）
+    // 5. 拉弓实时【仰角 42° · 力度 78%】金黄外边读数签 (B5 原画实测 w=286, h=48)
     if (ctrl.sling?.active) {
       const aw = sim.activeWorm;
       const anchor = aw
         ? worldToUi(V3(aw.x + aw.facing * 1.35, aw.y + 0.55, 0))
         : { x: ctrl.sling.startX, y: ctrl.sling.startY - 36, z: 0 };
-      const sx = Math.max(118 * k, Math.min(this.W - 118 * k, anchor.z < 1 ? anchor.x : ctrl.sling.startX));
-      const sy = Math.max(84 * k, Math.min(this.H - 165 * k, anchor.z < 1 ? anchor.y : ctrl.sling.startY - 36));
+      const sx = Math.max(160 * u, Math.min(vp.w - 160 * u, anchor.z < 1 ? anchor.x : ctrl.sling.startX));
+      const sy = Math.max(116 * u, Math.min(vp.h - 220 * u, anchor.z < 1 ? anchor.y : ctrl.sling.startY - 36));
       const tagTxt = ctrl.sling.cancel
         ? '松手取消发射'
         : `${ctrl.sling.fine ? '微调 · ' : ''}仰角 ${ctrl.sling.angleDeg}° · 力度 ${ctrl.sling.powerPct}%`;
 
+      const dw = 304;
+      const dh = 56;
       this.qSlingTag.update(
         L,
         sx,
         sy,
-        Math.round(218 * k),
-        Math.round(42 * k),
-        `slg|${tagTxt}|${ctrl.sling.cancel}`,
+        Math.round(dw * u),
+        Math.round(dh * u),
+        `slgB5|${tagTxt}|${ctrl.sling.cancel}`,
         (ctx, w, h) => {
-          drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 10 * k, {
-            skew: -0.12,
-            topCol: ctrl.sling?.cancel ? BS_RED_TOP : '#1f2b4d',
-            botCol: ctrl.sling?.cancel ? BS_RED_BOT : '#0e152b',
-            lipCol: '#060a17',
-            lipH: 3 * k,
-            borderW: 2.8 * k,
+          ctx.save();
+          ctx.scale(w / dw, h / dh);
+          drawSkewPanel(ctx, 8, 6, dw - 16, dh - 14, {
+            skew: -0.16,
+            topCol: ctrl.sling?.cancel ? BS_RED_TOP : '#1a2647',
+            botCol: ctrl.sling?.cancel ? BS_RED_BOT : '#0b1126',
+            lipCol: '#050814',
+            lipH: 4,
+            borderW: 4.0,
             borderCol: ctrl.sling?.cancel ? BS_INK : '#ffe438',
-            radius: 7 * k,
+            radius: 9,
+            chisel: false,
           });
-          drawBrawlText(ctx, tagTxt, w * 0.5, h * 0.46, {
-            size: Math.round(15.5 * k),
+          drawBrawlText(ctx, tagTxt, dw * 0.5, dh * 0.46, {
+            size: 23,
             color: ctrl.sling?.cancel ? '#ffffff' : '#ffe94a',
+            strokeW: 6,
           });
+          ctx.restore();
         },
       );
     }
 
-    // 6. 世界角色头顶高对比荒野分段血条（1:1 对应 B5 角色头顶！）
-    this.drawWormBrawlBars(sim, k);
+    // 6. 世界角色头顶高对比荒野分段血条 + 黑底白边数字胶囊（1:1 复刻 B5！）
+    this.drawWormBrawlBars(sim, u);
   }
 
-  private drawWormBrawlBars(sim: Sim, k: number): void {
+  private drawWormBrawlBars(sim: Sim, u: number): void {
     const L = this.L;
     const placed: Array<{ x: number; y: number }> = [];
     const barScale = this.overviewOn ? 0.78 : 1.0;
-    const wBox = Math.round(148 * k * barScale);
-    const hBox = Math.round(52 * k * barScale);
+    const dw = 224;
+    const dh = 74;
+    const wBox = Math.round(dw * u * barScale);
+    const hBox = Math.round(dh * u * barScale);
     const isSmash = sim.isRoastMode();
 
     for (let i = 0; i < MAX_WORMS_UI; i++) {
@@ -1014,10 +1001,10 @@ export class WormHud {
       const bSc = w.bodyScale || 1;
       const headY = w.y + (w.bird === 'goose' ? 1.72 : 1.38) * bSc;
       const p = worldToUi(V3(w.x, headY, 0));
-      if (p.z >= 1 || p.x < -20 || p.x > this.W + 20 || p.y < -20 || p.y > this.H + 20) continue;
+      if (p.z >= 1 || p.x < -20 || p.x > this.vp.w + 20 || p.y < -20 || p.y > this.vp.h + 20) continue;
 
-      const px = Math.max(wBox * 0.52, Math.min(this.W - wBox * 0.52, p.x));
-      let py = Math.max(82 * k, Math.min(this.H - 64 * k, p.y));
+      const px = Math.max(wBox * 0.52, Math.min(this.vp.w - wBox * 0.52, p.x));
+      let py = Math.max(110 * u, Math.min(this.vp.h - 90 * u, p.y));
 
       for (const prev of placed) {
         if (Math.abs(px - prev.x) < wBox * 0.76 && Math.abs(py - prev.y) < hBox * 0.82) {
@@ -1037,44 +1024,54 @@ export class WormHud {
         py,
         wBox,
         hBox,
-        `wb|${w.name}|${w.team}|${w.isBoss}|${isAct}|${isSmash}|${hpInt}`,
+        `wbB5|${w.name}|${w.team}|${w.isBoss}|${isAct}|${isSmash}|${hpInt}`,
         (ctx, cw, ch) => {
-          const s = barScale;
+          ctx.save();
+          ctx.scale(cw / dw, ch / dh);
           if (w.isBoss) {
-            drawBrawlIcon(ctx, 'crown', cw * 0.16, 15 * k * s, 24 * k * s);
+            drawBrawlIcon(ctx, 'crown', 26, 22, 38);
           }
-          drawBrawlText(ctx, w.name, cw * (w.isBoss ? 0.56 : 0.50), 15 * k * s, {
-            size: Math.round(14.5 * k * s),
+          drawBrawlText(ctx, w.name, w.isBoss ? 126 : 112, 22, {
+            size: 22,
             color: isAct ? '#ffe94a' : '#ffffff',
-            maxWidth: cw - 20 * k * s,
+            strokeW: 6,
+            maxWidth: 184,
           });
 
-          const bx = 10 * k * s;
-          const by = 27 * k * s;
-          const bw = cw - 20 * k * s;
-          const bh = 18 * k * s;
-          const fTop = isSmash ? '#ff9d2e' : w.team === 0 ? '#57f55e' : '#ff5e4d';
-          const fBot = isSmash ? '#d9480f' : w.team === 0 ? '#1cc432' : '#c92020';
-          drawBrawlProgressBar(ctx, bx, by, bw, bh, hpRatio, fTop, fBot, -0.1);
+          // 外层纯白镶边荒野血条框 (B5 原画细节!)
+          drawSkewPanel(ctx, 12, 40, 200, 26, {
+            skew: -0.14,
+            topCol: '#0a0f1f',
+            botCol: '#070a16',
+            lipH: 0,
+            borderW: 3.5,
+            borderCol: '#ffffff',
+            radius: 7,
+            chisel: false,
+            shadowAlpha: 0.25,
+          });
+
+          const fTop = isSmash ? '#ff9d2e' : w.team === 0 ? '#65fa5c' : '#65fa5c';
+          const fBot = isSmash ? '#d9480f' : w.team === 0 ? '#1dc432' : '#1dc432';
+          drawBrawlProgressBar(ctx, 16, 43, 142, 20, hpRatio, fTop, fBot, -0.14);
 
           // 血条格线
-          ctx.save();
-          ctx.strokeStyle = 'rgba(9, 14, 28, 0.45)';
-          ctx.lineWidth = 1.4 * k * s;
+          ctx.strokeStyle = 'rgba(8, 12, 24, 0.55)';
+          ctx.lineWidth = 2.2;
           for (let seg = 1; seg < 4; seg++) {
-            const lx = bx + (bw - 34 * k * s) * (seg / 4);
+            const lx = 16 + 142 * (seg / 4);
             ctx.beginPath();
-            ctx.moveTo(lx, by + 2);
-            ctx.lineTo(lx - 2, by + bh - 2);
+            ctx.moveTo(lx + 1, 45);
+            ctx.lineTo(lx - 2, 61);
             ctx.stroke();
           }
-          ctx.restore();
 
-          drawBrawlText(ctx, isSmash ? `${hpInt}%` : `${hpInt}`, bx + bw - 6 * k * s, by + bh * 0.52, {
-            size: Math.round(13 * k * s),
-            align: 'right',
+          drawBrawlText(ctx, isSmash ? `${hpInt}%` : `${hpInt}`, 184, 53, {
+            size: 19,
             color: '#ffffff',
+            strokeW: 5,
           });
+          ctx.restore();
         },
       );
     }

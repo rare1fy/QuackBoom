@@ -1,11 +1,6 @@
-// 《嘎嘎乱炸》A1 荒野乱斗（Brawl Stars）斜切街机风主界面与四大核心元系统面板（WormLobby）
-// 严格对齐选定的 A1 实机效果图与 B1-B4 系统界面稿：
-// - A1 主界面：左上钴蓝斜切荣誉征程条（含队长头像与下一档预览）、右上深海蓝货币胶囊与图鉴入口（留出小游戏右上胶囊安全区）、
-//   左侧三枚电光紫斜切功能钮（英雄/乱斗战令/爆裂宝箱 + 绿/红角标）、底部展台英雄铭牌与左右切换箭头、右下湖蓝选关贴 + 巨型亮黄【对战出击！】
-// - B1 英雄小队养成与星徽觉醒页（左 38% 360° 实时 3D 体素展台 + 右 62% 属性星徽档案与 2×3 稀有度体素肖像卡）
-// - B2 三大赛事与章节选关页（三列并排荒野斜切赛事大卡，内嵌 Codex 定制立绘插画、子关卡切换与摇词条）
-// - B3 乱斗战令轨道与 2×2 每日悬赏任务页
-// - B4 三连点品阶跃迁开箱演出页（配合 PlazaStage 中央紫金 3D 宝箱爆开与新英雄跃出）
+// 《嘎嘎乱炸》A1 荒野乱斗（Brawl Stars）1536×1024 像素级对位主界面与 B1-B4 子系统（WormLobby）
+// 第一阶段：全部控件尺寸、斜率、破框叠压、四切面斜接高光、紧字距立体挤出字严格对齐 1536×1024 原画量尺；
+// 第二阶段：通过 UiViewport 9 锚点（ax, ay）自适应 16:9 / 20:9 等多比例屏幕并保留右上角微信胶囊安全区。
 import {
   BOSS_STAGE_IDS,
   CAMPAIGN_STAGES,
@@ -63,15 +58,21 @@ import {
   BS_YELLOW_LIP,
   BS_YELLOW_TOP,
   BrawlQuad,
+  WEAPON_ICON_MAP,
   drawBrawlBanner,
+  drawBrawlFx,
   drawBrawlIcon,
   drawBrawlProgressBar,
   drawBrawlText,
+  drawCircleCountBadge,
   drawHeroAvatarCard,
+  drawHeroPortrait,
   drawSkewBadge,
   drawSkewPanel,
+  makeUiViewport,
   traceSkewRoundedRect,
   type BrawlIconId,
+  type UiViewport,
 } from './brawlUiKit';
 import type { PlazaFocusMode } from './plaza3d';
 
@@ -97,12 +98,12 @@ export interface LobbyActions {
   onPullSlot?: (rolled: MutatorId[]) => void;
 }
 
-const RARITY_PALETTE: Record<string, { top: string; bot: string; lip: string }> = {
-  starter: { top: '#3398ff', bot: '#155fd6', lip: '#0a3685' },
-  rare: { top: '#43e856', bot: '#18a82e', lip: '#0b6119' },
-  super_rare: { top: '#2cd9ff', bot: '#0c88d9', lip: '#074d82' },
-  epic: { top: '#b84dff', bot: '#7519d6', lip: '#440a85' },
-  legendary: { top: '#ffd836', bot: '#e08d0b', lip: '#8a4f00' },
+const RARITY_PALETTE: Record<string, { top: string; bot: string; lip: string; stars: number }> = {
+  starter: { top: '#3aa0ff', bot: '#155cd6', lip: '#093482', stars: 1 },
+  rare: { top: '#47ed58', bot: '#16a62c', lip: '#0a5e18', stars: 2 },
+  super_rare: { top: '#33dcff', bot: '#0c84d9', lip: '#064a80', stars: 2 },
+  epic: { top: '#be4dff', bot: '#7517db', lip: '#410982', stars: 3 },
+  legendary: { top: '#ffe038', bot: '#df8a08', lip: '#854b00', stars: 5 },
 };
 
 const QUEST_ICONS: BrawlIconId[] = ['crest_goose', 'w_bazooka', 'trophy', 'w_banana'];
@@ -112,9 +113,7 @@ export class WormLobby {
   inspectHeroId: HeroId = 'snowball';
   rolledMutators: MutatorId[] = ['twin', 'roast', 'swap'];
 
-  private W = 1280;
-  private H = 720;
-  private k = 1;
+  private vp: UiViewport = makeUiViewport(1536, 1024);
   private actions: LobbyActions;
 
   // 共享顶栏与导航组件
@@ -148,9 +147,12 @@ export class WormLobby {
 
   // B3 战令与悬赏页组件
   private qPassTrack: BrawlQuad;
+  private qQuestHead: BrawlQuad;
   private qQuests: BrawlQuad[] = [];
 
   // B4 爆裂开箱演出页组件
+  private qChestConfettiL: BrawlQuad;
+  private qChestConfettiR: BrawlQuad;
   private qChestRibbon: BrawlQuad;
   private qChestHeroCard: BrawlQuad;
   private qChestLootStack: BrawlQuad;
@@ -214,17 +216,18 @@ export class WormLobby {
     this.qEvStart = new BrawlQuad(host, 26);
 
     this.qPassTrack = new BrawlQuad(host, 24);
+    this.qQuestHead = new BrawlQuad(host, 25);
     for (let i = 0; i < QUEST_DEFS.length; i++) {
       this.qQuests.push(new BrawlQuad(host, 25));
     }
 
+    this.qChestConfettiL = new BrawlQuad(host, 23);
+    this.qChestConfettiR = new BrawlQuad(host, 23);
     this.qChestRibbon = new BrawlQuad(host, 26);
     this.qChestHeroCard = new BrawlQuad(host, 26);
     this.qChestLootStack = new BrawlQuad(host, 26);
     this.qChestClaimBtn = new BrawlQuad(host, 27);
     this.qChestAgainBtn = new BrawlQuad(host, 27);
-
-    this.layout(this.W, this.H);
   }
 
   get plazaFocus(): PlazaFocusMode {
@@ -259,7 +262,10 @@ export class WormLobby {
       ...this.qEvCols,
       this.qEvStart,
       this.qPassTrack,
+      this.qQuestHead,
       ...this.qQuests,
+      this.qChestConfettiL,
+      this.qChestConfettiR,
       this.qChestRibbon,
       this.qChestHeroCard,
       this.qChestLootStack,
@@ -292,9 +298,7 @@ export class WormLobby {
   }
 
   layout(w: number, h: number): void {
-    this.W = Math.max(320, w);
-    this.H = Math.max(240, h);
-    this.k = Math.max(0.54, Math.min(1.06, Math.min(this.H / 700, this.W / 1260)));
+    this.vp = makeUiViewport(w, h);
   }
 
   // ================================================================ 指针事件处理
@@ -325,7 +329,6 @@ export class WormLobby {
 
     if (type !== 'down') return false;
 
-    // ---------------- 1. A1 主界面（home）交互 ----------------
     if (this.mode === 'home') {
       if (this.qJourney.hit(x, y)) {
         if (nextClaimableJourney(save)) {
@@ -383,7 +386,6 @@ export class WormLobby {
         return true;
       }
 
-      // 中央广场拖拽 360° 旋转队长 / 轻点欢呼跳跃
       this.draggingHero = true;
       this.dragPid = id;
       this.dragStartX = x;
@@ -393,7 +395,6 @@ export class WormLobby {
       return true;
     }
 
-    // ---------------- 2. B1 英雄小队与觉醒页（brawlers）交互 ----------------
     if (this.mode === 'brawlers') {
       if (this.qBrBack.hit(x, y) || this.qTopBack.hit(x, y)) {
         this.backSp.kick(12);
@@ -422,7 +423,7 @@ export class WormLobby {
         this.actions.onUpgradeOrUnlockHero?.(this.inspectHeroId);
         return true;
       }
-      if (x < this.W * 0.42) {
+      if (x < this.vp.w * 0.40) {
         this.draggingHero = true;
         this.dragPid = id;
         this.dragStartX = x;
@@ -433,7 +434,6 @@ export class WormLobby {
       return true;
     }
 
-    // ---------------- 3. B2 三大赛事与选关页（events）交互 ----------------
     if (this.mode === 'events') {
       if (this.qTopBack.hit(x, y)) {
         this.backSp.kick(12);
@@ -470,7 +470,6 @@ export class WormLobby {
       return true;
     }
 
-    // ---------------- 4. B3 乱斗战令与悬赏任务页（quests）交互 ----------------
     if (this.mode === 'quests') {
       if (this.qTopBack.hit(x, y)) {
         this.backSp.kick(12);
@@ -499,7 +498,6 @@ export class WormLobby {
       return true;
     }
 
-    // ---------------- 5. B4 三连点爆裂开箱页（chest）交互 ----------------
     if (this.mode === 'chest') {
       if (this.qTopBack.hit(x, y) || this.qChestClaimBtn.hit(x, y)) {
         this.chestClaimSp.kick(12);
@@ -544,7 +542,7 @@ export class WormLobby {
     this.actions.onSelectBossStage?.(next);
   }
 
-  // ================================================================ 逐帧绘制（纹理脏缓存，稳帧 0 重绘开销）
+  // ================================================================ 逐帧绘制（全部基于 1536×1024 原画量尺 + 9 锚点自适应）
 
   draw(
     save: SaveData,
@@ -560,134 +558,148 @@ export class WormLobby {
     if (this.mode === 'hidden') return;
     this.hideAllQuads();
 
-    const k = this.k;
-    const topY = Math.round(44 * k);
-    // 右上角预留微信小游戏胶囊安全区
-    const rightSafe = Math.round(92 * k);
-
     if (this.mode === 'home') {
-      this.drawHomeA1(save, dt, time, k, topY, rightSafe);
+      this.drawHomeA1(save, dt, time);
     } else if (this.mode === 'brawlers') {
-      this.drawBrawlersB1(save, dt, k, topY, rightSafe);
+      this.drawBrawlersB1(save, dt);
     } else if (this.mode === 'events') {
-      this.drawEventsB2(save, dt, k, topY, rightSafe);
+      this.drawEventsB2(save, dt);
     } else if (this.mode === 'quests') {
-      this.drawQuestsB3(save, dt, k, topY, rightSafe);
+      this.drawQuestsB3(save, dt);
     } else if (this.mode === 'chest') {
-      this.drawChestB4(save, dt, chestState, k, topY);
+      this.drawChestB4(save, dt, chestState);
     }
   }
 
-  // ---------------------------------------------------------------- A1 主界面（1:1 复刻 A1_主界面_荒野乱斗斜切街机风）
-  private drawHomeA1(
-    save: SaveData,
-    dt: number,
-    time: number,
-    k: number,
-    topY: number,
-    rightSafe: number,
-  ): void {
+  // ================================================================ A1 主界面（1536×1024 1:1 像素量尺还原）
+  private drawHomeA1(save: SaveData, dt: number, time: number): void {
     const L = this.L;
+    const vp = this.vp;
 
-    // 1. 左上角：荒野乱斗钴蓝斜切【荣誉征程 + 指挥官头像 + 下一档预览】
-    const jW = Math.round(432 * k);
-    const jH = Math.round(86 * k);
-    const jX = Math.round(18 * k + jW * 0.5);
-    const jY = Math.round(12 * k + jH * 0.5);
+    // 1. 左上角：钴蓝四切面斜切【荣誉征程条】
+    // A1 原画实测包围盒: x=13..664 (w=651), y=18..158 (h=140)，留少许内边距容纳破框头像与阴影
     const claimJ = nextClaimableJourney(save);
     const nextJ = claimJ ?? nextUpcomingJourney(save);
-    const jRatio = Math.max(0.08, Math.min(1, save.trophies / Math.max(1, nextJ.trophies)));
+    const jRatio = Math.max(0.12, Math.min(1, save.trophies / Math.max(1, nextJ.trophies)));
 
-    this.qJourney.update(
+    this.qJourney.place(
       L,
-      jX,
-      jY,
-      jW,
-      jH,
-      `j|${save.captainId}|${save.trophies}|${nextJ.id}|${!!claimJ}`,
-      (ctx, w, h) => {
-        const pad = 6 * k;
-        drawSkewPanel(ctx, pad + 8 * k, pad, w - pad * 2 - 14 * k, h - pad * 2 - 6 * k, {
+      vp,
+      4,
+      8,
+      674,
+      166,
+      0,
+      0,
+      `jA1|${save.captainId}|${save.trophies}|${nextJ.id}|${!!claimJ}`,
+      ctx => {
+        // 钴蓝四切面主体长条 (x=18..658, y=18..148)
+        drawSkewPanel(ctx, 20, 18, 636, 118, {
+          skew: -0.22,
           topCol: BS_BLUE_TOP,
           botCol: BS_BLUE_BOT,
           lipCol: BS_BLUE_LIP,
-          lipH: 6 * k,
-          borderW: 3.8 * k,
-          radius: 10 * k,
+          lipH: 12,
+          borderW: 5.5,
+          radius: 11,
+          bevel: 9,
           glowCol: claimJ ? '#ffe938' : undefined,
         });
 
-        // 左侧指挥官体素鸭方形头像框
-        const avS = Math.round(64 * k);
-        drawHeroAvatarCard(ctx, save.captainId, pad + 18 * k, (h - avS) * 0.5 - 3 * k, avS, avS, {
-          topCol: '#59d4ff',
-          botCol: '#1b75e0',
-          lipCol: '#0c3b82',
-          lipH: 4 * k,
-          borderW: 3.2 * k,
-          radius: 7 * k,
-          skew: -0.08,
+        // 左侧纯白内框方形指挥官体素鸭头像（微破上框 y=12..138）
+        drawHeroAvatarCard(ctx, save.captainId, 34, 13, 132, 118, {
+          topCol: '#7be0ff',
+          botCol: '#2482eb',
+          lipCol: '#0d4394',
+          lipH: 6,
+          borderW: 5.0,
+          radius: 8,
+          skew: -0.18,
+          whiteRim: 5.0,
+          portraitScale: 1.06,
+          portraitOffsetY: 5,
         });
 
-        // 中段：雪球指挥官 + 金奖杯 + 奖杯数 + 青色高亮进度条
-        const midX = pad + 94 * k;
-        drawBrawlText(ctx, '雪球指挥官', midX, 24 * k, {
-          size: Math.round(19 * k),
+        // 中段：雪球指挥官 + 金奖杯 + 1,280 + 青色凹槽亮光进度条
+        const midX = 192;
+        drawBrawlText(ctx, '雪球指挥官', midX, 46, {
+          size: 31,
           align: 'left',
           color: '#ffffff',
+          strokeW: 8,
+          shadowY: 3.5,
         });
-        drawBrawlIcon(ctx, 'trophy', midX + 16 * k, 50 * k, 32 * k);
-        drawBrawlText(ctx, save.trophies.toLocaleString(), midX + 36 * k, 51 * k, {
-          size: Math.round(24 * k),
+        drawBrawlIcon(ctx, 'trophy', midX + 24, 92, 54);
+        drawBrawlText(ctx, save.trophies.toLocaleString(), midX + 56, 92, {
+          size: 40,
           align: 'left',
-          color: '#ffe94a',
-          botColor: '#ffaa12',
+          color: '#fff15c',
+          botColor: '#ffa208',
+          strokeW: 9.5,
+          shadowY: 4,
         });
-        drawBrawlProgressBar(ctx, midX, 66 * k, 148 * k, 11 * k, jRatio, '#47f6ff', '#0da8f0');
+        drawBrawlProgressBar(ctx, midX - 6, 118, 224, 19, jRatio, '#63fbff', '#0ba8eb', -0.22);
 
-        // 分隔斜线
+        // 斜向内凹分隔槽线
         ctx.save();
-        ctx.strokeStyle = 'rgba(9, 14, 30, 0.55)';
-        ctx.lineWidth = 2.5 * k;
+        ctx.strokeStyle = 'rgba(6, 11, 28, 0.72)';
+        ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.moveTo(w - 156 * k, 14 * k);
-        ctx.lineTo(w - 166 * k, h - 18 * k);
+        ctx.moveTo(442, 30);
+        ctx.lineTo(418, 134);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(130, 195, 255, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(445, 30);
+        ctx.lineTo(421, 134);
         ctx.stroke();
         ctx.restore();
 
-        // 右段：下一档奖励预览
-        const rx = w - 152 * k;
-        drawBrawlText(ctx, claimJ ? '可领取！' : '下一档:', rx, 28 * k, {
-          size: Math.round(14 * k),
+        // 右段：下一档奖励文字 + 破出上边框的英雄半身像！
+        const rx = 450;
+        drawBrawlText(ctx, claimJ ? '可领取!' : '下一档:', rx, 60, {
+          size: 24,
           align: 'left',
-          color: claimJ ? '#65ff7a' : '#d6e8ff',
+          color: claimJ ? '#7dff8b' : '#ffffff',
+          strokeW: 6.5,
         });
+        const previewHero: HeroId = nextJ.heroId ?? 'chonker';
         const shortTitle = nextJ.heroId ? HERO_SPECS[nextJ.heroId].name : nextJ.title.replace(/\s+/g, '');
-        drawBrawlText(ctx, shortTitle, rx, 52 * k, {
-          size: Math.round(17 * k),
+        drawBrawlText(ctx, shortTitle, rx - 4, 100, {
+          size: 27,
           align: 'left',
-          color: '#ffe548',
-          maxWidth: 82 * k,
+          color: '#ffe83d',
+          botColor: '#ffa00a',
+          maxWidth: 112,
+          strokeW: 7,
         });
-        if (nextJ.heroId) {
-          drawHeroAvatarCard(ctx, nextJ.heroId, w - 66 * k, 15 * k, 46 * k, 50 * k, {
-            topCol: '#3ca8ff',
-            botCol: '#1754b8',
-            lipH: 3 * k,
-            borderW: 2.6 * k,
-            radius: 6 * k,
-          });
+
+        // 破框半身肖像（头顶帽子冲出 y=18 蓝条上沿，底部齐平蓝条内框！）
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(520, 0, 148, 135);
+        ctx.clip();
+        if (nextJ.heroId || save.trophies < 500) {
+          drawHeroPortrait(ctx, previewHero, 594, 78, 118);
         } else {
           const rIcon: BrawlIconId = nextJ.chests ? 'star_chest' : nextJ.gems ? 'gem' : 'coin';
-          drawBrawlIcon(ctx, rIcon, w - 42 * k, 42 * k, 44 * k);
+          drawBrawlIcon(ctx, rIcon, 596, 80, 86);
         }
+        ctx.restore();
       },
+      { hitRect: [16, 14, 644, 144] },
     );
 
-    // 2. 右上角：金币胶囊 + 宝石胶囊 + 蓝底【图鉴】按钮
-    this.drawTopCurrencies(save, k, topY, rightSafe, true);
+    // 2. 右上角：紧凑深蓝货币胶囊（大金币/绿宝石左破框 + 「金币/宝石」骑跨上黑边）+ 钴蓝【图鉴】钮
+    // A1 原画实测: coin_pill x=804..954 y=39..92; gem_pill x=968..1104 y=38..92; gallery x=1117..1245 y=37..95
+    this.drawTopCurrenciesA1(save, true, 800, 28, 1, 0);
 
-    // 3. 左侧竖排 3 枚电光紫斜切大按钮（英雄 / 乱斗战令 / 爆裂宝箱）
+    // 3. 左侧三枚电光紫四切面大按钮（英雄 / 乱斗战令 / 爆裂宝箱 + 破框角标）
+    // A1 原画实测:
+    // side_0_hero:  x=3..294, y=287..442
+    // side_1_pass:  x=4..302, y=443..600
+    // side_2_chest: x=0..316, y=601..775
     const unlockedCount = HERO_IDS.filter(id => save.heroes[id]?.unlocked).length;
     const anyHeroUp = hasAnyHeroUpgradeable(save);
     const claimableQuests =
@@ -695,446 +707,519 @@ export class WormLobby {
       (isPassChestClaimable(save) ? 1 : 0) +
       (claimJ ? 1 : 0);
 
-    const sideSpecs: Array<{
-      icon: BrawlIconId;
-      title: string;
-      sub?: string;
-      badge?: { txt: string; kind: 'green' | 'red' | 'gold' };
-    }> = [
-      {
-        icon: 'hero_tab',
-        title: '英雄',
-        sub: `(${unlockedCount}/${HERO_IDS.length})`,
-        badge: anyHeroUp ? { txt: '可升级', kind: 'green' } : undefined,
-      },
-      {
-        icon: 'pass_ticket',
-        title: '乱斗战令',
-        badge: claimableQuests > 0 ? { txt: `${claimableQuests}`, kind: 'red' } : undefined,
-      },
-      {
-        icon: 'star_chest',
-        title: '爆裂宝箱',
-        badge:
-          save.chests > 0
-            ? { txt: `免费×${save.chests}`, kind: 'green' }
-            : save.coins >= CHEST_COIN_COST
-              ? { txt: `${CHEST_COIN_COST}币`, kind: 'gold' }
-              : undefined,
-      },
-    ];
-
-    const sW = Math.round(196 * k);
-    const sH = Math.round(108 * k);
-    const sX = Math.round(16 * k + sW * 0.5);
-    const sBaseY = Math.round(this.H * 0.34);
-    const sGap = Math.round(126 * k);
-
-    for (let i = 0; i < 3; i++) {
-      const spVal = this.sideSp[i].step(0, dt);
-      const item = sideSpecs[i];
-      const cy = sBaseY + i * sGap;
-      this.qSides[i].update(
+    // [0] 英雄 (4/6) + 绿色斜切「可升级」骑跨右上边框
+    {
+      const sp0 = this.sideSp[0].step(0, dt);
+      this.qSides[0].place(
         L,
-        sX,
-        cy,
-        sW,
-        sH,
-        `side${i}|${item.title}|${item.sub ?? ''}|${item.badge?.txt ?? ''}`,
-        (ctx, w, h) => {
-          const bx = 10 * k;
-          const by = 16 * k;
-          const bw = w - 22 * k;
-          const bh = h - 24 * k;
-          drawSkewPanel(ctx, bx, by, bw, bh, {
+        vp,
+        0,
+        276,
+        308,
+        172,
+        0,
+        0.5,
+        `s0A1|${unlockedCount}|${anyHeroUp}`,
+        ctx => {
+          drawSkewPanel(ctx, 20, 32, 264, 118, {
+            skew: -0.22,
             topCol: BS_PURPLE_TOP,
             botCol: BS_PURPLE_BOT,
             lipCol: BS_PURPLE_LIP,
-            lipH: 7 * k,
-            borderW: 3.8 * k,
-            radius: 10 * k,
+            lipH: 11,
+            borderW: 5.5,
+            radius: 12,
+            bevel: 10,
           });
-          drawBrawlIcon(ctx, item.icon, bx + 44 * k, by + bh * 0.48, 72 * k);
-          if (item.sub) {
-            drawBrawlText(ctx, item.title, bx + bw * 0.66, by + bh * 0.38, {
-              size: Math.round(25 * k),
-              color: '#ffffff',
-            });
-            drawBrawlText(ctx, item.sub, bx + bw * 0.66, by + bh * 0.72, {
-              size: Math.round(18 * k),
-              color: '#e6dcff',
-            });
-          } else {
-            drawBrawlText(ctx, item.title, bx + bw * 0.65, by + bh * 0.52, {
-              size: Math.round(22 * k),
-              color: '#ffffff',
-            });
-          }
-
-          if (item.badge) {
-            const isRed = item.badge.kind === 'red';
-            const isGreen = item.badge.kind === 'green';
-            const bTop = isRed ? BS_RED_TOP : isGreen ? BS_GREEN_TOP : BS_YELLOW_TOP;
-            const bBot = isRed ? BS_RED_BOT : isGreen ? BS_GREEN_BOT : BS_YELLOW_BOT;
-            const bLip = isRed ? BS_RED_LIP : isGreen ? BS_GREEN_LIP : BS_YELLOW_LIP;
-            const badgeW = isRed ? 42 * k : 78 * k;
-            drawSkewBadge(
-              ctx,
-              item.badge.txt,
-              bx + bw - badgeW * 0.36,
-              by + 2 * k,
-              badgeW,
-              26 * k,
-              bTop,
-              bBot,
-              bLip,
-              Math.round((isRed ? 18 : 15) * k),
-            );
+          drawBrawlIcon(ctx, 'hero_tab', 84, 90, 114, -0.05);
+          drawBrawlText(ctx, '英雄', 202, 76, {
+            size: 40,
+            color: '#ffffff',
+            strokeW: 9.5,
+            shadowY: 4.5,
+          });
+          drawBrawlText(ctx, `(${unlockedCount}/${HERO_IDS.length})`, 196, 120, {
+            size: 28,
+            color: '#ffffff',
+            strokeW: 7.5,
+            shadowY: 3.5,
+          });
+          if (anyHeroUp) {
+            drawSkewBadge(ctx, '可升级', 214, 28, 124, 40, BS_GREEN_TOP, BS_GREEN_BOT, BS_GREEN_LIP, 24, -0.20);
           }
         },
-        {
-          scale: 1 - spVal * 0.04,
-          offsetY: spVal * 3 * k,
-        },
+        { scale: 1 - sp0 * 0.04, offsetY: sp0 * 4, hitRect: [12, 24, 280, 138] },
       );
     }
 
-    // 4. 中央展台下方英雄铭牌与左右蓝底切换箭头（严格贴合 A1 八角金盘底座！）
+    // [1] 乱斗战令 + 白环红底圆形数字角标骑跨右上角
+    {
+      const sp1 = this.sideSp[1].step(0, dt);
+      this.qSides[1].place(
+        L,
+        vp,
+        0,
+        438,
+        312,
+        168,
+        0,
+        0.5,
+        `s1A1|${claimableQuests}`,
+        ctx => {
+          drawSkewPanel(ctx, 20, 30, 270, 116, {
+            skew: -0.22,
+            topCol: BS_PURPLE_TOP,
+            botCol: BS_PURPLE_BOT,
+            lipCol: BS_PURPLE_LIP,
+            lipH: 11,
+            borderW: 5.5,
+            radius: 12,
+            bevel: 10,
+          });
+          drawBrawlIcon(ctx, 'pass_ticket', 82, 88, 114, -0.07);
+          drawBrawlText(ctx, '乱斗战令', 204, 90, {
+            size: 33,
+            color: '#ffffff',
+            strokeW: 8.5,
+            shadowY: 4,
+            maxWidth: 142,
+          });
+          if (claimableQuests > 0) {
+            drawCircleCountBadge(ctx, `${claimableQuests}`, 266, 28, 25);
+          }
+        },
+        { scale: 1 - sp1 * 0.04, offsetY: sp1 * 4, hitRect: [12, 24, 286, 136] },
+      );
+    }
+
+    // [2] 爆裂宝箱 + 绿色斜切「免费×1」骑跨右上边框
+    {
+      const sp2 = this.sideSp[2].step(0, dt);
+      const badgeTxt =
+        save.chests > 0 ? `免费×${save.chests}` : save.coins >= CHEST_COIN_COST ? `${CHEST_COIN_COST}币` : '';
+      const isFree = save.chests > 0;
+      this.qSides[2].place(
+        L,
+        vp,
+        0,
+        596,
+        326,
+        180,
+        0,
+        0.5,
+        `s2A1|${badgeTxt}|${isFree}`,
+        ctx => {
+          drawSkewPanel(ctx, 18, 34, 284, 120, {
+            skew: -0.22,
+            topCol: BS_PURPLE_TOP,
+            botCol: BS_PURPLE_BOT,
+            lipCol: BS_PURPLE_LIP,
+            lipH: 12,
+            borderW: 5.5,
+            radius: 12,
+            bevel: 10,
+          });
+          drawBrawlIcon(ctx, 'star_chest', 86, 94, 122, -0.04);
+          drawBrawlText(ctx, '爆裂宝箱', 214, 96, {
+            size: 34,
+            color: '#ffffff',
+            strokeW: 8.5,
+            shadowY: 4,
+            maxWidth: 148,
+          });
+          if (badgeTxt) {
+            drawSkewBadge(
+              ctx,
+              badgeTxt,
+              224,
+              30,
+              140,
+              40,
+              isFree ? BS_GREEN_TOP : BS_YELLOW_TOP,
+              isFree ? BS_GREEN_BOT : BS_YELLOW_BOT,
+              isFree ? BS_GREEN_LIP : BS_YELLOW_LIP,
+              24,
+              -0.20,
+            );
+          }
+        },
+        { scale: 1 - sp2 * 0.04, offsetY: sp2 * 4, hitRect: [10, 26, 300, 142] },
+      );
+    }
+
+    // 4. 中央展台下方暗钢金属铭牌（星星与 Lv.6 骑跨上边，天蓝四切面左右箭头叠压两端！）
+    // A1 原画实测: hero_prev x=504..580 y=712..780; hero_plate x=560..945 y=683..780; hero_next x=928..1000 y=712..780
     const capSpec = HERO_SPECS[save.captainId];
     const capProg = save.heroes[save.captainId];
     const evo = heroEvoStars(capProg.level);
-    const plateW = Math.round(310 * k);
-    const plateH = Math.round(66 * k);
-    const plateX = Math.round(this.W * 0.495);
-    const plateY = Math.round(this.H * 0.805);
 
-    this.qHeroPlate.update(
+    this.qHeroPlate.place(
       L,
-      plateX,
-      plateY,
-      plateW,
-      plateH,
-      `plate|${save.captainId}|${capProg.level}|${evo}`,
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 10 * k, 8 * k, w - 20 * k, h - 16 * k, {
-          topCol: '#243252',
-          botCol: '#10172b',
-          lipCol: '#070b16',
-          lipH: 5 * k,
-          borderW: 3.4 * k,
-          radius: 8 * k,
+      vp,
+      548,
+      668,
+      412,
+      118,
+      0.5,
+      1,
+      `plateA1|${save.captainId}|${capProg.level}|${evo}`,
+      ctx => {
+        drawSkewPanel(ctx, 20, 28, 372, 74, {
+          skew: 0,
+          topCol: '#384359',
+          botCol: '#181f2e',
+          lipCol: '#090d16',
+          lipH: 8,
+          borderW: 5.0,
+          radius: 9,
+          bevel: 6,
         });
-        // 顶部星徽数 + Lv 胶囊
-        const starStart = w * 0.36 - (evo - 1) * 12 * k;
+
+        // 骑跨在铭牌上边框 (y=28) 的金色觉醒星 + 天蓝 Lv.X 胶囊
+        const starSpan = evo * 40;
+        const groupStartX = 206 - (starSpan + 86) * 0.5;
         for (let s = 0; s < evo; s++) {
-          drawBrawlIcon(ctx, 'star', starStart + s * 24 * k, 18 * k, 24 * k);
+          drawBrawlIcon(ctx, 'star', groupStartX + 20 + s * 40, 26, 44);
         }
         drawSkewBadge(
           ctx,
           `Lv.${capProg.level}`,
-          w * 0.57,
-          18 * k,
-          56 * k,
-          21 * k,
+          groupStartX + starSpan + 46,
+          27,
+          80,
+          34,
           BS_SKY_TOP,
           BS_SKY_BOT,
           BS_SKY_LIP,
-          Math.round(13.5 * k),
+          22,
+          -0.14,
         );
-        drawBrawlText(ctx, `${capSpec.name} · ${capSpec.perkName}`, w * 0.5, 44 * k, {
-          size: Math.round(18.5 * k),
+
+        drawBrawlText(ctx, `${capSpec.name} · ${capSpec.perkName}`, 206, 72, {
+          size: 29,
+          slant: -0.06,
           color: '#ffffff',
-          maxWidth: w - 42 * k,
+          strokeW: 7.5,
+          shadowY: 3.5,
+          maxWidth: 320,
         });
       },
+      { hitRect: [24, 24, 364, 84] },
     );
 
-    const arrW = Math.round(54 * k);
-    const arrH = Math.round(56 * k);
     const lDep = this.arrowLSp.step(0, dt);
     const rDep = this.arrowRSp.step(0, dt);
-    const drawArrowBtn = (dir: -1 | 1) => (ctx: CanvasRenderingContext2D, w: number, h: number) => {
-      drawSkewPanel(ctx, 6 * k, 5 * k, w - 12 * k, h - 13 * k, {
+    const drawArrow = (dir: -1 | 1) => (ctx: CanvasRenderingContext2D) => {
+      drawSkewPanel(ctx, 8, 8, 70, 62, {
+        skew: -0.06,
         topCol: BS_SKY_TOP,
         botCol: BS_SKY_BOT,
         lipCol: BS_SKY_LIP,
-        lipH: 5 * k,
-        borderW: 3.4 * k,
-        radius: 8 * k,
+        lipH: 8,
+        borderW: 5.0,
+        radius: 10,
+        bevel: 7,
       });
-      drawBrawlText(ctx, dir < 0 ? '‹' : '›', w * 0.5, h * 0.43, {
-        size: Math.round(34 * k),
-        slant: 0,
-        color: '#ffffff',
-      });
+      // 绘制饱满带黑描边的粗白折角箭头
+      ctx.save();
+      ctx.translate(43, 39);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const [lw, col, oy] of [
+        [15, BS_INK, 3],
+        [15, BS_INK, 0],
+        [8.5, '#ffffff', 0],
+      ] as const) {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.moveTo(dir * -6, -13 + oy);
+        ctx.lineTo(dir * 7, oy);
+        ctx.lineTo(dir * -6, 13 + oy);
+        ctx.stroke();
+      }
+      ctx.restore();
     };
-    this.qHeroPrev.update(L, plateX - Math.round(172 * k), plateY + Math.round(4 * k), arrW, arrH, 'arrL', drawArrowBtn(-1), {
+    this.qHeroPrev.place(L, vp, 498, 696, 86, 84, 0.5, 1, 'arrLA1', drawArrow(-1), {
       scale: 1 - lDep * 0.06,
-      offsetY: lDep * 3 * k,
+      offsetY: lDep * 4,
     });
-    this.qHeroNext.update(L, plateX + Math.round(172 * k), plateY + Math.round(4 * k), arrW, arrH, 'arrR', drawArrowBtn(1), {
+    this.qHeroNext.place(L, vp, 922, 696, 86, 84, 0.5, 1, 'arrRA1', drawArrow(1), {
       scale: 1 - rDep * 0.06,
-      offsetY: rDep * 3 * k,
+      offsetY: rDep * 4,
     });
 
-    // 5. 右下黄金双联锚点：左【湖蓝斜切选关贴】 + 右【巨型亮黄斜切 对战出击！】
-    const playW = Math.round(288 * k);
-    const playH = Math.round(114 * k);
-    const playX = Math.round(this.W - 16 * k - playW * 0.5);
-    const playY = Math.round(this.H - 12 * k - playH * 0.5);
-    const pPress = this.playSp.step(0, dt);
-    const pulse = 1 + Math.sin(time * 4.2) * 0.012;
-
-    this.qPlayBig.update(
-      L,
-      playX,
-      playY,
-      playW,
-      playH,
-      'playA1',
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 12 * k, 6 * k, w - 24 * k, h - 20 * k, {
-          topCol: BS_YELLOW_TOP,
-          botCol: BS_YELLOW_BOT,
-          lipCol: BS_YELLOW_LIP,
-          lipH: 10 * k,
-          borderW: 4.4 * k,
-          radius: 12 * k,
-          topGlint: 0.52,
-        });
-        drawBrawlText(ctx, '对战出击!', w * 0.5, h * 0.46, {
-          size: Math.round(42 * k),
-          color: '#ffffff',
-          botColor: '#fff5cc',
-          strokeW: Math.max(5, 9.5 * k),
-          shadowY: 4.5 * k,
-        });
-      },
-      {
-        scale: pulse * (1 - pPress * 0.05),
-        offsetY: pPress * 5 * k,
-      },
-    );
-
-    const evW = Math.round(244 * k);
-    const evH = Math.round(108 * k);
-    const evX = Math.round(playX - playW * 0.5 - evW * 0.5 + 14 * k);
-    const evY = playY + Math.round(3 * k);
+    // 5. 右下非对称高低阶双联巨钮：左【天蓝选关贴 y=821..995】 + 右【高耸亮金 对战出击! y=791..995】
     const evPress = this.evMiniSp.step(0, dt);
     const curStage = getStageSpec(Math.min(save.selectedStage, save.unlockedStage));
     const curStars = save.stageStars[curStage.id] ?? 0;
     const curBoss = getStageSpec(save.selectedBossStage);
 
-    this.qEventMini.update(
+    this.qEventMini.place(
       L,
-      evX,
-      evY,
-      evW,
-      evH,
-      `evMini|${save.eventMode}|${curStage.id}|${curStars}|${curBoss.id}|${this.rolledMutators.join(',')}`,
-      (ctx, w, h) => {
+      vp,
+      748,
+      812,
+      368,
+      192,
+      1,
+      1,
+      `evMiniA1|${save.eventMode}|${curStage.id}|${curStars}|${curBoss.id}|${this.rolledMutators.join(',')}`,
+      ctx => {
         const isBrawl = save.eventMode === 'brawl';
         const isBoss = save.eventMode === 'boss';
-        drawSkewPanel(ctx, 10 * k, 6 * k, w - 20 * k, h - 18 * k, {
+        drawSkewPanel(ctx, 22, 10, 324, 156, {
+          skew: -0.22,
           topCol: isBoss ? BS_RED_TOP : isBrawl ? BS_PURPLE_TOP : BS_SKY_TOP,
           botCol: isBoss ? BS_RED_BOT : isBrawl ? BS_PURPLE_BOT : BS_SKY_BOT,
           lipCol: isBoss ? BS_RED_LIP : isBrawl ? BS_PURPLE_LIP : BS_SKY_LIP,
-          lipH: 8 * k,
-          borderW: 4.0 * k,
-          radius: 11 * k,
+          lipH: 14,
+          borderW: 5.5,
+          radius: 12,
+          bevel: 11,
         });
 
         if (save.eventMode === 'campaign') {
-          drawBrawlText(ctx, `主线第${curStage.id}关`, w * 0.5, 27 * k, {
-            size: Math.round(18 * k),
+          drawBrawlText(ctx, `主线第${curStage.id}关`, 190, 42, {
+            size: 28,
             color: '#ffffff',
+            strokeW: 7.5,
+            shadowY: 3.5,
           });
-          drawBrawlText(ctx, curStage.name.replace(/\s+/g, ''), w * 0.5, 52 * k, {
-            size: Math.round(20 * k),
-            color: '#fff6d6',
-            maxWidth: w - 38 * k,
+          const cleanStageName = curStage.name.replace(/[·\s]+/g, '');
+          drawBrawlText(ctx, cleanStageName, 184, 86, {
+            size: 34,
+            color: '#ffffff',
+            botColor: '#fff5d6',
+            strokeW: 8.5,
+            shadowY: 4,
+            maxWidth: 276,
           });
           for (let s = 0; s < 3; s++) {
             ctx.save();
-            if (s >= curStars) ctx.filter = 'grayscale(1) brightness(0.75)';
-            drawBrawlIcon(ctx, 'star', w * 0.5 + (s - 1) * 28 * k, 77 * k, 26 * k);
+            if (s >= curStars) ctx.filter = 'grayscale(1) brightness(0.76)';
+            drawBrawlIcon(ctx, 'star', 178 + (s - 1) * 44, 134, 42);
             ctx.restore();
           }
         } else if (isBrawl) {
-          drawBrawlText(ctx, '爆裂词条乱斗', w * 0.5, 28 * k, {
-            size: Math.round(19 * k),
-            color: '#ffe84d',
+          drawBrawlText(ctx, '爆裂词条乱斗', 190, 44, {
+            size: 29,
+            color: '#ffe94a',
+            strokeW: 7.5,
           });
           const mTxt = this.rolledMutators.slice(0, 2).map(m => MUTATOR_TEXT[m].name).join('+');
-          drawBrawlText(ctx, mTxt, w * 0.5, 56 * k, {
-            size: Math.round(17 * k),
+          drawBrawlText(ctx, mTxt, 184, 88, {
+            size: 30,
             color: '#ffffff',
-            maxWidth: w - 36 * k,
+            maxWidth: 272,
           });
-          drawBrawlText(ctx, '点击切换赛事 ›', w * 0.5, 79 * k, {
-            size: Math.round(13 * k),
-            color: '#ebd9ff',
+          drawBrawlText(ctx, '点击切换赛事 ›', 180, 134, {
+            size: 22,
+            color: '#eedbff',
           });
         } else {
-          drawBrawlText(ctx, '首领高难围猎', w * 0.5, 28 * k, {
-            size: Math.round(19 * k),
-            color: '#ffe84d',
+          drawBrawlText(ctx, '首领高难围猎', 190, 44, {
+            size: 29,
+            color: '#ffe94a',
+            strokeW: 7.5,
           });
-          drawBrawlText(ctx, curBoss.name, w * 0.5, 56 * k, {
-            size: Math.round(19 * k),
+          drawBrawlText(ctx, curBoss.name, 184, 88, {
+            size: 32,
             color: '#ffffff',
-            maxWidth: w - 36 * k,
+            maxWidth: 272,
           });
-          drawBrawlText(ctx, '4人全员齐上 ›', w * 0.5, 79 * k, {
-            size: Math.round(13 * k),
-            color: '#ffd9d4',
+          drawBrawlText(ctx, '4人全员齐上 ›', 180, 134, {
+            size: 22,
+            color: '#ffe0db',
           });
         }
       },
-      {
-        scale: 1 - evPress * 0.04,
-        offsetY: evPress * 4 * k,
+      { scale: 1 - evPress * 0.04, offsetY: evPress * 5, hitRect: [18, 10, 330, 172] },
+    );
+
+    const pPress = this.playSp.step(0, dt);
+    const pulse = 1 + Math.sin(time * 4.2) * 0.01;
+    this.qPlayBig.place(
+      L,
+      vp,
+      1052,
+      780,
+      482,
+      222,
+      1,
+      1,
+      'playBigA1',
+      ctx => {
+        drawSkewPanel(ctx, 24, 10, 434, 184, {
+          skew: -0.22,
+          topCol: '#ffee3b',
+          botCol: '#ffa600',
+          lipCol: '#c46000',
+          lipH: 18,
+          borderW: 6.0,
+          radius: 14,
+          bevel: 14,
+          topGlint: 0.56,
+        });
+        drawBrawlText(ctx, '对战出击!', 244, 100, {
+          size: 74,
+          slant: -0.14,
+          tracking: -2.2,
+          fatten: 2.2,
+          color: '#ffffff',
+          botColor: '#fff2bf',
+          strokeW: 15,
+          shadowY: 8.5,
+          shadowX: 3,
+          maxWidth: 392,
+        });
       },
+      { scale: pulse * (1 - pPress * 0.05), offsetY: pPress * 6, hitRect: [20, 10, 442, 202] },
     );
   }
 
-  private drawTopCurrencies(
+  private drawTopCurrenciesA1(
     save: SaveData,
-    k: number,
-    topY: number,
-    rightSafe: number,
     showGallery: boolean,
+    startX: number,
+    startY: number,
+    ax: number,
+    ay: number,
   ): void {
     const L = this.L;
-    let curRight = this.W - rightSafe;
+    const vp = this.vp;
+
+    // 金币胶囊 (160×68)
+    this.qCoins.place(L, vp, startX, startY, 162, 68, ax, ay, `coinA1|${save.coins}`, ctx => {
+      drawSkewPanel(ctx, 20, 16, 134, 39, {
+        skew: -0.20,
+        topCol: BS_NAVY_TOP,
+        botCol: BS_NAVY_BOT,
+        lipCol: BS_NAVY_LIP,
+        lipH: 5,
+        borderW: 4.5,
+        radius: 9,
+        chisel: false,
+      });
+      drawBrawlIcon(ctx, 'coin', 30, 37, 56);
+      drawBrawlText(ctx, '金币', 96, 16, {
+        size: 16,
+        color: '#ffffff',
+        strokeW: 4.8,
+        shadowY: 2,
+      });
+      drawBrawlText(ctx, save.coins.toLocaleString(), 98, 38, {
+        size: 25,
+        color: '#ffffff',
+        strokeW: 6.5,
+        shadowY: 2.8,
+        maxWidth: 88,
+      });
+    });
+
+    // 宝石胶囊 (148×68)
+    this.qGems.place(L, vp, startX + 164, startY, 150, 68, ax, ay, `gemA1|${save.gems}`, ctx => {
+      drawSkewPanel(ctx, 20, 16, 122, 39, {
+        skew: -0.20,
+        topCol: BS_NAVY_TOP,
+        botCol: BS_NAVY_BOT,
+        lipCol: BS_NAVY_LIP,
+        lipH: 5,
+        borderW: 4.5,
+        radius: 9,
+        chisel: false,
+      });
+      drawBrawlIcon(ctx, 'gem', 30, 37, 56);
+      drawBrawlText(ctx, '宝石', 90, 16, {
+        size: 16,
+        color: '#ffffff',
+        strokeW: 4.8,
+        shadowY: 2,
+      });
+      drawBrawlText(ctx, `${save.gems}`, 90, 38, {
+        size: 25,
+        color: '#ffffff',
+        strokeW: 6.5,
+        shadowY: 2.8,
+      });
+    });
 
     if (showGallery) {
-      const gW = Math.round(104 * k);
-      const gH = Math.round(50 * k);
-      const gX = Math.round(curRight - gW * 0.5);
-      this.qGallery.update(L, gX, topY, gW, gH, 'galBtn', (ctx, w, h) => {
-        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 11 * k, {
+      this.qGallery.place(L, vp, startX + 316, startY + 2, 138, 66, ax, ay, 'galA1', ctx => {
+        drawSkewPanel(ctx, 8, 8, 122, 44, {
+          skew: -0.20,
           topCol: BS_BLUE_TOP,
           botCol: BS_BLUE_BOT,
           lipCol: BS_BLUE_LIP,
-          lipH: 4 * k,
-          borderW: 3.2 * k,
-          radius: 8 * k,
+          lipH: 6,
+          borderW: 4.5,
+          radius: 9,
+          bevel: 5,
         });
-        drawBrawlIcon(ctx, 'book', 28 * k, h * 0.45, 36 * k);
-        drawBrawlText(ctx, '图鉴', w * 0.66, h * 0.46, {
-          size: Math.round(17 * k),
+        drawBrawlIcon(ctx, 'book', 40, 32, 52);
+        drawBrawlText(ctx, '图鉴', 88, 32, {
+          size: 24,
           color: '#ffffff',
+          strokeW: 6.5,
+          shadowY: 2.8,
         });
       });
-      curRight -= gW + Math.round(8 * k);
     }
-
-    const pW = Math.round(132 * k);
-    const pH = Math.round(48 * k);
-    const gemX = Math.round(curRight - pW * 0.5);
-    this.qGems.update(L, gemX, topY, pW, pH, `gem|${save.gems}`, (ctx, w, h) => {
-      drawSkewPanel(ctx, 14 * k, 5 * k, w - 20 * k, h - 12 * k, {
-        topCol: BS_NAVY_TOP,
-        botCol: BS_NAVY_BOT,
-        lipCol: BS_NAVY_LIP,
-        lipH: 4 * k,
-        borderW: 3.2 * k,
-        radius: 8 * k,
-      });
-      drawBrawlIcon(ctx, 'gem', 24 * k, h * 0.46, 38 * k);
-      drawBrawlText(ctx, '宝石', w * 0.63, 15 * k, { size: Math.round(11.5 * k), color: '#9ee8ff' });
-      drawBrawlText(ctx, `${save.gems}`, w * 0.63, 31 * k, { size: Math.round(18 * k), color: '#ffffff' });
-    });
-    curRight -= pW + Math.round(6 * k);
-
-    const coinX = Math.round(curRight - pW * 0.5);
-    this.qCoins.update(L, coinX, topY, pW, pH, `coin|${save.coins}`, (ctx, w, h) => {
-      drawSkewPanel(ctx, 14 * k, 5 * k, w - 20 * k, h - 12 * k, {
-        topCol: BS_NAVY_TOP,
-        botCol: BS_NAVY_BOT,
-        lipCol: BS_NAVY_LIP,
-        lipH: 4 * k,
-        borderW: 3.2 * k,
-        radius: 8 * k,
-      });
-      drawBrawlIcon(ctx, 'coin', 24 * k, h * 0.46, 38 * k);
-      drawBrawlText(ctx, '金币', w * 0.63, 15 * k, { size: Math.round(11.5 * k), color: '#ffe588' });
-      drawBrawlText(ctx, save.coins.toLocaleString(), w * 0.63, 31 * k, {
-        size: Math.round(18 * k),
-        color: '#ffffff',
-      });
-    });
   }
 
-  private drawSubHeader(
-    title: string,
-    icon: BrawlIconId,
-    save: SaveData,
-    dt: number,
-    k: number,
-    topY: number,
-    rightSafe: number,
-  ): void {
+  private drawSubHeaderB(title: string, icon: BrawlIconId, save: SaveData, dt: number): void {
     const L = this.L;
+    const vp = this.vp;
     const bPress = this.backSp.step(0, dt);
-    const bW = Math.round(148 * k);
-    const bH = Math.round(52 * k);
-    this.qTopBack.update(
+
+    this.qTopBack.place(
       L,
-      Math.round(18 * k + bW * 0.5),
-      topY,
-      bW,
-      bH,
-      'topBack',
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
+      vp,
+      14,
+      16,
+      236,
+      74,
+      0,
+      0,
+      'topBackB',
+      ctx => {
+        drawSkewPanel(ctx, 8, 6, 220, 54, {
+          skew: -0.18,
           topCol: BS_YELLOW_TOP,
           botCol: BS_YELLOW_BOT,
           lipCol: BS_YELLOW_LIP,
-          lipH: 5 * k,
-          borderW: 3.4 * k,
-          radius: 8 * k,
+          lipH: 7,
+          borderW: 4.8,
+          radius: 10,
+          bevel: 6,
         });
-        drawBrawlText(ctx, '‹ 返回大厅', w * 0.5, h * 0.44, {
-          size: Math.round(19 * k),
+        drawBrawlText(ctx, '‹ 返回大厅', 118, 33, {
+          size: 28,
           color: '#ffffff',
+          strokeW: 7.5,
         });
       },
-      { scale: 1 - bPress * 0.05, offsetY: bPress * 3 * k },
+      { scale: 1 - bPress * 0.05, offsetY: bPress * 4 },
     );
 
-    const tW = Math.round(370 * k);
-    const tH = Math.round(58 * k);
-    this.qPageTitle.update(L, Math.round(this.W * 0.46), topY, tW, tH, `title|${title}`, (ctx, w, h) => {
-      drawSkewPanel(ctx, 10 * k, 6 * k, w - 20 * k, h - 14 * k, {
-        topCol: BS_PURPLE_TOP,
-        botCol: BS_PURPLE_BOT,
-        lipCol: BS_PURPLE_LIP,
-        lipH: 5 * k,
-        borderW: 3.4 * k,
-        radius: 9 * k,
-      });
-      drawBrawlIcon(ctx, icon, 38 * k, h * 0.46, 44 * k);
-      drawBrawlText(ctx, title, w * 0.55, h * 0.47, {
-        size: Math.round(24 * k),
+    this.qPageTitle.place(L, vp, 412, 10, 580, 84, 0.5, 0, `titleB|${title}`, ctx => {
+      drawBrawlIcon(ctx, icon, 56, 44, 68);
+      drawBrawlText(ctx, title, 326, 44, {
+        size: 46,
         color: '#ffffff',
+        botColor: '#e3f0ff',
+        strokeW: 11,
+        shadowY: 5.5,
       });
     });
 
-    this.drawTopCurrencies(save, k, topY, rightSafe, false);
+    this.drawTopCurrenciesA1(save, false, 1050, 16, 1, 0);
   }
 
-  // ---------------------------------------------------------------- B1 英雄小队养成与觉醒页
-  private drawBrawlersB1(
-    save: SaveData,
-    dt: number,
-    k: number,
-    topY: number,
-    rightSafe: number,
-  ): void {
+  // ================================================================ B1 英雄小队养成与星徽觉醒页（1536×1024 对位）
+  private drawBrawlersB1(save: SaveData, dt: number): void {
     const L = this.L;
-    this.drawTopCurrencies(save, k, topY, rightSafe, false);
+    const vp = this.vp;
 
     const hid = this.inspectHeroId;
     const sp = HERO_SPECS[hid];
@@ -1144,663 +1229,684 @@ export class WormLobby {
     const needCards = heroCardsNeed(prog.level);
     const needCoins = heroCoinsNeed(prog.level);
     const canAct = canUpgradeHero(save, hid);
+    const pal = RARITY_PALETTE[sp.rarity] ?? RARITY_PALETTE.starter;
 
-    // 左 38%：检视英雄头顶星徽觉醒横幅 + 脚下旋转名牌 + 左下红色【< 返回】
-    const leftCX = Math.round(this.W * 0.22);
-    this.qBrLeftTop.update(
-      L,
-      leftCX,
-      Math.round(this.H * 0.16),
-      Math.round(286 * k),
-      Math.round(92 * k),
-      `brLT|${hid}|${evo}`,
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 18 * k, 6 * k, w - 36 * k, 40 * k, {
-          topCol: BS_YELLOW_TOP,
-          botCol: BS_YELLOW_BOT,
-          lipCol: BS_YELLOW_LIP,
-          lipH: 4 * k,
-          borderW: 3.2 * k,
-          radius: 8 * k,
-        });
-        drawBrawlIcon(ctx, 'wing_star', 42 * k, 26 * k, 38 * k);
-        const evoLabel = evo >= 3 ? '★★★ 究极觉醒' : evo === 2 ? '★★ 超级觉醒' : '★ 初阶战力';
-        drawBrawlText(ctx, evoLabel, w * 0.56, 26 * k, {
-          size: Math.round(20 * k),
-          color: '#fffef0',
-        });
+    // 左 38%：金翼觉醒横幅 + 稀有度定位签 + 底部 360° 发光旋转弧 + 左下红底【< 返回】
+    this.qBrLeftTop.place(L, vp, 72, 102, 460, 152, 0, 0, `brLT|${hid}|${evo}`, ctx => {
+      // 金色双翼绶带特效底图
+      drawBrawlFx(ctx, 'wing_ribbon', 230, 56, 430, 118);
+      for (let s = 0; s < evo; s++) {
+        drawBrawlIcon(ctx, 'star', 124 + s * 46, 56, 52);
+      }
+      const evoLabel = evo >= 3 ? '究极觉醒' : evo === 2 ? '超级觉醒' : '初阶战力';
+      drawBrawlText(ctx, evoLabel, 292, 56, {
+        size: 38,
+        color: '#fffef0',
+        botColor: '#ffe052',
+        strokeW: 9.5,
+        shadowY: 4.5,
+      });
 
-        const pal = RARITY_PALETTE[sp.rarity] ?? RARITY_PALETTE.starter;
-        drawSkewPanel(ctx, 36 * k, 52 * k, w - 72 * k, 28 * k, {
-          topCol: pal.top,
-          botCol: pal.bot,
-          lipCol: pal.lip,
-          lipH: 3 * k,
-          borderW: 2.8 * k,
-          radius: 6 * k,
-        });
-        drawBrawlText(ctx, `${sp.rarityLabel} · ${sp.role}`, w * 0.5, 66 * k, {
-          size: Math.round(14.5 * k),
-          color: '#ffffff',
-        });
-      },
-    );
+      drawSkewPanel(ctx, 96, 100, 268, 40, {
+        skew: -0.14,
+        topCol: pal.top,
+        botCol: pal.bot,
+        lipCol: pal.lip,
+        lipH: 4,
+        borderW: 4.0,
+        radius: 8,
+        chisel: false,
+      });
+      drawBrawlText(ctx, `${sp.rarityLabel} · ${sp.role}`, 230, 120, {
+        size: 22,
+        color: '#ffffff',
+        strokeW: 6,
+      });
+    });
 
-    this.qBrLeftBot.update(
-      L,
-      leftCX,
-      Math.round(this.H * 0.80),
-      Math.round(220 * k),
-      Math.round(64 * k),
-      `brLB|${hid}`,
-      (ctx, w, h) => {
-        drawBrawlText(ctx, sp.name, w * 0.5, 22 * k, {
-          size: Math.round(26 * k),
-          color: '#ffffff',
-        });
-        drawBrawlText(ctx, '‹ 拖拽 360° 旋转检视 ›', w * 0.5, 48 * k, {
-          size: Math.round(13.5 * k),
-          color: '#9ee8ff',
-        });
-      },
-    );
+    this.qBrLeftBot.place(L, vp, 156, 816, 308, 172, 0, 1, `brLB|${hid}`, ctx => {
+      drawBrawlText(ctx, sp.name, 154, 42, {
+        size: 46,
+        color: '#ffffff',
+        strokeW: 11,
+        shadowY: 5,
+      });
+      drawBrawlFx(ctx, 'spin_arrows', 154, 118, 256, 92);
+      drawBrawlText(ctx, '360°', 154, 116, {
+        size: 28,
+        slant: 0,
+        color: '#ffffff',
+        strokeW: 7,
+      });
+    });
 
     const bPress = this.backSp.step(0, dt);
-    const backW = Math.round(136 * k);
-    const backH = Math.round(62 * k);
-    this.qBrBack.update(
+    this.qBrBack.place(
       L,
-      Math.round(16 * k + backW * 0.5),
-      Math.round(this.H - 14 * k - backH * 0.5),
-      backW,
-      backH,
-      'brBack',
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 6 * k, 5 * k, w - 12 * k, h - 14 * k, {
+      vp,
+      6,
+      892,
+      208,
+      122,
+      0,
+      1,
+      'brBackB1',
+      ctx => {
+        drawSkewPanel(ctx, 8, 8, 190, 94, {
+          skew: -0.16,
           topCol: BS_RED_TOP,
           botCol: BS_RED_BOT,
           lipCol: BS_RED_LIP,
-          lipH: 6 * k,
-          borderW: 3.6 * k,
-          radius: 9 * k,
+          lipH: 10,
+          borderW: 5.2,
+          radius: 12,
+          bevel: 9,
         });
-        drawBrawlText(ctx, '‹ 返回', w * 0.5, h * 0.45, {
-          size: Math.round(22 * k),
+        drawBrawlText(ctx, '‹ 返回', 102, 55, {
+          size: 36,
           color: '#ffffff',
+          strokeW: 9,
         });
       },
-      { scale: 1 - bPress * 0.05, offsetY: bPress * 3 * k },
+      { scale: 1 - bPress * 0.05, offsetY: bPress * 4 },
     );
 
-    // 右 60%：顶部标题 + 属性星徽档案板 + 2×3 稀有度角色卡池 + 底部双按钮
-    const rightCX = Math.round(this.W * 0.69);
-    const panelW = Math.round(706 * k);
+    // 右 62%：B1 原画实测 top_title x=595..1501 y=5..95; dossier x=605..1511 y=88..320; 2×3 卡片 x=612..1518 y=320..862
+    this.qPageTitle.place(L, vp, 598, 8, 916, 82, 1, 0, `brHead|${save.coins}`, ctx => {
+      drawSkewPanel(ctx, 14, 12, 888, 56, {
+        skew: -0.18,
+        topCol: '#1b6be0',
+        botCol: '#0d3b94',
+        lipCol: '#071f54',
+        lipH: 6,
+        borderW: 4.8,
+        radius: 10,
+        bevel: 6,
+      });
+      drawBrawlIcon(ctx, 'wing_star', 72, 40, 62);
+      drawBrawlText(ctx, '英雄小队与星徽觉醒', 404, 40, {
+        size: 38,
+        color: '#ffffff',
+        botColor: '#e8f4ff',
+        strokeW: 9.5,
+      });
+      drawBrawlIcon(ctx, 'coin', 744, 40, 44);
+      drawBrawlText(ctx, save.coins.toLocaleString(), 818, 40, {
+        size: 26,
+        color: '#ffe94a',
+        strokeW: 6.5,
+      });
+    });
 
-    this.qPageTitle.update(
+    this.qBrDossier.place(
       L,
-      Math.round(rightCX - 166 * k),
-      topY,
-      Math.round(376 * k),
-      Math.round(52 * k),
-      'brHead',
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 8 * k, 5 * k, w - 16 * k, h - 12 * k, {
-          topCol: BS_BLUE_TOP,
-          botCol: BS_BLUE_BOT,
-          lipCol: BS_BLUE_LIP,
-          lipH: 4 * k,
-          borderW: 3.4 * k,
-          radius: 8 * k,
-        });
-        drawBrawlIcon(ctx, 'wing_star', 34 * k, h * 0.46, 40 * k);
-        drawBrawlText(ctx, '英雄小队与星徽觉醒', w * 0.55, h * 0.46, {
-          size: Math.round(23 * k),
-          color: '#ffe94a',
-          botColor: '#ffffff',
-        });
-      },
-    );
-
-    // 属性与星徽被动大面板
-    const dosH = Math.round(166 * k);
-    const dosY = Math.round(this.H * 0.235);
-    this.qBrDossier.update(
-      L,
-      rightCX,
-      dosY,
-      panelW,
-      dosH,
-      `dos|${hid}|${prog.unlocked}|${prog.level}|${prog.cards}`,
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 10 * k, 6 * k, w - 20 * k, h - 16 * k, {
+      vp,
+      604,
+      90,
+      914,
+      226,
+      1,
+      0.5,
+      `dosB1|${hid}|${prog.unlocked}|${prog.level}|${prog.cards}`,
+      ctx => {
+        drawSkewPanel(ctx, 8, 6, 898, 204, {
+          skew: -0.05,
           topCol: BS_NAVY_TOP,
           botCol: BS_NAVY_BOT,
           lipCol: BS_NAVY_LIP,
-          lipH: 6 * k,
-          borderW: 3.8 * k,
-          radius: 10 * k,
-          skew: -0.06,
+          lipH: 8,
+          borderW: 5.2,
+          radius: 14,
+          bevel: 8,
         });
 
         drawBrawlText(
           ctx,
           prog.unlocked ? `${sp.name} · Lv.${prog.level}/10` : `${sp.name} · 尚未招募`,
-          28 * k,
-          30 * k,
-          { size: Math.round(24 * k), align: 'left', color: '#ffffff' },
+          38,
+          42,
+          {
+            size: 36,
+            align: 'left',
+            color: '#ffffff',
+            strokeW: 9,
+          },
         );
 
-        // 绿生命胶囊 + 橙伤害胶囊
-        drawSkewPanel(ctx, 26 * k, 50 * k, 152 * k, 36 * k, {
+        // 绿色生命胶囊 + 橙色伤害胶囊
+        drawSkewPanel(ctx, 32, 72, 206, 50, {
+          skew: -0.10,
           topCol: BS_GREEN_TOP,
           botCol: BS_GREEN_BOT,
           lipCol: BS_GREEN_LIP,
-          lipH: 3 * k,
-          borderW: 2.8 * k,
-          radius: 7 * k,
+          lipH: 5,
+          borderW: 4.2,
+          radius: 10,
+          chisel: false,
         });
-        drawBrawlText(ctx, `♥ 生命 ${stats.maxHp}`, 102 * k, 68 * k, {
-          size: Math.round(17 * k),
+        drawBrawlText(ctx, `♥ 生命 ${stats.maxHp}`, 135, 97, {
+          size: 25,
           color: '#ffffff',
+          strokeW: 6.5,
         });
 
-        drawSkewPanel(ctx, 190 * k, 50 * k, 168 * k, 36 * k, {
+        drawSkewPanel(ctx, 252, 72, 232, 50, {
+          skew: -0.10,
           topCol: BS_ORANGE_TOP,
           botCol: BS_ORANGE_BOT,
           lipCol: BS_ORANGE_LIP,
-          lipH: 3 * k,
-          borderW: 2.8 * k,
-          radius: 7 * k,
+          lipH: 5,
+          borderW: 4.2,
+          radius: 10,
+          chisel: false,
         });
-        drawBrawlText(ctx, `✹ 伤害 +${Math.round((stats.dmgMul - 1) * 100)}%`, 274 * k, 68 * k, {
-          size: Math.round(17 * k),
+        drawBrawlText(ctx, `✹ 伤害 +${Math.round((stats.dmgMul - 1) * 100)}%`, 368, 97, {
+          size: 25,
           color: '#ffffff',
+          strokeW: 6.5,
         });
 
-        // 右侧星徽被动栏
-        ctx.save();
-        ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-        ctx.lineWidth = 2 * k;
+        // 竖向分隔线 + 右侧专属武器与星徽被动
+        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(382 * k, 18 * k);
-        ctx.lineTo(374 * k, 92 * k);
+        ctx.moveTo(506, 26);
+        ctx.lineTo(498, 128);
         ctx.stroke();
-        ctx.restore();
 
-        drawBrawlIcon(ctx, 'wing_star', 420 * k, 52 * k, 58 * k);
-        drawBrawlText(ctx, `【${sp.perkName}】`, 456 * k, 38 * k, {
-          size: Math.round(19 * k),
-          align: 'left',
-          color: '#ffe44a',
+        drawSkewPanel(ctx, 524, 34, 86, 86, {
+          skew: -0.08,
+          topCol: BS_YELLOW_TOP,
+          botCol: BS_YELLOW_BOT,
+          lipCol: BS_YELLOW_LIP,
+          lipH: 5,
+          borderW: 4.2,
+          radius: 12,
         });
-        drawBrawlText(ctx, sp.perkDesc, 456 * k, 68 * k, {
-          size: Math.round(14.5 * k),
+        drawBrawlIcon(ctx, WEAPON_ICON_MAP[sp.favWeapon], 567, 77, 74);
+
+        drawBrawlText(ctx, `【${sp.perkName}】`, 626, 56, {
+          size: 29,
           align: 'left',
-          color: '#dceaff',
-          maxWidth: w - 476 * k,
+          color: '#ffe842',
+          botColor: '#ffaa12',
+          strokeW: 7.5,
+        });
+        drawBrawlText(ctx, sp.perkDesc, 626, 98, {
+          size: 21,
+          align: 'left',
+          color: '#e6f2ff',
+          strokeW: 5.5,
+          maxWidth: 256,
         });
 
-        // 底部能量卡进度条
-        drawSkewPanel(ctx, 26 * k, 102 * k, w - 52 * k, 38 * k, {
-          topCol: '#38206b',
-          botCol: '#221147',
+        // 底部紫晶能量卡槽 + 翠绿凹槽进度条
+        drawSkewPanel(ctx, 32, 138, 850, 52, {
+          skew: -0.08,
+          topCol: '#3f2278',
+          botCol: '#24114a',
           lipCol: '#120829',
-          lipH: 3 * k,
-          borderW: 2.8 * k,
-          radius: 7 * k,
-          skew: -0.05,
+          lipH: 4,
+          borderW: 4.0,
+          radius: 10,
+          chisel: false,
         });
-        drawBrawlIcon(ctx, 'energy_cards', 52 * k, 121 * k, 38 * k);
-        drawBrawlText(ctx, '能量卡', 108 * k, 121 * k, { size: Math.round(16 * k), color: '#f0d9ff' });
+        drawBrawlIcon(ctx, 'energy_cards', 68, 164, 54);
+        drawBrawlText(ctx, '能量卡', 148, 164, {
+          size: 24,
+          color: '#ffffff',
+          strokeW: 6.5,
+        });
 
         const barRatio = prog.level >= 10 ? 1 : Math.min(1, prog.cards / Math.max(1, needCards));
-        drawBrawlProgressBar(ctx, 156 * k, 110 * k, w - 196 * k, 22 * k, barRatio, '#57f55e', '#1ebc31', -0.08);
-        const cardNote =
-          !prog.unlocked
-            ? `可使用 ${sp.unlockCoins} 金币直接招募，或开补给箱解锁`
-            : prog.level >= 10
-              ? 'MAX 满级究极觉醒！'
-              : `${prog.cards} / ${needCards}${prog.cards >= needCards ? ' (可晋升!)' : ''}`;
-        drawBrawlText(ctx, cardNote, 156 * k + (w - 196 * k) * 0.5, 121 * k, {
-          size: Math.round(14.5 * k),
+        drawBrawlProgressBar(ctx, 212, 148, 650, 32, barRatio, '#62f759', '#19bf2e', -0.12);
+        const cardNote = !prog.unlocked
+          ? `未解锁 · 可用 ${sp.unlockCoins} 金币直接招募或开补给箱获取`
+          : prog.level >= 10
+            ? 'MAX 满级究极觉醒!'
+            : `${prog.cards}/${needCards}${prog.cards >= needCards ? ' (可晋升!)' : ''}`;
+        drawBrawlText(ctx, cardNote, 537, 164, {
+          size: 23,
           color: '#ffffff',
+          strokeW: 6.5,
+          maxWidth: 610,
         });
       },
     );
 
-    // 2×3 稀有度体素英雄肖像卡片阵列
-    const cardW = Math.round(224 * k);
-    const cardH = Math.round(154 * k);
-    const colGap = Math.round(234 * k);
-    const rowGap = Math.round(160 * k);
-    const row0Y = Math.round(this.H * 0.505);
-
+    // 2×3 稀有度高精体素肖像卡片阵列
     for (let i = 0; i < HERO_IDS.length; i++) {
       const id = HERO_IDS[i];
       const hSpec = HERO_SPECS[id];
       const hProg = save.heroes[id];
       const col = i % 3;
       const row = Math.floor(i / 3);
-      const cx = rightCX + (col - 1) * colGap;
-      const cy = row0Y + row * rowGap;
+      const dx = 610 + col * 304;
+      const dy = 320 + row * 270;
       const selected = id === hid;
       const isCap = id === save.captainId;
       const upReady = canUpgradeHero(save, id);
-      const pal = RARITY_PALETTE[hSpec.rarity] ?? RARITY_PALETTE.starter;
+      const cPal = RARITY_PALETTE[hSpec.rarity] ?? RARITY_PALETTE.starter;
 
-      this.qBrCards[i].update(
+      this.qBrCards[i].place(
         L,
-        cx,
-        cy,
-        cardW,
-        cardH,
-        `hc|${id}|${hProg.unlocked}|${hProg.level}|${hProg.cards}|${selected}|${isCap}|${upReady}`,
-        (ctx, w, h) => {
-          drawHeroAvatarCard(ctx, id, 10 * k, 8 * k, w - 20 * k, h - 20 * k, {
-            topCol: pal.top,
-            botCol: pal.bot,
-            lipCol: pal.lip,
-            lipH: 5 * k,
+        vp,
+        dx,
+        dy,
+        300,
+        266,
+        1,
+        0.5,
+        `hcB1|${id}|${hProg.unlocked}|${hProg.level}|${hProg.cards}|${selected}|${isCap}|${upReady}`,
+        ctx => {
+          drawHeroAvatarCard(ctx, id, 12, 10, 276, 242, {
+            topCol: cPal.top,
+            botCol: cPal.bot,
+            lipCol: cPal.lip,
+            lipH: 8,
             selected,
             locked: !hProg.unlocked,
-            borderW: 3.6 * k,
-            radius: 9 * k,
-            skew: -0.06,
+            borderW: 5.0,
+            radius: 12,
+            skew: -0.04,
+            portraitScale: 0.94,
+            portraitOffsetY: -6,
           });
 
-          // 底部深色姓名等级横幅
+          // 右上稀有度星级列
+          for (let s = 0; s < cPal.stars; s++) {
+            drawBrawlIcon(ctx, 'star', 266 - s * 22, 32, 26);
+          }
+
+          // 未解锁银挂锁角标
+          if (!hProg.unlocked) {
+            drawBrawlFx(ctx, 'padlock', 248, 172, 62, 62);
+          }
+
+          // 底部深海墨色姓名等级横条
           ctx.save();
-          traceSkewRoundedRect(ctx, 12 * k, h - 44 * k, w - 24 * k, 32 * k, 6 * k, -0.06);
-          ctx.fillStyle = 'rgba(10, 15, 30, 0.86)';
+          traceSkewRoundedRect(ctx, 16, 198, 268, 48, 8, -0.04);
+          ctx.fillStyle = 'rgba(8, 13, 28, 0.88)';
           ctx.fill();
           ctx.restore();
 
-          drawBrawlText(ctx, hSpec.name, 22 * k, h - 28 * k, {
-            size: Math.round(16.5 * k),
+          drawBrawlText(ctx, hSpec.name, 28, 222, {
+            size: 25,
             align: 'left',
             color: '#ffffff',
+            strokeW: 6.5,
           });
-          drawBrawlText(
-            ctx,
-            hProg.unlocked ? `Lv.${hProg.level}` : `${hSpec.unlockCoins}币`,
-            w - 22 * k,
-            h - 28 * k,
-            {
-              size: Math.round(15.5 * k),
-              align: 'right',
-              color: hProg.unlocked ? '#ffe84a' : '#ffd0a6',
-            },
-          );
 
-          // 左上【队长】黄签
-          if (isCap) {
-            drawSkewBadge(
-              ctx,
-              '★ 队长',
-              54 * k,
-              18 * k,
-              76 * k,
-              24 * k,
-              BS_YELLOW_TOP,
-              BS_YELLOW_BOT,
-              BS_YELLOW_LIP,
-              Math.round(13.5 * k),
-            );
+          if (hProg.unlocked) {
+            drawBrawlText(ctx, `Lv.${hProg.level}`, 272, 222, {
+              size: 25,
+              align: 'right',
+              color: '#ffe942',
+              strokeW: 6.5,
+            });
+          } else {
+            drawBrawlFx(ctx, 'shard', 180, 222, 32, 32);
+            drawBrawlText(ctx, `${hSpec.unlockCoins}币`, 274, 222, {
+              size: 21,
+              align: 'right',
+              color: '#ffd996',
+              strokeW: 5.5,
+            });
           }
-          // 右上选中绿勾或可升级绿标
+
+          // 左上金色【👑 队长】角标
+          if (isCap) {
+            drawSkewBadge(ctx, '👑 队长', 70, 26, 114, 34, BS_YELLOW_TOP, BS_YELLOW_BOT, BS_YELLOW_LIP, 21, -0.14);
+          }
+          // 右上选中绿勾或升级提示
           if (selected) {
-            drawSkewBadge(
-              ctx,
-              '✓',
-              w - 26 * k,
-              18 * k,
-              34 * k,
-              26 * k,
-              BS_GREEN_TOP,
-              BS_GREEN_BOT,
-              BS_GREEN_LIP,
-              Math.round(17 * k),
-            );
+            drawSkewBadge(ctx, '✓', 266, 26, 48, 38, BS_GREEN_TOP, BS_GREEN_BOT, BS_GREEN_LIP, 26, -0.12);
           } else if (upReady) {
-            drawSkewBadge(
-              ctx,
-              '↑',
-              w - 26 * k,
-              18 * k,
-              32 * k,
-              24 * k,
-              BS_GREEN_TOP,
-              BS_GREEN_BOT,
-              BS_GREEN_LIP,
-              Math.round(15 * k),
-            );
+            drawSkewBadge(ctx, '⬆', 266, 26, 44, 36, BS_GREEN_TOP, BS_GREEN_BOT, BS_GREEN_LIP, 22, -0.12);
           }
         },
       );
     }
 
-    // 右下【设为首发队长】 + 【升级 XXX金币】
-    const btnY = Math.round(this.H - 12 * k - 34 * k);
-    const eqW = Math.round(284 * k);
-    const eqH = Math.round(66 * k);
+    // 右下四切面双大钮：【设为首发队长】 + 【升级 XXX金币】
     const eqPress = this.equipSp.step(0, dt);
     const isAlreadyCap = save.captainId === hid;
-
-    this.qBrEquip.update(
+    this.qBrEquip.place(
       L,
-      Math.round(rightCX - 178 * k),
-      btnY,
-      eqW,
-      eqH,
-      `eq|${hid}|${isAlreadyCap}|${prog.unlocked}`,
-      (ctx, w, h) => {
+      vp,
+      620,
+      866,
+      430,
+      142,
+      1,
+      1,
+      `eqB1|${hid}|${isAlreadyCap}|${prog.unlocked}`,
+      ctx => {
         const active = prog.unlocked && !isAlreadyCap;
-        drawSkewPanel(ctx, 8 * k, 5 * k, w - 16 * k, h - 14 * k, {
+        drawSkewPanel(ctx, 10, 10, 408, 110, {
+          skew: -0.16,
           topCol: active ? BS_SKY_TOP : '#49587a',
-          botCol: active ? BS_SKY_BOT : '#2e3954',
-          lipCol: active ? BS_SKY_LIP : '#192033',
-          lipH: 6 * k,
-          borderW: 3.6 * k,
-          radius: 9 * k,
+          botCol: active ? BS_SKY_BOT : '#2d3852',
+          lipCol: active ? BS_SKY_LIP : '#181f30',
+          lipH: 12,
+          borderW: 5.5,
+          radius: 12,
+          bevel: 10,
         });
-        drawBrawlIcon(ctx, 'crown', 42 * k, h * 0.45, 36 * k);
+        drawBrawlIcon(ctx, 'crown', 74, 64, 58);
         drawBrawlText(
           ctx,
           isAlreadyCap ? '当前首发队长' : prog.unlocked ? '设为首发队长' : '招募后可上阵',
-          w * 0.57,
-          h * 0.46,
-          { size: Math.round(20 * k), color: '#ffffff' },
+          244,
+          65,
+          {
+            size: 33,
+            color: '#ffffff',
+            strokeW: 8.5,
+          },
         );
       },
-      { scale: 1 - eqPress * 0.05, offsetY: eqPress * 3 * k },
+      { scale: 1 - eqPress * 0.05, offsetY: eqPress * 4 },
     );
 
-    const upW = Math.round(316 * k);
-    const upH = Math.round(66 * k);
     const upPress = this.upgSp.step(0, dt);
-    this.qBrUpgrade.update(
+    this.qBrUpgrade.place(
       L,
-      Math.round(rightCX + 162 * k),
-      btnY,
-      upW,
-      upH,
-      `up|${hid}|${prog.unlocked}|${prog.level}|${canAct}|${needCoins}`,
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 8 * k, 5 * k, w - 16 * k, h - 14 * k, {
+      vp,
+      1056,
+      866,
+      468,
+      142,
+      1,
+      1,
+      `upB1|${hid}|${prog.unlocked}|${prog.level}|${canAct}|${needCoins}`,
+      ctx => {
+        drawSkewPanel(ctx, 10, 10, 446, 110, {
+          skew: -0.16,
           topCol: canAct ? BS_GREEN_TOP : '#4c5b78',
-          botCol: canAct ? BS_GREEN_BOT : '#313c54',
-          lipCol: canAct ? BS_GREEN_LIP : '#1b2233',
-          lipH: 6 * k,
-          borderW: 3.6 * k,
-          radius: 9 * k,
+          botCol: canAct ? BS_GREEN_BOT : '#303b52',
+          lipCol: canAct ? BS_GREEN_LIP : '#1a2130',
+          lipH: 12,
+          borderW: 5.5,
+          radius: 12,
+          bevel: 10,
         });
-        drawBrawlIcon(ctx, 'coin', 46 * k, h * 0.45, 38 * k);
+        drawBrawlIcon(ctx, 'coin', 82, 64, 58);
         const upTxt = !prog.unlocked
           ? `招募 ${sp.unlockCoins}金币`
           : prog.level >= 10
             ? '已达满级 MAX'
-            : `↑ 升级 ${needCoins}金币`;
-        drawBrawlText(ctx, upTxt, w * 0.57, h * 0.46, {
-          size: Math.round(21 * k),
+            : `⬆ 升级 ${needCoins}金币`;
+        drawBrawlText(ctx, upTxt, 266, 65, {
+          size: 34,
           color: '#ffffff',
+          strokeW: 8.5,
+          maxWidth: 320,
         });
       },
-      { scale: 1 - upPress * 0.05, offsetY: upPress * 3 * k },
+      { scale: 1 - upPress * 0.05, offsetY: upPress * 4 },
     );
   }
 
-  // ---------------------------------------------------------------- B2 三大赛事与章节选关页
-  private drawEventsB2(
-    save: SaveData,
-    dt: number,
-    k: number,
-    topY: number,
-    rightSafe: number,
-  ): void {
+  // ================================================================ B2 三大赛事与章节选关页（1536×1024 对位）
+  private drawEventsB2(save: SaveData, dt: number): void {
     const L = this.L;
-    this.drawSubHeader('选择对战赛事', 'swords', save, dt, k, topY, rightSafe);
+    const vp = this.vp;
+    this.drawSubHeaderB('选择对战赛事', 'swords', save, dt);
 
-    const cardW = Math.round(392 * k);
-    const cardH = Math.round(486 * k);
-    const cardY = Math.round(this.H * 0.475);
-    const gapX = Math.round(402 * k);
     const modes: LobbyEventMode[] = ['campaign', 'brawl', 'boss'];
-
     const st = getStageSpec(save.selectedStage);
     const stLocked = st.id > save.unlockedStage;
     const stStars = save.stageStars[st.id] ?? 0;
     const bst = getStageSpec(save.selectedBossStage);
 
+    // B2 原画实测三张高耸斜切赛事大卡: x=20 / 518 / 1016, y=132, w=500, h=704
     for (let i = 0; i < 3; i++) {
       const m = modes[i];
       const active = save.eventMode === m;
-      const cx = Math.round(this.W * 0.5 + (i - 1) * gapX);
+      const dx = 18 + i * 498;
       const spVal = this.evColSp[i].step(0, dt);
 
       const stateKey =
         i === 0
-          ? `ev0|${active}|${st.id}|${stLocked}|${stStars}`
+          ? `evB2_0|${active}|${st.id}|${stLocked}|${stStars}`
           : i === 1
-            ? `ev1|${active}|${this.rolledMutators.join(',')}`
-            : `ev2|${active}|${bst.id}`;
+            ? `evB2_1|${active}|${this.rolledMutators.join(',')}`
+            : `evB2_2|${active}|${bst.id}`;
 
-      this.qEvCols[i].update(
+      this.qEvCols[i].place(
         L,
-        cx,
-        cardY,
-        cardW,
-        cardH,
+        vp,
+        dx,
+        130,
+        504,
+        708,
+        0.5,
+        0.5,
         stateKey,
-        (ctx, w, h) => {
-          const padX = 14 * k;
-          const padY = 10 * k;
-          const cw = w - padX * 2;
-          const ch = h - padY * 2 - 8 * k;
-          const skew = -0.05;
+        ctx => {
+          const skew = -0.06;
+          const hTop = i === 0 ? '#1eedb8' : i === 1 ? '#b54aff' : '#ff573b';
+          const hBot = i === 0 ? '#0d9ad6' : i === 1 ? '#6b17d6' : '#c71a20';
+          const hLip = i === 0 ? '#074d78' : i === 1 ? '#390980' : '#700a10';
 
-          const hTop = i === 0 ? '#1de6b5' : i === 1 ? '#b247ff' : '#ff5538';
-          const hBot = i === 0 ? '#0d9bd6' : i === 1 ? '#6e19d9' : '#c91c22';
-          const hLip = i === 0 ? '#084e78' : i === 1 ? '#3b0a82' : '#730c12';
-
-          drawSkewPanel(ctx, padX, padY, cw, ch, {
+          drawSkewPanel(ctx, 18, 12, 468, 672, {
             skew,
-            radius: 12 * k,
+            radius: 16,
             topCol: hTop,
             botCol: hBot,
             lipCol: hLip,
-            lipH: 8 * k,
-            borderW: 4.2 * k,
+            lipH: 12,
+            borderW: 5.5,
+            bevel: 9,
             glowCol: active ? '#ffe938' : undefined,
-            glowW: active ? 7 * k : 0,
+            glowW: active ? 10 : 0,
           });
 
-          // 内部插画裁剪窗口
-          const artY = padY + 50 * k;
-          const artH = ch - 138 * k;
+          // 立绘大图视窗
+          const artY = 74;
+          const artH = 468;
           ctx.save();
-          traceSkewRoundedRect(ctx, padX + 5 * k, artY, cw - 10 * k, artH, 8 * k, skew);
+          traceSkewRoundedRect(ctx, 28, artY, 448, artH, 10, skew);
           ctx.clip();
-          drawBrawlBanner(ctx, m, padX - 18 * k, artY, cw + 36 * k, artH);
-          const botShade = ctx.createLinearGradient(0, artY + artH * 0.42, 0, artY + artH);
+          drawBrawlBanner(ctx, m, 8, artY, 488, artH);
+          const botShade = ctx.createLinearGradient(0, artY + artH * 0.45, 0, artY + artH);
           botShade.addColorStop(0, 'rgba(8, 12, 26, 0)');
           botShade.addColorStop(1, 'rgba(8, 12, 26, 0.88)');
           ctx.fillStyle = botShade;
-          ctx.fillRect(padX - 20 * k, artY, cw + 40 * k, artH);
+          ctx.fillRect(0, artY, 504, artH);
           ctx.restore();
 
-          // 顶部横幅标题
+          // 顶部赛事标题横幅
           const headTitle =
             i === 0 ? '主线征程 · 固定规则闯关' : i === 1 ? '爆裂词条乱斗 · 随机事件' : '首领围猎 · 限时高难悬赏';
           const headIcon: BrawlIconId = i === 0 ? 'crown' : i === 1 ? 'energy_cards' : 'crest_goose';
-          drawBrawlIcon(ctx, headIcon, padX + 32 * k, padY + 26 * k, 34 * k);
-          drawBrawlText(ctx, headTitle, w * 0.54, padY + 26 * k, {
-            size: Math.round(18.5 * k),
+          drawBrawlIcon(ctx, headIcon, 60, 44, 52);
+          drawBrawlText(ctx, headTitle, 274, 44, {
+            size: 27,
             color: '#ffffff',
-            maxWidth: cw - 68 * k,
+            strokeW: 7,
+            maxWidth: 376,
           });
 
-          // 插画底部核心信息与底栏操作控件
-          const footY = artY + artH + 8 * k;
+          const footY = artY + artH + 14;
           if (i === 0) {
-            drawSkewPanel(ctx, padX + 26 * k, artY + artH - 64 * k, cw - 52 * k, 52 * k, {
-              skew: -0.05,
-              topCol: stLocked ? '#4e5b75' : '#233666',
-              botCol: stLocked ? '#2c3547' : '#121c3b',
+            drawSkewPanel(ctx, 48, artY + artH - 86, 408, 72, {
+              skew: -0.06,
+              topCol: stLocked ? '#4e5b75' : '#263b70',
+              botCol: stLocked ? '#2c3547' : '#121d3d',
               lipCol: '#090e1f',
-              lipH: 3 * k,
-              borderW: 2.8 * k,
-              radius: 7 * k,
+              lipH: 5,
+              borderW: 4.0,
+              radius: 10,
+              chisel: false,
             });
             drawBrawlText(
               ctx,
               `${stLocked ? '🔒 ' : ''}第${st.id}关 · ${st.name}`,
-              w * 0.5,
-              artY + artH - 45 * k,
-              { size: Math.round(18 * k), color: stLocked ? '#cbd5e8' : '#ffe94a' },
+              252,
+              artY + artH - 60,
+              {
+                size: 26,
+                color: stLocked ? '#cbd5e8' : '#ffe94a',
+                strokeW: 6.5,
+              },
             );
-            drawBrawlText(ctx, stLocked ? `先通关第 ${st.id - 1} 关解锁` : st.sub, w * 0.5, artY + artH - 23 * k, {
-              size: Math.round(12.5 * k),
-              color: '#e3efff',
-              maxWidth: cw - 68 * k,
+            drawBrawlText(ctx, stLocked ? `先通关第 ${st.id - 1} 关解锁` : st.sub, 252, artY + artH - 28, {
+              size: 18,
+              color: '#e6f2ff',
+              maxWidth: 380,
             });
 
-            drawBrawlText(ctx, `三星通关奖: +${st.rewardCoins}金币  +75奖杯`, w * 0.5, footY + 14 * k, {
-              size: Math.round(14.5 * k),
+            drawBrawlIcon(ctx, 'star', 56, footY + 20, 40);
+            drawBrawlText(ctx, `三星通关奖: +${st.rewardCoins}金币  +75奖杯`, 264, footY + 20, {
+              size: 22,
               color: '#fff6b8',
+              strokeW: 6,
             });
-            drawSkewPanel(ctx, padX + 18 * k, footY + 30 * k, cw - 36 * k, 42 * k, {
-              skew: -0.05,
+            drawSkewPanel(ctx, 42, footY + 48, 420, 62, {
+              skew: -0.10,
               topCol: BS_YELLOW_TOP,
               botCol: BS_YELLOW_BOT,
               lipCol: BS_YELLOW_LIP,
-              lipH: 4 * k,
-              borderW: 3.0 * k,
-              radius: 8 * k,
+              lipH: 7,
+              borderW: 4.5,
+              radius: 10,
+              bevel: 6,
             });
-            drawBrawlText(ctx, '‹ 上一关     |     下一关 ›', w * 0.5, footY + 51 * k, {
-              size: Math.round(17 * k),
+            drawBrawlText(ctx, '‹ 上一关     |     下一关 ›', 252, footY + 79, {
+              size: 26,
               color: '#ffffff',
+              strokeW: 7,
             });
           } else if (i === 1) {
-            // 三枚词条徽章
             for (let mIdx = 0; mIdx < 3; mIdx++) {
               const mid = this.rolledMutators[mIdx] ?? 'twin';
-              const mw = (cw - 32 * k) / 3;
-              const mx = padX + 12 * k + mIdx * (mw + 4 * k);
-              drawSkewPanel(ctx, mx, artY + artH - 54 * k, mw, 42 * k, {
-                skew: -0.04,
-                topCol: '#3d1975',
-                botCol: '#1f0b45',
-                lipCol: '#0f0524',
-                lipH: 3 * k,
-                borderW: 2.5 * k,
-                radius: 6 * k,
+              const mw = 136;
+              const mx = 42 + mIdx * 142;
+              drawSkewPanel(ctx, mx, artY + artH - 76, mw, 60, {
+                skew: -0.05,
+                topCol: '#451c85',
+                botCol: '#210b47',
+                lipCol: '#0f0424',
+                lipH: 4,
+                borderW: 3.6,
+                radius: 8,
+                chisel: false,
               });
-              drawBrawlText(ctx, `[${MUTATOR_TEXT[mid].name}]`, mx + mw * 0.5, artY + artH - 33 * k, {
-                size: Math.round(14 * k),
+              drawBrawlText(ctx, `[${MUTATOR_TEXT[mid].name}]`, mx + mw * 0.5, artY + artH - 46, {
+                size: 21,
                 color: '#ffe84d',
-                maxWidth: mw - 8 * k,
+                strokeW: 5.5,
+                maxWidth: mw - 12,
               });
             }
-            drawBrawlText(ctx, '胜利奖励: +30奖杯  +100战令章', w * 0.5, footY + 14 * k, {
-              size: Math.round(14.5 * k),
-              color: '#f2dcff',
+            drawBrawlIcon(ctx, 'trophy', 62, footY + 20, 36);
+            drawBrawlText(ctx, '胜利奖励: +30奖杯  +100战令章', 264, footY + 20, {
+              size: 22,
+              color: '#f5deff',
+              strokeW: 6,
             });
-            drawSkewPanel(ctx, padX + 42 * k, footY + 30 * k, cw - 84 * k, 42 * k, {
-              skew: -0.05,
+            drawSkewPanel(ctx, 74, footY + 48, 356, 62, {
+              skew: -0.10,
               topCol: BS_YELLOW_TOP,
               botCol: BS_YELLOW_BOT,
               lipCol: BS_YELLOW_LIP,
-              lipH: 4 * k,
-              borderW: 3.0 * k,
-              radius: 8 * k,
+              lipH: 7,
+              borderW: 4.5,
+              radius: 10,
+              bevel: 6,
             });
-            drawBrawlIcon(ctx, 'dice', w * 0.34, footY + 51 * k, 32 * k);
-            drawBrawlText(ctx, '摇词条', w * 0.56, footY + 51 * k, {
-              size: Math.round(19 * k),
+            drawBrawlIcon(ctx, 'dice', 176, footY + 79, 48);
+            drawBrawlText(ctx, '摇词条', 284, footY + 79, {
+              size: 30,
               color: '#ffffff',
+              strokeW: 7.5,
             });
           } else {
-            drawSkewPanel(ctx, padX + 42 * k, artY + artH - 58 * k, cw - 84 * k, 46 * k, {
-              skew: -0.05,
-              topCol: '#7a1515',
-              botCol: '#3d0808',
-              lipCol: '#1f0303',
-              lipH: 3 * k,
-              borderW: 2.8 * k,
-              radius: 7 * k,
+            drawSkewPanel(ctx, 76, artY + artH - 80, 352, 64, {
+              skew: -0.06,
+              topCol: '#851717',
+              botCol: '#420808',
+              lipCol: '#210303',
+              lipH: 4,
+              borderW: 4.0,
+              radius: 10,
+              chisel: false,
             });
-            drawBrawlText(ctx, bst.name, w * 0.5, artY + artH - 35 * k, {
-              size: Math.round(20 * k),
-              color: '#ffe84a',
+            drawBrawlText(ctx, bst.name, 252, artY + artH - 48, {
+              size: 30,
+              color: '#ffe94a',
+              strokeW: 7.5,
             });
-            drawBrawlText(ctx, `4人小队全员齐上 · 赢 +${bst.rewardCoins + 60}币`, w * 0.5, footY + 14 * k, {
-              size: Math.round(14.5 * k),
-              color: '#ffe2d9',
+            drawBrawlIcon(ctx, 'star_chest', 64, footY + 20, 40);
+            drawBrawlText(ctx, `4人小队齐上 · 赢 +${bst.rewardCoins + 60}币`, 266, footY + 20, {
+              size: 22,
+              color: '#ffe4dc',
+              strokeW: 6,
             });
-            drawSkewPanel(ctx, padX + 26 * k, footY + 30 * k, cw - 52 * k, 42 * k, {
-              skew: -0.05,
+            drawSkewPanel(ctx, 52, footY + 48, 400, 62, {
+              skew: -0.10,
               topCol: BS_ORANGE_TOP,
               botCol: BS_ORANGE_BOT,
               lipCol: BS_ORANGE_LIP,
-              lipH: 4 * k,
-              borderW: 3.0 * k,
-              radius: 8 * k,
+              lipH: 7,
+              borderW: 4.5,
+              radius: 10,
+              bevel: 6,
             });
-            drawBrawlText(ctx, `‹ 切换首领 (${BIOME_NAME[bst.biome]}) ›`, w * 0.5, footY + 51 * k, {
-              size: Math.round(16 * k),
+            drawBrawlText(ctx, `‹ 切换首领 (${BIOME_NAME[bst.biome]}) ›`, 252, footY + 79, {
+              size: 25,
               color: '#ffffff',
+              strokeW: 6.5,
             });
           }
         },
-        {
-          scale: (active ? 1.02 : 0.985) * (1 - spVal * 0.03),
-          offsetY: spVal * 3 * k,
-        },
+        { scale: (active ? 1.015 : 0.99) * (1 - spVal * 0.03), offsetY: spVal * 4 },
       );
     }
 
-    // 右下巨型黄金【锁定赛事并开战！】
-    const goW = Math.round(372 * k);
-    const goH = Math.round(78 * k);
+    // 右下四切面黄金巨钮：【锁定赛事并开战!】 (B2 原画实测 x=880..1525, y=835..1005)
     const goPress = this.evGoSp.step(0, dt);
-    this.qEvStart.update(
+    this.qEvStart.place(
       L,
-      Math.round(this.W - 22 * k - goW * 0.5),
-      Math.round(this.H - 8 * k - goH * 0.5),
-      goW,
-      goH,
-      'evGoBtn',
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 10 * k, 5 * k, w - 20 * k, h - 16 * k, {
-          topCol: BS_YELLOW_TOP,
-          botCol: BS_YELLOW_BOT,
-          lipCol: BS_YELLOW_LIP,
-          lipH: 8 * k,
-          borderW: 4.0 * k,
-          radius: 10 * k,
+      vp,
+      884,
+      842,
+      636,
+      166,
+      1,
+      1,
+      'evGoB2',
+      ctx => {
+        drawSkewPanel(ctx, 18, 10, 598, 134, {
+          skew: -0.20,
+          topCol: '#ffee3b',
+          botCol: '#ffa600',
+          lipCol: '#c46000',
+          lipH: 14,
+          borderW: 5.5,
+          radius: 14,
+          bevel: 12,
         });
-        drawBrawlIcon(ctx, 'swords', 54 * k, h * 0.45, 44 * k);
-        drawBrawlText(ctx, '锁定赛事并开战!', w * 0.56, h * 0.46, {
-          size: Math.round(27 * k),
+        drawBrawlIcon(ctx, 'swords', 98, 77, 74);
+        drawBrawlText(ctx, '锁定赛事并开战!', 360, 77, {
+          size: 46,
           color: '#ffffff',
-          strokeW: Math.max(4, 6.5 * k),
+          botColor: '#fff4c8',
+          strokeW: 11.5,
+          shadowY: 6,
         });
       },
-      { scale: 1 - goPress * 0.05, offsetY: goPress * 4 * k },
+      { scale: 1 - goPress * 0.05, offsetY: goPress * 5 },
     );
   }
 
-  // ---------------------------------------------------------------- B3 乱斗战令与荣誉征程悬赏页
-  private drawQuestsB3(
-    save: SaveData,
-    dt: number,
-    k: number,
-    topY: number,
-    rightSafe: number,
-  ): void {
+  // ================================================================ B3 乱斗战令与每日悬赏任务页（1536×1024 对位）
+  private drawQuestsB3(save: SaveData, dt: number): void {
     const L = this.L;
-    this.drawSubHeader('乱斗战令与悬赏任务', 'pass_ticket', save, dt, k, topY, rightSafe);
+    const vp = this.vp;
+    this.drawSubHeaderB('乱斗战令与悬赏任务', 'pass_ticket', save, dt);
 
     const claimJ = nextClaimableJourney(save);
     const passReady = isPassChestClaimable(save);
@@ -1808,62 +1914,66 @@ export class WormLobby {
     const curTok = save.passTokens % PASS_TOKENS_PER_TIER;
     const pPress = this.passSp.step(0, dt);
 
-    // 上半屏：横向 5 节点荣誉战令奖励轨道（1:1 对应 B3）
-    const trackW = Math.round(1220 * k);
-    const trackH = Math.round(256 * k);
-    const trackY = Math.round(this.H * 0.305);
-
-    this.qPassTrack.update(
+    // 上半屏：5 节点荣誉战令奖励轨道 (B3 原画实测 y=90..505)
+    this.qPassTrack.place(
       L,
-      Math.round(this.W * 0.5),
-      trackY,
-      trackW,
-      trackH,
-      `pass|${curLv}|${save.passTokens}|${passReady}|${!!claimJ}`,
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 12 * k, 18 * k, w - 24 * k, h - 28 * k, {
+      vp,
+      20,
+      90,
+      1496,
+      416,
+      0.5,
+      0.5,
+      `passB3|${curLv}|${save.passTokens}|${passReady}|${!!claimJ}`,
+      ctx => {
+        drawSkewPanel(ctx, 12, 56, 1472, 342, {
           skew: -0.03,
-          topCol: '#242e66',
-          botCol: '#131940',
-          lipCol: '#090d24',
-          lipH: 6 * k,
-          borderW: 3.8 * k,
-          radius: 12 * k,
+          topCol: '#242e69',
+          botCol: '#12183d',
+          lipCol: '#080c22',
+          lipH: 9,
+          borderW: 5.2,
+          radius: 16,
+          bevel: 8,
         });
 
-        // 左上战令等级横幅
-        drawSkewPanel(ctx, 26 * k, 4 * k, 490 * k, 42 * k, {
-          skew: -0.08,
+        // 左上紫金战令等级横幅（骑跨轨道上沿）
+        drawSkewPanel(ctx, 28, 8, 860, 74, {
+          skew: -0.16,
           topCol: BS_PURPLE_TOP,
           botCol: BS_PURPLE_BOT,
           lipCol: BS_PURPLE_LIP,
-          lipH: 4 * k,
-          borderW: 3.2 * k,
-          radius: 8 * k,
+          lipH: 7,
+          borderW: 5.0,
+          radius: 12,
+          bevel: 7,
         });
-        drawBrawlIcon(ctx, 'pass_ticket', 58 * k, 25 * k, 42 * k);
+        drawBrawlIcon(ctx, 'pass_ticket', 92, 44, 92, -0.06);
         drawBrawlText(
           ctx,
           `荣誉战令轨道 Lv.${curLv} · ${passReady ? PASS_TOKENS_PER_TIER : curTok}/${PASS_TOKENS_PER_TIER} 奖章`,
-          286 * k,
-          25 * k,
-          { size: Math.round(19 * k), color: '#ffffff' },
+          488,
+          46,
+          {
+            size: 34,
+            color: '#ffffff',
+            strokeW: 8.5,
+          },
         );
 
-        // 贯穿节点背后的金色能量横杠
+        // 贯穿节点背后的黄金进度能量横杠
         drawBrawlProgressBar(
           ctx,
-          64 * k,
-          h * 0.53,
-          w - 140 * k,
-          16 * k,
+          84,
+          236,
+          1320,
+          26,
           passReady ? 0.45 : 0.25 + (curTok / PASS_TOKENS_PER_TIER) * 0.2,
-          '#ffe63b',
-          '#ff9d0a',
+          '#ffee42',
+          '#ff9d08',
           0,
         );
 
-        // 5 张战令里程碑节点卡
         const baseTier = Math.max(1, curLv - 1);
         const nodes: Array<{
           lv: number;
@@ -1886,109 +1996,117 @@ export class WormLobby {
           { lv: baseTier + 4, hero: 'white_boss', label: '史诗英雄【叛逆白霸】', grand: true },
         ];
 
-        let curX = 32 * k;
+        let curX = 46;
         for (let idx = 0; idx < nodes.length; idx++) {
           const nd = nodes[idx];
-          const cw = nd.grand ? 268 * k : 182 * k;
-          const ch = 166 * k;
-          const cy = 62 * k;
+          const cw = nd.grand ? 356 : 236;
+          const ch = 266;
+          const cy = 108;
           drawSkewPanel(ctx, curX, cy, cw, ch, {
             skew: -0.04,
-            topCol: nd.ready ? BS_YELLOW_TOP : nd.grand ? '#a43bff' : '#5528b5',
-            botCol: nd.ready ? BS_YELLOW_BOT : nd.grand ? '#5c12b5' : '#321478',
+            topCol: nd.ready ? BS_YELLOW_TOP : nd.grand ? '#a83dff' : '#582ab8',
+            botCol: nd.ready ? BS_YELLOW_BOT : nd.grand ? '#5d12b5' : '#321478',
             lipCol: nd.ready ? BS_YELLOW_LIP : '#1b0847',
-            lipH: 5 * k,
-            borderW: 3.4 * k,
-            radius: 10 * k,
-            glowCol: nd.ready || nd.grand ? '#ffe838' : undefined,
-            glowW: nd.ready ? 6 * k : 3 * k,
+            lipH: 8,
+            borderW: 4.8,
+            radius: 14,
+            bevel: 8,
+            glowCol: nd.ready || nd.grand ? '#ffe938' : undefined,
+            glowW: nd.ready ? 10 : 5,
           });
 
-          // 顶部等级六角牌
+          // 顶部六角风等级铭牌
           drawSkewBadge(
             ctx,
             `${nd.lv}`,
             curX + cw * 0.5,
             cy,
-            46 * k,
-            26 * k,
-            nd.ready || nd.grand ? BS_YELLOW_TOP : '#8a5cff',
-            nd.ready || nd.grand ? BS_YELLOW_BOT : '#572ec4',
+            66,
+            40,
+            nd.ready || nd.grand ? BS_YELLOW_TOP : '#b88cff',
+            nd.ready || nd.grand ? BS_YELLOW_BOT : '#6c3fd1',
             '#2a1170',
-            Math.round(15 * k),
+            26,
+            -0.08,
           );
 
           if (nd.hero) {
-            drawHeroAvatarCard(ctx, nd.hero, curX + 18 * k, cy + 16 * k, cw - 36 * k, ch - 52 * k, {
-              topCol: '#c65eff',
-              botCol: '#6d19c9',
-              lipH: 2 * k,
-              borderW: 2.4 * k,
+            drawHeroAvatarCard(ctx, nd.hero, curX + 24, cy + 26, cw - 48, ch - 84, {
+              topCol: '#cf66ff',
+              botCol: '#6d17c9',
+              lipH: 4,
+              borderW: 3.8,
               skew: -0.03,
+              portraitScale: 0.96,
             });
             drawSkewBadge(
               ctx,
               '史诗',
-              curX + cw - 42 * k,
-              cy + 26 * k,
-              54 * k,
-              22 * k,
+              curX + cw - 56,
+              cy + 40,
+              76,
+              32,
               BS_PURPLE_TOP,
               BS_PURPLE_BOT,
               BS_PURPLE_LIP,
-              Math.round(12.5 * k),
+              20,
+              -0.12,
             );
           } else if (nd.icon) {
-            drawBrawlIcon(ctx, nd.icon, curX + cw * 0.5, cy + 68 * k, 84 * k);
+            drawBrawlIcon(ctx, nd.icon, curX + cw * 0.5, cy + 108, 132);
           }
 
-          drawBrawlText(ctx, nd.label, curX + cw * 0.5, cy + 124 * k, {
-            size: Math.round(15.5 * k),
+          drawBrawlText(ctx, nd.label, curX + cw * 0.5, cy + 198, {
+            size: 24,
             color: '#ffffff',
-            maxWidth: cw - 18 * k,
+            strokeW: 6.5,
+            maxWidth: cw - 28,
           });
 
           if (nd.claimed) {
-            drawSkewBadge(
-              ctx,
-              '✓ 已领取',
-              curX + cw * 0.5,
-              cy + 149 * k,
-              106 * k,
-              24 * k,
-              '#2f6e49',
-              '#1c472e',
-              '#0e2919',
-              Math.round(13 * k),
-            );
+            drawSkewBadge(ctx, '✓ 已领取', curX + cw * 0.5, cy + 238, 152, 36, '#2d7548', '#1a4a2d', '#0d2918', 21);
           } else if (nd.ready) {
             drawSkewBadge(
               ctx,
               '点击领取!',
               curX + cw * 0.5,
-              cy + 149 * k,
-              128 * k,
-              26 * k,
-              BS_GREEN_TOP,
-              BS_GREEN_BOT,
-              BS_GREEN_LIP,
-              Math.round(14.5 * k),
+              cy + 238,
+              186,
+              42,
+              BS_YELLOW_TOP,
+              BS_YELLOW_BOT,
+              BS_YELLOW_LIP,
+              24,
             );
           }
 
-          curX += cw + 22 * k;
+          curX += cw + 26;
         }
       },
-      { scale: 1 - pPress * 0.02, offsetY: pPress * 2 * k },
+      { scale: 1 - pPress * 0.02, offsetY: pPress * 3 },
     );
 
-    // 下半屏：2×2 每日与赛季悬赏任务卡
-    const qW = Math.round(594 * k);
-    const qH = Math.round(132 * k);
-    const qRow0Y = Math.round(this.H * 0.65);
-    const qRowGap = Math.round(140 * k);
-    const qColGap = Math.round(608 * k);
+    // 中部【每日与赛季悬赏】绿勾夹板横幅 (B3 原画实测 x=46..580, y=505..598)
+    this.qQuestHead.place(L, vp, 34, 502, 560, 98, 0, 0.5, 'qHeadB3', ctx => {
+      drawSkewPanel(ctx, 22, 18, 518, 64, {
+        skew: -0.18,
+        topCol: BS_PURPLE_TOP,
+        botCol: BS_PURPLE_BOT,
+        lipCol: BS_PURPLE_LIP,
+        lipH: 7,
+        borderW: 4.8,
+        radius: 12,
+        bevel: 6,
+      });
+      drawBrawlFx(ctx, 'quest_board', 82, 48, 96, 92, -0.08);
+      drawBrawlText(ctx, '每日与赛季悬赏', 312, 50, {
+        size: 36,
+        color: '#ffffff',
+        strokeW: 9,
+      });
+    });
 
+    // 下半屏：2×2 每日与赛季悬赏任务大卡 (B3 原画实测 x=14 / 774, y=602 / 802, w=748, h=192)
     for (let i = 0; i < QUEST_DEFS.length; i++) {
       const def = QUEST_DEFS[i];
       const tier = save.questTier[def.id] ?? 0;
@@ -1997,93 +2115,88 @@ export class WormLobby {
       const ready = cur >= goal;
       const col = i % 2;
       const row = Math.floor(i / 2);
-      const qx = Math.round(this.W * 0.5 + (col === 0 ? -0.5 : 0.5) * qColGap);
-      const qy = qRow0Y + row * qRowGap;
       const qPress = this.questSp[i].step(0, dt);
 
-      this.qQuests[i].update(
+      this.qQuests[i].place(
         L,
-        qx,
-        qy,
-        qW,
-        qH,
-        `q${i}|${cur}|${goal}|${ready}`,
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 10 * k, 6 * k, w - 20 * k, h - 16 * k, {
+        vp,
+        14 + col * 758,
+        600 + row * 198,
+        750,
+        192,
+        col === 0 ? 0 : 1,
+        1,
+        `qB3_${i}|${cur}|${goal}|${ready}`,
+        ctx => {
+          drawSkewPanel(ctx, 10, 8, 730, 166, {
             skew: -0.05,
-            topCol: ready ? '#1e94ff' : '#5e2ed6',
-            botCol: ready ? '#0e5bc4' : '#381594',
-            lipCol: ready ? '#073275' : '#1d0954',
-            lipH: 6 * k,
-            borderW: 3.6 * k,
-            radius: 10 * k,
-            glowCol: ready ? '#ffe838' : undefined,
+            topCol: ready ? '#219bff' : '#6c33e0',
+            botCol: ready ? '#0e5bc7' : '#3d1596',
+            lipCol: ready ? '#073275' : '#1f0854',
+            lipH: 8,
+            borderW: 5.0,
+            radius: 14,
+            bevel: 8,
+            glowCol: ready ? '#ffe938' : undefined,
           });
 
-          drawBrawlIcon(ctx, QUEST_ICONS[i % QUEST_ICONS.length], 68 * k, h * 0.48, 86 * k);
-          drawBrawlText(ctx, def.title, 128 * k, 42 * k, {
-            size: Math.round(20 * k),
+          drawBrawlIcon(ctx, QUEST_ICONS[i % QUEST_ICONS.length], 98, 90, 142);
+          drawBrawlText(ctx, def.title, 184, 58, {
+            size: 29,
             align: 'left',
             color: '#ffffff',
-            maxWidth: w - 290 * k,
+            strokeW: 7.5,
+            maxWidth: 360,
           });
 
-          drawBrawlProgressBar(
-            ctx,
-            128 * k,
-            72 * k,
-            w - 296 * k,
-            24 * k,
-            cur / Math.max(1, goal),
-            '#55f55d',
-            '#1cc231',
-            -0.06,
-          );
-          drawBrawlText(ctx, `${cur}/${goal}`, 128 * k + (w - 296 * k) * 0.5, 84 * k, {
-            size: Math.round(15 * k),
+          drawBrawlProgressBar(ctx, 184, 106, 356, 36, cur / Math.max(1, goal), '#62f759', '#19bf2e', -0.10);
+          drawBrawlText(ctx, `${cur}/${goal}`, 362, 124, {
+            size: 24,
             color: '#ffffff',
+            strokeW: 6.5,
           });
 
-          // 右侧领奖金按钮
-          const bw = 136 * k;
-          const bh = 74 * k;
-          const bx = w - bw - 22 * k;
-          const by = (h - bh - 8 * k) * 0.5;
-          drawSkewPanel(ctx, bx, by, bw, bh, {
-            skew: -0.06,
+          // 右侧黄金领奖方钮
+          drawSkewPanel(ctx, 560, 34, 158, 112, {
+            skew: -0.08,
             topCol: BS_YELLOW_TOP,
             botCol: BS_YELLOW_BOT,
             lipCol: BS_YELLOW_LIP,
-            lipH: 4 * k,
-            borderW: 3.0 * k,
-            radius: 8 * k,
+            lipH: 7,
+            borderW: 4.5,
+            radius: 12,
+            bevel: 7,
           });
           if (ready) {
-            drawBrawlText(ctx, '领取', bx + bw * 0.5, by + 25 * k, {
-              size: Math.round(19 * k),
+            drawBrawlText(ctx, '领取', 639, 68, {
+              size: 30,
               color: '#ffffff',
+              strokeW: 7.5,
             });
-            drawBrawlText(ctx, `+${def.rewardTokens}章`, bx + bw * 0.5, by + 51 * k, {
-              size: Math.round(16 * k),
+            drawBrawlText(ctx, `+${def.rewardTokens}章`, 639, 110, {
+              size: 25,
               color: '#fff6c2',
+              strokeW: 6.5,
             });
           } else {
-            drawBrawlText(ctx, `+${def.rewardTokens}章`, bx + bw * 0.5, by + 25 * k, {
-              size: Math.round(17 * k),
+            drawBrawlText(ctx, `+${def.rewardTokens}章`, 639, 68, {
+              size: 27,
               color: '#ffffff',
+              strokeW: 7,
             });
-            drawBrawlText(ctx, `+${def.rewardCoins}币`, bx + bw * 0.5, by + 51 * k, {
-              size: Math.round(16 * k),
+            drawBrawlText(ctx, `+${def.rewardCoins}币`, 639, 110, {
+              size: 25,
               color: '#fff6c2',
+              strokeW: 6.5,
             });
           }
         },
-        { scale: 1 - qPress * 0.04, offsetY: qPress * 3 * k },
+        { scale: 1 - qPress * 0.04, offsetY: qPress * 4 },
       );
     }
   }
 
-  // ---------------------------------------------------------------- B4 三连点爆裂开箱演出页
+  // ================================================================ B4 三连点爆裂开箱演出页（1536×1024 对位）
   private drawChestB4(
     save: SaveData,
     dt: number,
@@ -2095,80 +2208,121 @@ export class WormLobby {
           result: ChestRewardResult | null;
         }
       | undefined,
-    k: number,
-    topY: number,
   ): void {
     const L = this.L;
+    const vp = this.vp;
     const opened = !!chestState?.opened;
     const res = chestState?.result ?? null;
     const vTier = chestState?.visualTier ?? 'common';
     const tapsLeft = Math.max(1, 3 - (chestState?.tapCount ?? 0));
 
+    // 四周飞散金币宝石彩带簇（还原 B4 爆箱狂欢氛围！）
+    this.qChestConfettiL.place(L, vp, -10, 40, 340, 290, 0, 0, 'cfL', ctx => {
+      drawBrawlFx(ctx, 'loot_confetti', 170, 145, 310, 260, -0.22);
+    });
+    this.qChestConfettiR.place(L, vp, 1210, 520, 340, 290, 1, 1, 'cfR', ctx => {
+      drawBrawlFx(ctx, 'loot_confetti', 170, 145, 310, 260, 0.35);
+    });
+
     // 左上返回按钮
     const bPress = this.backSp.step(0, dt);
-    this.qTopBack.update(
+    this.qTopBack.place(
       L,
-      Math.round(88 * k),
-      topY,
-      Math.round(140 * k),
-      Math.round(50 * k),
-      'chestBack',
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 11 * k, {
+      vp,
+      16,
+      16,
+      216,
+      70,
+      0,
+      0,
+      'chestBackB4',
+      ctx => {
+        drawSkewPanel(ctx, 8, 6, 200, 52, {
+          skew: -0.18,
           topCol: BS_YELLOW_TOP,
           botCol: BS_YELLOW_BOT,
           lipCol: BS_YELLOW_LIP,
-          lipH: 4 * k,
-          borderW: 3.2 * k,
-          radius: 8 * k,
+          lipH: 6,
+          borderW: 4.5,
+          radius: 10,
+          bevel: 6,
         });
-        drawBrawlText(ctx, '‹ 返回大厅', w * 0.5, h * 0.44, { size: Math.round(18 * k), color: '#ffffff' });
+        drawBrawlText(ctx, '‹ 返回大厅', 108, 32, { size: 26, color: '#ffffff', strokeW: 7 });
       },
       { scale: 1 - bPress * 0.05 },
     );
 
-    // 顶部紫金大横幅（1:1 对应 B4 顶部★★★大爆绶带）
-    const ribW = Math.round(760 * k);
-    const ribH = Math.round(108 * k);
+    // 顶部紫金大绶带 (B4 原画实测 x=306..1213, y=5..200)
     const starCount = vTier === 'epic' ? 3 : vTier === 'rare' ? 2 : 1;
-
-    this.qChestRibbon.update(
+    this.qChestRibbon.place(
       L,
-      Math.round(this.W * 0.5),
-      Math.round(74 * k),
-      ribW,
-      ribH,
-      `chRib|${opened}|${vTier}|${tapsLeft}|${res?.tierLabel ?? ''}`,
-      (ctx, w, h) => {
-        const topC = vTier === 'epic' ? '#b03bff' : vTier === 'rare' ? '#8c33ff' : '#268dff';
+      vp,
+      286,
+      8,
+      964,
+      188,
+      0.5,
+      0,
+      `chRibB4|${opened}|${vTier}|${tapsLeft}|${res?.tierLabel ?? ''}`,
+      ctx => {
+        // 左右金色燕尾飘带底座
+        drawSkewPanel(ctx, 26, 48, 140, 96, {
+          skew: -0.22,
+          topCol: BS_YELLOW_TOP,
+          botCol: BS_YELLOW_BOT,
+          lipCol: BS_YELLOW_LIP,
+          lipH: 8,
+          borderW: 4.8,
+          radius: 10,
+        });
+        drawSkewPanel(ctx, 798, 48, 140, 96, {
+          skew: -0.22,
+          topCol: BS_YELLOW_TOP,
+          botCol: BS_YELLOW_BOT,
+          lipCol: BS_YELLOW_LIP,
+          lipH: 8,
+          borderW: 4.8,
+          radius: 10,
+        });
+
+        const topC = vTier === 'epic' ? '#b842ff' : vTier === 'rare' ? '#8c33ff' : '#268dff';
         const botC = vTier === 'epic' ? '#6712cc' : vTier === 'rare' ? '#4f12ad' : '#124fb5';
-        drawSkewPanel(ctx, 24 * k, 8 * k, w - 48 * k, h - 22 * k, {
-          skew: -0.1,
+        drawSkewPanel(ctx, 92, 16, 780, 132, {
+          skew: -0.14,
           topCol: topC,
           botCol: botC,
           lipCol: '#290766',
-          lipH: 7 * k,
-          borderW: 4.0 * k,
-          radius: 11 * k,
+          lipH: 11,
+          borderW: 5.5,
+          radius: 14,
+          bevel: 10,
           glowCol: vTier === 'epic' ? '#ffe938' : undefined,
         });
 
         for (let s = 0; s < starCount; s++) {
-          drawBrawlIcon(ctx, 'star', 86 * k + s * 44 * k, 44 * k, 46 * k);
+          drawBrawlIcon(ctx, 'star', 168 + s * 66, 78, 78);
         }
-        const mainTxt = opened && res ? `${res.tierLabel}大爆!` : vTier === 'epic' ? '史诗金箱就绪!' : vTier === 'rare' ? '稀有紫箱蓄能!' : '爆裂补给箱!';
-        drawBrawlText(ctx, mainTxt, w * 0.58, 39 * k, {
-          size: Math.round(36 * k),
-          color: '#ffe94a',
+        const mainTxt =
+          opened && res
+            ? `${res.tierLabel}大爆!`
+            : vTier === 'epic'
+              ? '史诗金箱就绪!'
+              : vTier === 'rare'
+                ? '稀有紫箱蓄能!'
+                : '爆裂补给箱!';
+        drawBrawlText(ctx, mainTxt, 574, 68, {
+          size: 56,
+          color: '#ffee42',
           botColor: '#ffffff',
-          strokeW: Math.max(4, 8 * k),
+          strokeW: 13,
+          shadowY: 6.5,
+          maxWidth: 500,
         });
-        const subTxt = opened
-          ? '(3连点满阶跃迁完成)'
-          : `猛点中央宝箱跃迁品阶! (剩余敲击 ${tapsLeft} 次)`;
-        drawBrawlText(ctx, subTxt, w * 0.54, 73 * k, {
-          size: Math.round(17 * k),
+        const subTxt = opened ? '(3连点满阶跃迁)' : `猛点中央宝箱跃迁品阶! (剩余敲击 ${tapsLeft} 次)`;
+        drawBrawlText(ctx, subTxt, 520, 128, {
+          size: 27,
           color: '#ffffff',
+          strokeW: 7.5,
         });
       },
     );
@@ -2177,144 +2331,163 @@ export class WormLobby {
       const pop = Math.max(0.1, this.chestPopSp.step(1, dt));
       const hSpec = HERO_SPECS[res.heroId];
 
-      // 左侧英雄解锁/突破金卡（对应 B4 左侧金卡）
-      const hcW = Math.round(326 * k);
-      const hcH = Math.round(350 * k);
-      this.qChestHeroCard.update(
+      // 左侧英雄解锁/突破金卡 (B4 原画实测 x=64..452, y=265..679)
+      this.qChestHeroCard.place(
         L,
-        Math.round(this.W * 0.19),
-        Math.round(this.H * 0.49),
-        hcW,
-        hcH,
-        `chHero|${res.heroId}|${res.unlockedNew}`,
-        (ctx, w, h) => {
-          drawHeroAvatarCard(ctx, res.heroId, 18 * k, 32 * k, w - 36 * k, h - 52 * k, {
+        vp,
+        48,
+        228,
+        420,
+        466,
+        0,
+        0.5,
+        `chHeroB4|${res.heroId}|${res.unlockedNew}`,
+        ctx => {
+          drawHeroAvatarCard(ctx, res.heroId, 24, 42, 372, 396, {
             topCol: BS_YELLOW_TOP,
             botCol: BS_YELLOW_BOT,
             lipCol: BS_YELLOW_LIP,
-            lipH: 8 * k,
+            lipH: 12,
             selected: true,
-            borderW: 4.2 * k,
-            radius: 12 * k,
-            skew: -0.07,
+            borderW: 5.5,
+            radius: 16,
+            skew: -0.09,
+            portraitScale: 0.96,
+            portraitOffsetY: 8,
           });
-          drawBrawlIcon(ctx, 'crown', 58 * k, 32 * k, 52 * k, -0.18);
-          drawBrawlText(ctx, res.unlockedNew ? '解锁全新英雄!' : '英雄战力突破!', w * 0.54, 58 * k, {
-            size: Math.round(23 * k),
+          drawBrawlIcon(ctx, 'crown', 92, 40, 84, -0.22);
+          drawBrawlText(ctx, res.unlockedNew ? '解锁全新英雄!' : '英雄战力突破!', 218, 86, {
+            size: 34,
             color: '#ffffff',
+            strokeW: 9,
           });
-          drawSkewPanel(ctx, 32 * k, h - 78 * k, w - 64 * k, 46 * k, {
-            skew: -0.07,
+          drawSkewPanel(ctx, 44, 358, 332, 66, {
+            skew: -0.09,
             topCol: BS_YELLOW_TOP,
             botCol: BS_YELLOW_BOT,
             lipCol: BS_YELLOW_LIP,
-            lipH: 4 * k,
-            borderW: 3.2 * k,
-            radius: 8 * k,
+            lipH: 7,
+            borderW: 4.8,
+            radius: 10,
+            bevel: 6,
           });
-          drawBrawlText(ctx, `【${hSpec.name}】`, w * 0.5, h - 55 * k, {
-            size: Math.round(23 * k),
+          drawBrawlText(ctx, `【${hSpec.name}】`, 210, 391, {
+            size: 34,
             color: '#ffffff',
+            strokeW: 8.5,
           });
         },
         { scale: pop },
       );
 
-      // 右侧三联战利品飞卡（能量卡 + 金币 + 宝石，对应 B4 右侧）
-      const lsW = Math.round(344 * k);
-      const lsH = Math.round(330 * k);
-      this.qChestLootStack.update(
+      // 右侧三联战利品飞卡 (B4 原画实测 x=1084..1487, y=298..738)
+      this.qChestLootStack.place(
         L,
-        Math.round(this.W * 0.81),
-        Math.round(this.H * 0.49),
-        lsW,
-        lsH,
-        `chLoot|${res.cardsAdded}|${res.coinsAdded}|${res.gemsAdded}`,
-        (ctx, w) => {
-          // 能量卡大胶囊
-          drawSkewPanel(ctx, 14 * k, 12 * k, w - 28 * k, 124 * k, {
-            skew: -0.08,
+        vp,
+        1066,
+        278,
+        444,
+        476,
+        1,
+        0.5,
+        `chLootB4|${res.cardsAdded}|${res.coinsAdded}|${res.gemsAdded}`,
+        ctx => {
+          // 1) 天蓝能量卡大框
+          drawSkewPanel(ctx, 18, 16, 408, 178, {
+            skew: -0.12,
             topCol: BS_SKY_TOP,
             botCol: BS_SKY_BOT,
             lipCol: BS_SKY_LIP,
-            lipH: 6 * k,
-            borderW: 3.8 * k,
-            radius: 11 * k,
+            lipH: 10,
+            borderW: 5.2,
+            radius: 14,
+            bevel: 9,
           });
-          drawBrawlIcon(ctx, 'energy_cards', 80 * k, 74 * k, 96 * k);
-          drawBrawlText(ctx, '英雄能量卡', w * 0.64, 48 * k, {
-            size: Math.round(20 * k),
+          drawBrawlIcon(ctx, 'energy_cards', 112, 105, 142);
+          drawBrawlText(ctx, '英雄能量卡', 292, 64, {
+            size: 30,
             color: '#ffffff',
+            strokeW: 8,
           });
-          drawBrawlText(ctx, `+${res.cardsAdded}`, w * 0.64, 92 * k, {
-            size: Math.round(40 * k),
-            color: '#ffe94a',
+          drawBrawlText(ctx, `+${res.cardsAdded}`, 288, 134, {
+            size: 62,
+            color: '#ffee42',
+            botColor: '#ffa80a',
+            strokeW: 13,
           });
 
-          // 金币条
-          drawSkewPanel(ctx, 20 * k, 154 * k, w - 40 * k, 68 * k, {
-            skew: -0.08,
+          // 2) 亮金金币条
+          drawSkewPanel(ctx, 32, 220, 384, 102, {
+            skew: -0.12,
             topCol: BS_YELLOW_TOP,
             botCol: BS_YELLOW_BOT,
             lipCol: BS_YELLOW_LIP,
-            lipH: 5 * k,
-            borderW: 3.4 * k,
-            radius: 9 * k,
+            lipH: 8,
+            borderW: 4.8,
+            radius: 12,
+            bevel: 8,
           });
-          drawBrawlIcon(ctx, 'coin', 68 * k, 188 * k, 58 * k);
-          drawBrawlText(ctx, `金币 +${res.coinsAdded}`, w * 0.61, 188 * k, {
-            size: Math.round(25 * k),
+          drawBrawlIcon(ctx, 'coin', 98, 271, 92);
+          drawBrawlText(ctx, `金币 +${res.coinsAdded}`, 266, 271, {
+            size: 38,
             color: '#ffffff',
+            strokeW: 9.5,
           });
 
-          // 宝石条
-          drawSkewPanel(ctx, 20 * k, 238 * k, w - 40 * k, 68 * k, {
-            skew: -0.08,
-            topCol: '#2ee6d6',
-            botCol: '#0fa3b8',
-            lipCol: '#075c6e',
-            lipH: 5 * k,
-            borderW: 3.4 * k,
-            radius: 9 * k,
+          // 3) 碧青宝石条
+          drawSkewPanel(ctx, 32, 342, 384, 102, {
+            skew: -0.12,
+            topCol: '#36f0db',
+            botCol: '#0ea3ba',
+            lipCol: '#065a6e',
+            lipH: 8,
+            borderW: 4.8,
+            radius: 12,
+            bevel: 8,
           });
-          drawBrawlIcon(ctx, 'gem', 68 * k, 272 * k, 58 * k);
-          drawBrawlText(ctx, `宝石 +${res.gemsAdded}`, w * 0.61, 272 * k, {
-            size: Math.round(25 * k),
+          drawBrawlIcon(ctx, 'gem', 98, 393, 92);
+          drawBrawlText(ctx, `宝石 +${res.gemsAdded}`, 266, 393, {
+            size: 38,
             color: '#ffffff',
+            strokeW: 9.5,
           });
         },
         { scale: pop },
       );
 
-      // 底部双按钮：【收下奖励！】 + 【再开一箱】
-      const btnW = Math.round(320 * k);
-      const btnH = Math.round(78 * k);
-      const btnY = Math.round(this.H - 14 * k - btnH * 0.5);
+      // 底部双按钮 (B4 原画实测 claim_btn x=212..710 y=865..1008; again_btn x=755..1317 y=865..1008)
       const clPress = this.chestClaimSp.step(0, dt);
       const agPress = this.chestAgainSp.step(0, dt);
 
-      this.qChestClaimBtn.update(
+      this.qChestClaimBtn.place(
         L,
-        Math.round(this.W * 0.5 - 176 * k),
-        btnY,
-        btnW,
-        btnH,
-        'chClaim',
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 10 * k, 5 * k, w - 20 * k, h - 16 * k, {
+        vp,
+        208,
+        862,
+        506,
+        146,
+        0.5,
+        1,
+        'chClaimB4',
+        ctx => {
+          drawSkewPanel(ctx, 14, 10, 478, 112, {
+            skew: -0.16,
             topCol: BS_GREEN_TOP,
             botCol: BS_GREEN_BOT,
             lipCol: BS_GREEN_LIP,
-            lipH: 7 * k,
-            borderW: 4.0 * k,
-            radius: 10 * k,
+            lipH: 13,
+            borderW: 5.5,
+            radius: 14,
+            bevel: 11,
           });
-          drawBrawlText(ctx, '收下奖励!', w * 0.5, h * 0.45, {
-            size: Math.round(28 * k),
+          drawBrawlText(ctx, '收下奖励!', 253, 66, {
+            size: 46,
             color: '#ffffff',
+            strokeW: 11,
+            shadowY: 5.5,
           });
         },
-        { scale: 1 - clPress * 0.05, offsetY: clPress * 4 * k },
+        { scale: 1 - clPress * 0.05, offsetY: clPress * 5 },
       );
 
       const againTxt =
@@ -2323,29 +2496,36 @@ export class WormLobby {
           : save.coins >= CHEST_COIN_COST
             ? `再开一箱 (${CHEST_COIN_COST}币)`
             : '金币不足 · 返回';
-      this.qChestAgainBtn.update(
+      this.qChestAgainBtn.place(
         L,
-        Math.round(this.W * 0.5 + 176 * k),
-        btnY,
-        btnW,
-        btnH,
-        `chAgain|${againTxt}`,
-        (ctx, w, h) => {
-          drawSkewPanel(ctx, 10 * k, 5 * k, w - 20 * k, h - 16 * k, {
+        vp,
+        754,
+        862,
+        566,
+        146,
+        0.5,
+        1,
+        `chAgainB4|${againTxt}`,
+        ctx => {
+          drawSkewPanel(ctx, 14, 10, 538, 112, {
+            skew: -0.16,
             topCol: BS_YELLOW_TOP,
             botCol: BS_YELLOW_BOT,
             lipCol: BS_YELLOW_LIP,
-            lipH: 7 * k,
-            borderW: 4.0 * k,
-            radius: 10 * k,
+            lipH: 13,
+            borderW: 5.5,
+            radius: 14,
+            bevel: 11,
           });
-          drawBrawlText(ctx, againTxt, w * 0.5, h * 0.45, {
-            size: Math.round(24 * k),
+          drawBrawlText(ctx, againTxt, 283, 66, {
+            size: 40,
             color: '#ffffff',
-            maxWidth: w - 38 * k,
+            strokeW: 10,
+            shadowY: 5,
+            maxWidth: 486,
           });
         },
-        { scale: 1 - agPress * 0.05, offsetY: agPress * 4 * k },
+        { scale: 1 - agPress * 0.05, offsetY: agPress * 5 },
       );
     }
   }

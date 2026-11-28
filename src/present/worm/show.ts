@@ -659,26 +659,39 @@ export class WormShow {
     }
   }
 
-  private snapPlazaCameraNow(): void {
-    const focus = this.lobby.plazaFocus;
+  private computePlazaCameraTarget(focus: string): {
+    lookX: number;
+    lookY: number;
+    baseY: number;
+    distZ: number;
+  } {
     const aspect = view.w / Math.max(1, view.h);
-    const fitAspect = Math.max(1, (16 / 9) / Math.max(0.8, aspect));
-    const lookX = focus === 'brawlers' ? 1.18 : 0;
+    // 以 1536×1024 (3:2 = 1.5) 为原生镜头基准；更宽屏幕 (16:9 / 20:9) 保持垂直景别 100% 不变，仅更窄屏幕才拉远适配
+    const fitAspect = Math.max(1, 1.5 / Math.max(0.8, aspect));
+    const lookX = focus === 'brawlers' ? 0.96 : 0;
     const lookY =
       focus === 'events' || focus === 'quests'
-        ? PLAZA_Y + 1.25
+        ? PLAZA_Y + 0.88
         : focus === 'brawlers'
-          ? PLAZA_Y + 0.89
-          : PLAZA_Y + 0.84;
+          ? PLAZA_Y + 0.54
+          : focus === 'chest'
+            ? PLAZA_Y + 0.56
+            : PLAZA_Y + 0.44;
+    const liftY = focus === 'brawlers' ? 0.22 : focus === 'chest' ? 0.20 : 0.38;
     const distZ =
-      (focus === 'chest' ? 4.85 : focus === 'brawlers' ? 4.78 : focus === 'home' ? 4.72 : 5.45) *
+      (focus === 'chest' ? 5.05 : focus === 'brawlers' ? 4.65 : focus === 'home' ? 4.32 : 5.15) *
       fitAspect;
-    this.camX = lookX;
-    this.camY = lookY;
-    this.camZ = distZ;
-    CAM.fov = 32;
-    CAM.look.set(lookX, lookY, 0.25);
-    CAM.base.set(lookX, lookY + 0.34, distZ);
+    return { lookX, lookY, baseY: lookY + liftY, distZ };
+  }
+
+  private snapPlazaCameraNow(): void {
+    const t = this.computePlazaCameraTarget(this.lobby.plazaFocus);
+    this.camX = t.lookX;
+    this.camY = t.lookY;
+    this.camZ = t.distZ;
+    CAM.fov = 30;
+    CAM.look.set(t.lookX, t.lookY, 0.25);
+    CAM.base.set(t.lookX, t.baseY, t.distZ);
     this.syncCameraMatrixNow();
   }
 
@@ -1789,25 +1802,13 @@ export class WormShow {
       this.plaza.syncRoster(this.save, previewHero);
       this.plaza.update(rdt, clock.rtime, focus);
 
-      const aspect = view.w / Math.max(1, view.h);
-      const fitAspect = Math.max(1, (16 / 9) / Math.max(0.8, aspect));
-      const wantX = focus === 'brawlers' ? 1.18 : 0;
-      const wantY =
-        focus === 'events' || focus === 'quests'
-          ? PLAZA_Y + 1.25
-          : focus === 'brawlers'
-            ? PLAZA_Y + 0.89
-            : PLAZA_Y + 0.84;
-      const wantZ =
-        (focus === 'chest' ? 4.85 : focus === 'brawlers' ? 4.78 : focus === 'home' ? 4.72 : 5.45) *
-        fitAspect;
-
-      this.camX = damp(this.camX, wantX, 8.5, rdt);
-      this.camY = damp(this.camY, wantY, 8.5, rdt);
-      this.camZ = damp(this.camZ, wantZ, 8.5, rdt);
-      CAM.fov = 32;
+      const camTgt = this.computePlazaCameraTarget(focus);
+      this.camX = damp(this.camX, camTgt.lookX, 8.5, rdt);
+      this.camY = damp(this.camY, camTgt.lookY, 8.5, rdt);
+      this.camZ = damp(this.camZ, camTgt.distZ, 8.5, rdt);
+      CAM.fov = 30;
       CAM.look.set(this.camX, this.camY, 0.25);
-      CAM.base.set(this.camX, this.camY + 0.34, this.camZ);
+      CAM.base.set(this.camX, this.camY + (camTgt.baseY - camTgt.lookY), this.camZ);
       this.syncCameraMatrixNow();
 
       this.windMotes.sync(0.18, 'meadow', this.camX, this.camY, rdt, clock.rtime);
