@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   CAMPAIGN_STAGES,
+  CHEST_COIN_COST,
+  CHEST_GEM_COST,
+  PASS_TIERS,
+  PASS_TOKENS_PER_TIER,
+  buildSquadDeployList,
+  claimNextPassTier,
+  computeHeroStats,
   defaultSave,
   getStageSpec,
   playerAtkMultiplier,
   playerDuckMaxHp,
+  rollAndApplySupplyChest,
+  rollSupplyChestPlan,
   upgradeCost,
 } from '../src/core/worm/campaign';
 import {
@@ -730,6 +739,129 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     // 存档与成长数值校验
     const sv = defaultSave();
     expect(sv.coins).toBeGreaterThanOrEqual(100);
+    expect(sv.selectedBossStage).toBe(10);
     expect(upgradeCost(1)).toBe(80);
+  });
+
+  it('商业经济闭环与战斗边缘规则回归校验（防刷币 / 真实15阶战令 / 回血不扣上限 / 敌鹅锁武器 / 避免攻击双乘 / 全程落点预测）', () => {
+    // 1. 三连点补给箱预掷与期望金币返还严格小于售价（杜绝无限刷币永动机）
+    expect(CHEST_COIN_COST).toBe(120);
+    expect(CHEST_GEM_COST).toBe(15);
+    let sumCoins = 0;
+    const TRIALS = 600;
+    const dummySave = defaultSave();
+    for (let i = 0; i < TRIALS; i++) {
+      const plan = rollSupplyChestPlan();
+      expect(plan.tapTiers).toHaveLength(3);
+      expect(plan.tapTiers[2]).toBe(plan.finalTier);
+      const res = rollAndApplySupplyChest(dummySave, plan.finalTier);
+      sumCoins += res.coinsAdded;
+    }
+    const avgCoins = sumCoins / TRIALS;
+    expect(avgCoins).toBeLessThan(CHEST_COIN_COST * 0.6);
+
+    // 2. 真实 15 阶战令轨道解锁：第 5 阶解锁史诗英雄【叛逆白霸】，第 10 阶解锁传奇统帅【潮汕狮王】
+    expect(PASS_TIERS).toHaveLength(15);
+    expect(PASS_TIERS[4].heroId).toBe('white_boss');
+    expect(PASS_TIERS[9].heroId).toBe('lion_king');
+    const passSave = defaultSave();
+    passSave.passTokens = PASS_TOKENS_PER_TIER * 10;
+    for (let t = 1; t <= 10; t++) {
+      const claimed = claimNextPassTier(passSave);
+      expect(claimed?.tier).toBe(t);
+    }
+    expect(passSave.heroes.white_boss.unlocked).toBe(true);
+    expect(passSave.heroes.lion_king.unlocked).toBe(true);
+    expect(claimNextPassTier(passSave)).toBeNull();
+
+    // 3. 第 1 关 0 风速保证 + 敌方守关鹅严格受 enemyWeapons 限制（绝不越级掏出空袭/香蕉弹）
+    const st1 = getStageSpec(1);
+    expect(st1.fixedWind).toBe(0);
+    const sim1 = new Sim(st1.seed, 'ai', { stage: st1 });
+    expect(sim1.wind).toBe(0);
+    expect(sim1.canUse(1, 'bazooka')).toBe(true);
+    expect(sim1.canUse(1, 'airstrike')).toBe(false);
+    expect(sim1.canUse(1, 'banana')).toBe(false);
+    expect(sim1.canUse(1, 'jetpack')).toBe(false);
+
+    // 4. 高血量英雄 / Boss 拾取医疗箱绝不把生命截断回 125（修复 Math.min(w.maxHp, w.hp + 35)）
+    const st10 = getStageSpec(10);
+    const simBoss = new Sim(st10.seed, 'hotseat', { stage: st10 });
+    const boss = simBoss.worms.find(w => w.isBoss)!;
+    expect(boss.maxHp).toBeGreaterThan(250);
+    expect(boss.knockResist).toBeLessThan(0.6);
+    boss.hp = boss.maxHp - 20;
+    simBoss.crates.push({
+      id: 999,
+      x: boss.x,
+      y: boss.y,
+      vy: 0,
+      kind: 'heal',
+      weapon: 'bazooka',
+      chute: false,
+      alive: true,
+    });
+    simBoss.step(1 / 60, emptyIntent());
+    expect(boss.hp).toBe(boss.maxHp);
+
+    // 5. 小队英雄上阵时营地攻击加成不发生二次叠乘，且火箭筒基础直伤高于手雷
+    expect(WEAPONS.bazooka.dmg).toBeGreaterThan(WEAPONS.grenade.dmg);
+    const hiSave = defaultSave();
+    hiSave.atkLv = 6; // +40% 营地火炮
+    const squad = buildSquadDeployList(hiSave, 2);
+    const expectedStat = computeHeroStats(hiSave.captainId, 1, 6, 1);
+    const simSquad = new Sim(101, 'hotseat', {
+      atkMul: playerAtkMultiplier(hiSave.atkLv),
+      squad,
+    });
+    expect(simSquad.atkMul).toBe(1);
+    expect(simSquad.worms[0].dmgMul).toBeCloseTo(expectedStat.dmgMul, 4);
+    expect(simSquad.worms[0].heroId).toBe(hiSave.captainId);
+
+    // 6. 全程落点弹道预测 previewFullArc 能准确飞越全岛并抵达地形或海面碰撞点
+    const shooter = simSquad.activeWorm!;
+    shooter.facing = 1;
+    shooter.aim = 0.65;
+    const arcRes = simSquad.previewFullArc(0.65);
+    expect(arcRes.impacted).toBe(true);
+    expect(arcRes.pts.length).toBeGreaterThanOrEqual(8);
+
+    // 7. 弹跳手雷 previewFullArc 预测爆炸落点与真实物理步进爆炸点误差 <= 0.30m
+    const simGren = new Sim(st1.seed, 'hotseat', { stage: st1 });
+    const gShooter = simGren.activeWorm!;
+    gShooter.facing = 1;
+    gShooter.aim = 0.52;
+    simGren.step(1 / 60, { ...emptyIntent(), selectWeapon: 'grenade' });
+    const predArc = simGren.previewFullArc(0.55);
+    expect(predArc.impacted).toBe(true);
+    const predEnd = predArc.pts[predArc.pts.length - 1];
+
+    let boomPt: { x: number; y: number } | null = null;
+    let splashPt: { x: number; y: number } | null = null;
+    simGren.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.55 });
+    for (let stepIdx = 0; stepIdx < 300; stepIdx++) {
+      const evs = simGren.step(1 / 60, emptyIntent());
+      const bEv = evs.find(e => e.type === 'boom');
+      const sEv = evs.find(e => e.type === 'splash');
+      if (bEv && bEv.type === 'boom') {
+        boomPt = { x: bEv.x, y: bEv.y };
+        break;
+      }
+      if (sEv && sEv.type === 'splash') {
+        splashPt = { x: sEv.x, y: sEv.y };
+        break;
+      }
+    }
+    const actualEnd = boomPt ?? splashPt;
+    expect(actualEnd).not.toBeNull();
+    expect(Math.hypot(predEnd.x - actualEnd!.x, predEnd.y - actualEnd!.y)).toBeLessThanOrEqual(0.3);
+
+    // 8. 普通蓝箱稀有度保护：绝不直接爆出史诗/传奇英雄
+    const rarSave = defaultSave();
+    for (let k = 0; k < 120; k++) {
+      const cr = rollAndApplySupplyChest(rarSave, 'common');
+      expect(cr.heroId).not.toBe('lion_king');
+      expect(cr.heroId).not.toBe('white_boss');
+    }
   });
 });

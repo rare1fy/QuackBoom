@@ -1,6 +1,6 @@
 // 《嘎嘎乱炸》回合抛射物理核心模拟：单人固定规则闯关、全岛不限距防坠崖点地走位、鹅鸭双阵营与 10 种奇葩词条
 import { WormAi } from './ai';
-import type { SquadDeployUnit, StageSpec } from './campaign';
+import type { HeroId, SquadDeployUnit, StageSpec } from './campaign';
 import {
   CARD_COSTS,
   HALF_W,
@@ -71,7 +71,8 @@ export interface Worm {
   isBoss: boolean;
   /** 「屁滚金蛋」词条累计奔跑里程 */
   eggDistAcc: number;
-  /** 小队英雄个体被动乘区（伤害 / 爆炸范围 / 击飞力 / 受击飞抗性） */
+  /** 小队英雄个体 ID 与被动乘区（伤害 / 爆炸范围 / 击飞力 / 受击飞抗性） */
+  heroId?: HeroId;
   dmgMul?: number;
   blastMul?: number;
   knockMul?: number;
@@ -327,9 +328,9 @@ export class Sim {
     const mutList = this.stage ? this.stage.fixedMutators : (opts?.mutators ?? []);
     this.mutators = new Set<MutatorId>(mutList);
     this.aiSkill = this.stage ? this.stage.aiSkill : SIM_CFG.aiSkill;
-    this.atkMul = opts?.atkMul ?? 1;
-    this.playerMaxHp = opts?.playerMaxHp ?? 100;
     this.squad = opts?.squad && opts.squad.length > 0 ? opts.squad : null;
+    this.atkMul = this.squad ? 1 : (opts?.atkMul ?? 1);
+    this.playerMaxHp = opts?.playerMaxHp ?? 100;
     this.coinsEarnedInMatch = 0;
 
     this.rng = new Rng(this.seed ^ 0x27d4eb2d);
@@ -348,7 +349,9 @@ export class Sim {
     this.waterTargetY = 2.1;
     this.round = 1;
     this.totalTurns = 1;
-    if (this.mutators.has('boomerang')) {
+    if (this.stage?.fixedWind !== undefined) {
+      this.wind = clamp(this.stage.fixedWind, -1, 1) * SIM_CFG.maxWind;
+    } else if (this.mutators.has('boomerang')) {
       const sign = this.rng.chance(0.5) ? 1 : -1;
       this.wind = sign * (0.72 + this.rng.range(0, 0.28)) * SIM_CFG.maxWind;
     } else {
@@ -540,8 +543,9 @@ export class Sim {
     if (this.mutators.has('roulette')) {
       return w === this.rouletteWeapon;
     }
-    if (this.stage && team === 0 && !this.stage.unlockedWeapons.includes(w)) {
-      return false;
+    if (this.stage) {
+      const allowed = team === 0 ? this.stage.unlockedWeapons : (this.stage.enemyWeapons ?? this.stage.unlockedWeapons);
+      if (!allowed.includes(w)) return false;
     }
     if (this.playRule === 'cards' && team === this.activeTeam) {
       if (
@@ -724,6 +728,146 @@ export class Sim {
     }
 
     return pts;
+  }
+
+  /** 全程精确弹道预演：一直模拟到碰撞地形、海面、敌方角色或油桶为止，返回真实落点与锁敌状态 */
+  previewFullArc(
+    power?: number,
+    maxTime = 5.4,
+    _dt = 1 / 60,
+  ): { pts: Array<{ x: number; y: number }>; impacted: boolean; hitEnemy: boolean } {
+    const w = this.activeWorm;
+    if (!w || this.phase !== 'turn') return { pts: [], impacted: false, hitEnemy: false };
+
+    const spec = WEAPONS[this.weapon];
+    const dx = w.facing * Math.cos(w.aim);
+    const dy = Math.sin(w.aim);
+    const ox = w.x + dx * 0.44;
+    const oy = w.y + 0.55;
+    const pts: Array<{ x: number; y: number }> = [];
+    const p = clamp(power ?? (this.charging ? Math.max(0.12, this.charge) : 0.56), 0.1, 1);
+    const spd = spec.speedMin + p * (spec.speedMax - spec.speedMin);
+
+    // 采用与 stepProjectiles 完全一致的 1/60s 物理子步长与手雷真实弧面法线弹跳引信！
+    const dt = 1 / 60;
+    const isBounceGrenade = this.weapon === 'grenade';
+    const maxFuse = isBounceGrenade
+      ? this.grenadeFuse
+      : this.weapon === 'banana'
+        ? (spec.fuse ?? 2.2)
+        : maxTime;
+    let fuseLeft = maxFuse;
+
+    let x = ox;
+    let y = oy;
+    let vx = dx * spd;
+    let vy = dy * spd;
+    const grav = this.effectiveGravity(spec.grav);
+    const windAcc = this.effectiveWindAccel();
+    const maxSteps = Math.max(12, Math.ceil(Math.min(maxTime, maxFuse + 0.05) / dt));
+
+    const checkSplashHit = (ix: number, iy: number): boolean => {
+      const hitR = spec.radius * 0.92;
+      for (const other of this.worms) {
+        if (!other.alive || other.team === w.team) continue;
+        const bSc = other.bodyScale || 1;
+        if (Math.hypot(ix - other.x, iy - (other.y + 0.5 * bSc)) <= hitR) return true;
+      }
+      for (const b of this.barrels) {
+        if (b.alive && Math.hypot(ix - b.x, iy - (b.y + 0.45)) <= hitR) return true;
+      }
+      return false;
+    };
+
+    for (let i = 0; i < maxSteps; i++) {
+      if (i % 2 === 0) pts.push({ x, y });
+      fuseLeft -= dt;
+      const age = maxFuse - fuseLeft;
+
+      vy -= grav * dt;
+      vx += this.wind * windAcc * spec.windK * dt;
+      let nx = x + vx * dt;
+      let ny = y + vy * dt;
+
+      if (ny <= this.waterY) {
+        pts.push({ x: nx, y: this.waterY });
+        return { pts, impacted: true, hitEnemy: false };
+      }
+
+      if (Math.abs(nx) > HALF_W + 6) {
+        pts.push({ x: nx, y: ny });
+        return { pts, impacted: false, hitEnemy: false };
+      }
+
+      if (isBounceGrenade) {
+        if (this.terrain.solidWorld(nx, ny)) {
+          const { nx: gx, ny: gy } = this.terrain.normalWorld((x + nx) * 0.5, (y + ny) * 0.5);
+          const vn = vx * gx + vy * gy;
+          if (vn < 0) {
+            const tx = -gy;
+            const ty = gx;
+            const vt = vx * tx + vy * ty;
+            const bounce = Math.abs(vn) > 1.3 ? 0.58 : 0.15;
+            vx = -vn * bounce * gx + vt * 0.82 * tx;
+            vy = -vn * bounce * gy + vt * 0.82 * ty;
+          } else {
+            vx = -vx * 0.5;
+            vy = -vy * 0.5;
+          }
+          nx = x;
+          ny = y;
+          for (let k = 0; k < 12 && this.terrain.solidWorld(nx, ny); k++) {
+            nx += gx * 0.03;
+            ny += gy * 0.03;
+          }
+        } else if (Math.abs(vy) < 0.7 && this.terrain.solidWorld(nx, ny - 0.07)) {
+          const { nx: gx, ny: gy } = this.terrain.normalWorld(nx, ny - 0.04);
+          vx += gx * 3.5 * dt;
+          vx *= Math.max(0, 1 - (gy > 0.92 ? 6.5 : 2.5) * dt);
+        }
+        x = nx;
+        y = ny;
+        if (fuseLeft <= 0) {
+          pts.push({ x, y });
+          return { pts, impacted: true, hitEnemy: checkSplashHit(x, y) };
+        }
+        continue;
+      }
+
+      const hitSolid = this.terrain.solidWorld(nx, ny);
+      let hitEntity = false;
+      if (age > 0.11) {
+        for (const other of this.worms) {
+          if (!other.alive) continue;
+          if (other.id === w.id && age < 0.25) continue;
+          const bSc = other.bodyScale || 1;
+          if (Math.hypot(nx - other.x, ny - (other.y + 0.5 * bSc)) < 0.48 * Math.max(1, bSc * 0.88)) {
+            hitEntity = true;
+            break;
+          }
+        }
+        if (!hitEntity) {
+          for (const b of this.barrels) {
+            if (b.alive && Math.hypot(nx - b.x, ny - (b.y + 0.45)) < 0.46) {
+              hitEntity = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (hitSolid || hitEntity || fuseLeft <= 0) {
+        const bx = hitSolid ? x : nx;
+        const by = hitSolid ? y : ny;
+        pts.push({ x: bx, y: by });
+        return { pts, impacted: true, hitEnemy: checkSplashHit(bx, by) || hitEntity };
+      }
+
+      x = nx;
+      y = ny;
+    }
+
+    return { pts, impacted: false, hitEnemy: false };
   }
 
   /** 推进物理与回合状态机（支持 AI 自动代打与固定最大子步防穿模） */
@@ -1499,14 +1643,15 @@ export class Sim {
 
       for (const other of this.worms) {
         if (!other.alive || other.id === w.id) continue;
+        const hitScale = Math.max(1, other.bodyScale * 0.88);
         const d = rayCircleHit(
           muzzleX,
           muzzleY,
           dx,
           dy,
           other.x,
-          other.y + 0.5,
-          0.46
+          other.y + 0.5 * hitScale,
+          0.46 * hitScale
         );
         if (d !== null && d < bestDist) {
           bestDist = d;
@@ -1580,7 +1725,7 @@ export class Sim {
 
       const bodyK = 1 + (w.bodyScale - 1) * 0.45;
       const twinK = this.mutators.has('twin') ? 1.2 : 1;
-      const teamDmgK = (w.team === 0 ? this.atkMul : 1) * (w.dmgMul ?? 1);
+      const teamDmgK = w.dmgMul !== undefined ? w.dmgMul : w.team === 0 ? this.atkMul : 1;
       const heroKnockK = w.knockMul ?? 1;
 
       let hitWormCount = 0;
@@ -2013,7 +2158,8 @@ export class Sim {
         for (const w of this.worms) {
           if (!w.alive) continue;
           if (w.id === p.ownerId && age < 0.25) continue;
-          if (Math.hypot(nx - w.x, ny - (w.y + 0.5)) < 0.48) {
+          const bSc = w.bodyScale || 1;
+          if (Math.hypot(nx - w.x, ny - (w.y + 0.5 * bSc)) < 0.48 * Math.max(1, bSc * 0.88)) {
             hitEntity = true;
             break;
           }
@@ -2225,8 +2371,7 @@ export class Sim {
         if (Math.hypot(w.x - c.x, w.y + 0.45 - (c.y + 0.35)) <= 1.25) {
           c.alive = false;
           if (c.kind === 'heal') {
-            w.hp = Math.min(125, w.hp + 35);
-            w.maxHp = Math.max(w.maxHp, w.hp);
+            w.hp = Math.min(w.maxHp, w.hp + 35);
           } else if (c.weapon) {
             const add = c.weapon === 'dynamite' || c.weapon === 'airstrike' ? 1 : 2;
             this.ammo[w.team][c.weapon] += add;
@@ -2369,8 +2514,10 @@ export class Sim {
   ): void {
     const owner = ownerId >= 0 ? this.worms[ownerId] : undefined;
     const ownerScaleR = (owner ? 1 + (owner.bodyScale - 1) * 0.32 : 1) * (owner?.blastMul ?? 1);
-    const ownerScalePow = owner ? 1 + (owner.bodyScale - 1) * 0.45 : 1;
-    const teamAtkK = (owner && owner.team === 0 ? this.atkMul : 1) * (owner?.dmgMul ?? 1);
+    const ownerScalePow = owner ? 1 + (owner.bodyScale - 1) * 0.32 : 1;
+    // 若角色已绑定 squad 个体 dmgMul（内部已计算 campAtkLv），不再二次叠乘 this.atkMul！
+    const teamAtkK =
+      owner?.dmgMul !== undefined ? owner.dmgMul : owner && owner.team === 0 ? this.atkMul : 1;
     const ownerKnockK = owner?.knockMul ?? 1;
     const smashRScale = this.isRoastMode() ? 1.16 : 1;
     const queue: Array<{
@@ -2409,11 +2556,11 @@ export class Sim {
 
       const hitR = cur.r * 1.18 + 0.35;
 
-      // 伤害并击飞角色
+      // 伤害并击飞角色（按角色真实 bodyScale 高度中心测距）
       for (const w of this.worms) {
         if (!w.alive) continue;
         const wx = w.x;
-        const wy = w.y + 0.5;
+        const wy = w.y + 0.5 * (w.bodyScale || 1);
         const d = Math.hypot(wx - cur.x, wy - cur.y);
 
         if (d < hitR) {
@@ -2945,6 +3092,7 @@ export class Sim {
           bodyScale: hero ? hero.bodyScale : 1,
           isBoss: false,
           eggDistAcc: 0,
+          heroId: hero?.heroId,
           dmgMul: hero?.dmgMul,
           blastMul: hero?.blastMul,
           knockMul: hero?.knockMul,
@@ -3032,6 +3180,7 @@ export class Sim {
         bodyScale: hero ? hero.bodyScale : 1,
         isBoss: false,
         eggDistAcc: 0,
+        heroId: hero?.heroId,
         dmgMul: hero?.dmgMul,
         blastMul: hero?.blastMul,
         knockMul: hero?.knockMul,
@@ -3088,6 +3237,7 @@ export class Sim {
         bodyScale: gSpec.scale ?? 1,
         isBoss: !!gSpec.isBoss,
         eggDistAcc: 0,
+        knockResist: gSpec.isBoss ? 0.34 : 0.92,
       });
     }
 

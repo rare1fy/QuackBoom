@@ -625,87 +625,124 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
     return (s >>> 0) / 4294967296;
   };
 
-  // 1) 远景天际线折面群峰（z = -46 .. -62）
-  const peakXs = [-82, -68, -54, -41, -28, -15, -2, 12, 26, 39, 53, 67, 81];
-  for (let i = 0; i < peakXs.length; i++) {
-    const px = peakXs[i] + (rnd() - 0.5) * 6;
-    const pz = -48 - (i % 3) * 5;
-    const r = 9 + rnd() * 6.5;
-    const h = 15 + rnd() * 14;
-    const sides = 6 + (i % 2);
-    pushLowPolyPart(staticBucket, new THREE.ConeGeometry(r, h, sides), {
-      x: px,
-      y: waterY + h * 0.42 - 2,
-      z: pz,
-      ry: rnd() * Math.PI,
-      sx: 1.25,
-      sz: 0.75,
-      color: look.farMount,
-      topColor: look.farCap,
-    });
+  // 1) 远景天际线（meadow 采用暖白沙滩 + 翠绿植被顶的热带环礁，杜绝雪山或青冰块错觉！）
+  if (biome === 'meadow') {
+    const atollXs = [-72, -44, -14, 18, 48, 76];
+    for (let i = 0; i < atollXs.length; i++) {
+      const px = atollXs[i] + (rnd() - 0.5) * 6;
+      const pz = -56 - (i % 2) * 6;
+      const topR = 8.2 + rnd() * 4.5;
+      const h = 3.2 + rnd() * 2.2;
+      // 暖沙浅滩基座
+      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topR * 1.12, topR * 1.38, 1.1, 8), {
+        x: px,
+        y: waterY + 0.15,
+        z: pz,
+        ry: rnd() * Math.PI,
+        sx: 1.38,
+        sz: 0.66,
+        color: 0xe6dcb8,
+      });
+      // 大气雾化暖褐礁石腰线
+      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topR * 0.92, topR * 1.14, h, 8), {
+        x: px,
+        y: waterY + h * 0.48,
+        z: pz,
+        ry: rnd() * Math.PI,
+        sx: 1.34,
+        sz: 0.64,
+        color: 0xb59c7e,
+      });
+      // 去饱和热带翠绿植被岛盖
+      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topR * 0.95, topR * 0.90, 0.85, 8), {
+        x: px,
+        y: waterY + h + 0.15,
+        z: pz,
+        ry: rnd() * Math.PI,
+        sx: 1.35,
+        sz: 0.65,
+        color: 0x76c77e,
+        topColor: 0x8edb8a,
+      });
+    }
+  } else {
+    const peakXs = [-82, -64, -46, -28, -10, 10, 28, 46, 64, 82];
+    for (let i = 0; i < peakXs.length; i++) {
+      const px = peakXs[i] + (rnd() - 0.5) * 6;
+      const pz = -50 - (i % 3) * 5;
+      const r = 8 + rnd() * 5.5;
+      const h = 12 + rnd() * 11;
+      const sides = 6 + (i % 2);
+      pushLowPolyPart(staticBucket, new THREE.ConeGeometry(r, h, sides), {
+        x: px,
+        y: waterY + h * 0.42 - 2,
+        z: pz,
+        ry: rnd() * Math.PI,
+        sx: 1.25,
+        sz: 0.75,
+        color: look.farMount,
+        topColor: look.farCap,
+      });
+    }
   }
 
-  // 2) 中景主题地标群岛（z = -12 .. -26）
+  // 2) 远中景主题地标群岛（推远至 z = -28 .. -30 并缩小体量、拉高空气雾感，绝不与前景可破坏礁岛混淆！）
   const addMidIslet = (cx: number, cz: number, topW: number, h: number) => {
+    const rockCol = biome === 'meadow' ? 0x7fb8cc : look.midRock;
+    const capCol = biome === 'meadow' ? 0x7ad68e : look.midCap;
     pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topW, topW * 1.32, h, 8), {
       x: cx,
       y: waterY + h * 0.5 - 2.2,
       z: cz,
       ry: 0.35,
       sz: 0.72,
-      color: look.midRock,
+      color: rockCol,
     });
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topW * 1.04, topW * 0.98, 0.9, 8), {
+    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topW * 1.04, topW * 0.98, 0.75, 8), {
       x: cx,
       y: waterY + h - 2.0,
       z: cz,
       ry: 0.35,
       sz: 0.74,
-      color: look.midCap,
+      color: capCol,
     });
-    return waterY + h - 1.55;
+    return waterY + h - 1.62;
   };
 
   if (biome === 'meadow') {
-    // 左侧灯塔礁屿（红白相间八角灯塔 + 守塔石屋 + 旋转探照光束）
-    const topL = addMidIslet(-26, -16, 4.8, 9.2);
+    // 左远景海岸灯塔小礁（推远至 z=-46 并缩小比例，彻底拉开前后景景深且绝不贴靠前景鸭子！）
+    const topL = addMidIslet(-42, -46, 2.5, 4.2);
     for (let t = 0; t < 5; t++) {
-      const r0 = 1.08 - t * 0.1;
-      const r1 = 1.18 - t * 0.1;
-      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(r0, r1, 1.35, 8), {
-        x: -26.4,
-        y: topL + 0.65 + t * 1.32,
-        z: -15.8,
-        color: t % 2 === 0 ? 0xf7f4eb : 0xde4435,
+      const r0 = 0.52 - t * 0.045;
+      const r1 = 0.58 - t * 0.045;
+      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(r0, r1, 0.68, 8), {
+        x: -42.2,
+        y: topL + 0.34 + t * 0.66,
+        z: -45.8,
+        color: t % 2 === 0 ? 0xeaf6ff : 0xe05c52,
       });
     }
-    const lanY = topL + 7.35;
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.88, 0.88, 0.25, 8), { x: -26.4, y: lanY - 0.5, z: -15.8, color: 0x2c3540 });
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.62, 0.62, 0.95, 8), {
-      x: -26.4,
+    const lanY = topL + 3.75;
+    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.45, 0.45, 0.16, 8), { x: -42.2, y: lanY - 0.26, z: -45.8, color: 0x3b4d63 });
+    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.32, 0.32, 0.48, 8), {
+      x: -42.2,
       y: lanY,
-      z: -15.8,
-      color: 0xfff099,
+      z: -45.8,
+      color: 0xfff3ad,
       glow: true,
     });
-    pushLowPolyPart(staticBucket, new THREE.ConeGeometry(0.92, 1.1, 8), { x: -26.4, y: lanY + 0.95, z: -15.8, color: 0xd93b2e });
-    // 守塔小石屋
-    pushLowPolyPart(staticBucket, new THREE.BoxGeometry(2.1, 1.5, 1.6), { x: -23.8, y: topL + 0.7, z: -15.6, color: 0xeae2d0 });
-    pushLowPolyPart(staticBucket, new THREE.ConeGeometry(1.65, 1.1, 4), { x: -23.8, y: topL + 1.95, z: -15.6, ry: Math.PI / 4, color: 0xc8523b });
-    pushLowPolyPart(staticBucket, new THREE.BoxGeometry(0.42, 0.48, 0.1), { x: -23.8, y: topL + 0.75, z: -14.78, color: 0xffe484, glow: true });
-    addPineTree(staticBucket, -28.8, topL, -16.2, 1.35);
-    addPineTree(staticBucket, -22.2, topL, -16.5, 1.1);
+    pushLowPolyPart(staticBucket, new THREE.ConeGeometry(0.48, 0.58, 8), { x: -42.2, y: lanY + 0.48, z: -45.8, color: 0xd9483b });
+    addPineTree(staticBucket, -43.6, topL, -46.2, 0.72);
 
-    // 旋转灯塔光束锥
     const beamPivot = new THREE.Group();
-    beamPivot.position.set(-26.4, lanY, -15.8);
-    const beamGeo = new THREE.ConeGeometry(1.9, 11, 8, 1, true);
-    beamGeo.translate(0, -5.5, 0);
+    beamPivot.position.set(-42.2, lanY, -45.8);
+    const beamGeo = new THREE.ConeGeometry(1.0, 6.5, 8, 1, true);
+    beamGeo.translate(0, -3.25, 0);
     beamGeo.rotateZ(Math.PI / 2);
     const beamMat = new THREE.MeshBasicMaterial({
       color: 0xfff3b0,
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.09,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -715,43 +752,31 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
     group.add(beamPivot);
     rotors.push({ obj: beamPivot, axis: 'y', baseSpd: 0.55 });
 
-    // 右侧木风车翠屿 + 悬崖瀑布
-    const topR = addMidIslet(26, -17, 5.4, 10.4);
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(1.1, 1.55, 4.4, 7), { x: 26.5, y: topR + 2.1, z: -16.6, color: 0xd8ccb8 });
-    pushLowPolyPart(staticBucket, new THREE.ConeGeometry(1.35, 1.4, 7), { x: 26.5, y: topR + 4.95, z: -16.6, color: 0x8c5532 });
-    // 悬崖飞瀑流带
-    pushLowPolyPart(staticBucket, new THREE.BoxGeometry(1.35, topR - waterY + 0.5, 0.45), {
-      x: 23.4,
-      y: (topR + waterY) * 0.5 - 0.1,
-      z: -13.6,
-      color: 0xdffaff,
-      topColor: 0xffffff,
-      glow: false,
-      shadeByNormal: false,
-    });
-    pushLowPolyPart(staticBucket, new THREE.IcosahedronGeometry(0.95, 1), { x: 23.4, y: waterY + 0.25, z: -13.2, sx: 1.5, sy: 0.55, color: 0xf6feff });
-    addPineTree(staticBucket, 29.3, topR, -17.0, 1.45);
-    addPineTree(staticBucket, 28.0, topR, -15.6, 1.15);
+    // 右远景风车小礁（推远至 z=-46）
+    const topR = addMidIslet(42, -46, 2.8, 4.6);
+    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.65, 0.90, 2.4, 7), { x: 42.3, y: topR + 1.15, z: -45.6, color: 0xdbe6ed });
+    pushLowPolyPart(staticBucket, new THREE.ConeGeometry(0.80, 0.85, 7), { x: 42.3, y: topR + 2.75, z: -45.6, color: 0xb86b4b });
+    addPineTree(staticBucket, 43.8, topR, -46.0, 0.78);
 
     // 随风速实时旋转的四叶木风车翼
     const hub = new THREE.Group();
-    hub.position.set(26.5, topR + 3.7, -15.3);
+    hub.position.set(42.3, topR + 2.05, -44.8);
     const bladeBucket: GeoBucket = { solid: [], glow: [] };
-    pushLowPolyPart(bladeBucket, new THREE.CylinderGeometry(0.28, 0.28, 0.5, 8).rotateX(Math.PI / 2), { color: 0x5c3a20 });
+    pushLowPolyPart(bladeBucket, new THREE.CylinderGeometry(0.18, 0.18, 0.3, 8).rotateX(Math.PI / 2), { color: 0x5c3a20 });
     for (let k = 0; k < 4; k++) {
       const ang = (k * Math.PI) / 2;
       const dx = Math.cos(ang),
         dy = Math.sin(ang);
-      pushLowPolyPart(bladeBucket, new THREE.BoxGeometry(0.16, 3.4, 0.12), {
-        x: dx * 1.7,
-        y: dy * 1.7,
+      pushLowPolyPart(bladeBucket, new THREE.BoxGeometry(0.10, 1.9, 0.08), {
+        x: dx * 0.95,
+        y: dy * 0.95,
         rz: ang - Math.PI / 2,
         color: 0x6e4425,
       });
-      pushLowPolyPart(bladeBucket, new THREE.BoxGeometry(0.68, 2.5, 0.06), {
-        x: dx * 1.95 - dy * 0.28,
-        y: dy * 1.95 + dx * 0.28,
-        z: 0.05,
+      pushLowPolyPart(bladeBucket, new THREE.BoxGeometry(0.38, 1.4, 0.04), {
+        x: dx * 1.10 - dy * 0.15,
+        y: dy * 1.10 + dx * 0.15,
+        z: 0.03,
         rz: ang - Math.PI / 2,
         color: 0xfbf4e4,
       });
@@ -760,13 +785,7 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
     group.add(hub);
     rotors.push({ obj: hub, axis: 'z', baseSpd: -0.9, windDriven: true });
 
-    // 中远景天然海上石拱门（z = -26）
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(2.2, 3.1, 10.5, 7), { x: -4.2, y: waterY + 3.6, z: -26, color: look.midRock });
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(2.2, 3.2, 10.5, 7), { x: 4.4, y: waterY + 3.6, z: -26, color: look.midRock });
-    pushLowPolyPart(staticBucket, new THREE.BoxGeometry(10.8, 2.4, 3.4), { x: 0.1, y: waterY + 8.2, z: -26, rz: 0.04, color: look.midRock });
-    pushLowPolyPart(staticBucket, new THREE.BoxGeometry(11.2, 0.85, 3.6), { x: 0.1, y: waterY + 9.6, z: -26, color: look.midCap });
-    addPineTree(staticBucket, -1.8, waterY + 10.0, -26, 1.3);
-    addPineTree(staticBucket, 2.4, waterY + 10.0, -26.3, 1.1);
+    // 彻底移除中景海面石拱桥（保证中央海沟死亡区视野 100% 清透！）
 
     // 海面双桅低多边形小帆船 ×2
     for (const [bx, bz, sc, ph] of [
@@ -1389,7 +1408,7 @@ function buildExtrudedSdfTerrainMesh(
     const ix = Math.max(0, Math.min(FNX - 1, Math.round((wx + HALF_W) / FSTEP)));
     const iy = Math.max(0, Math.min(FNY - 1, Math.round(wy / FSTEP)));
     const isCap = (fmat[iy * FNX + ix] || 2) === 1 && sc < 0.25;
-    let baseZ = isCap ? 0.96 : 0.86;
+    let baseZ = isCap ? 1.03 : 0.84;
     if (sc > 0.04) {
       baseZ *= 1 - sc * 0.14;
     }
@@ -1430,12 +1449,15 @@ function buildExtrudedSdfTerrainMesh(
       }
     }
 
-    // 大块砖石层错缝微明暗（宽 2.1m × 高 1.05m 交错大岩块，干净利落无杂点）
+    // 大块分层岩壁切面明暗与草皮下沿接触 AO（告别单调纯平橙色立面！）
     let blockTone = 1.0;
     if (m >= 2 && sc < 0.25) {
       const rowIdx = Math.floor(wy / 1.05);
       const colIdx = Math.floor((wx + HALF_W + (rowIdx & 1 ? 1.05 : 0)) / 2.1);
-      blockTone = 0.95 + hashLattice(colIdx, rowIdx) * 0.09;
+      const bandShade = rowIdx % 3 === 0 ? 1.06 : rowIdx % 3 === 1 ? 0.92 : 0.81;
+      // 紧贴上层草皮屋檐下沿压出一条干净的接触阴影带
+      const underGrassAo = terrain.sampleSdf(wx, wy + 0.45) > 0 && fmat[Math.min(FNY - 1, iy + 2) * FNX + ix] === 1 ? 0.78 : 1.0;
+      blockTone = bandShade * underGrassAo * (0.94 + hashLattice(colIdx, rowIdx) * 0.13);
     }
 
     cTmp.setHex(hex);
@@ -1499,9 +1521,9 @@ function buildExtrudedSdfTerrainMesh(
     pushVert(p1[0], p1[1], z1, nx, ny, nz, c1);
     pushVert(p2[0], p2[1], z2, nx, ny, nz, c2);
 
-    const b0: [number, number, number] = [c0[0] * 0.84, c0[1] * 0.84, c0[2] * 0.84];
-    const b1: [number, number, number] = [c1[0] * 0.84, c1[1] * 0.84, c1[2] * 0.84];
-    const b2: [number, number, number] = [c2[0] * 0.84, c2[1] * 0.84, c2[2] * 0.84];
+    const b0: [number, number, number] = [c0[0] * 0.56, c0[1] * 0.56, c0[2] * 0.62];
+    const b1: [number, number, number] = [c1[0] * 0.56, c1[1] * 0.56, c1[2] * 0.62];
+    const b2: [number, number, number] = [c2[0] * 0.56, c2[1] * 0.56, c2[2] * 0.62];
     pushVert(p0[0], p0[1], -z0, nx, ny, -nz, b0);
     pushVert(p2[0], p2[1], -z2, nx, ny, -nz, b2);
     pushVert(p1[0], p1[1], -z1, nx, ny, -nz, b1);
@@ -1545,12 +1567,12 @@ function buildExtrudedSdfTerrainMesh(
     const zB = zHalfAt(b[0], b[1]);
 
     const isTop = fny > 0.65;
-    const shA = 0.9 + 0.16 * nyA;
-    const shB = 0.9 + 0.16 * nyB;
+    const shA = nyA < -0.2 ? 0.62 : 0.92 + 0.18 * nyA;
+    const shB = nyB < -0.2 ? 0.62 : 0.92 + 0.18 * nyB;
     const cAF = evalColor(a[0], a[1], shA, isTop);
     const cBF = evalColor(b[0], b[1], shB, isTop);
-    const cAB: [number, number, number] = [cAF[0] * 0.9, cAF[1] * 0.9, cAF[2] * 0.9];
-    const cBB: [number, number, number] = [cBF[0] * 0.9, cBF[1] * 0.9, cBF[2] * 0.9];
+    const cAB: [number, number, number] = [cAF[0] * 0.68, cAF[1] * 0.68, cAF[2] * 0.72];
+    const cBB: [number, number, number] = [cBF[0] * 0.68, cBF[1] * 0.68, cBF[2] * 0.72];
 
     pushVert(a[0], a[1], zA, nxA, nyA, 0, cAF);
     pushVert(a[0], a[1], -zA, nxA, nyA, 0, cAB);

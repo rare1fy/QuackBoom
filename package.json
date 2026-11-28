@@ -1,14 +1,15 @@
 {
   "name": "worm-shot",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "轰虫战纪（暂名）：2.5D 横版体素可破坏地形回合抛射对战（three.js 体素像素风）",
+  "description": "嘎嘎乱炸（Gaga Boom）：Supercell 荒野乱斗风 2.5D 可破坏海岛弹射闯关（Web 单文件 + 微信小游戏双端）",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "vite build",
+    "wx": "node tools/build-wx.mjs",
     "font": "node tools/bake-font.mjs",
     "check": "npm run typecheck && npm test && npm run build"
   },

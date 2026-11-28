@@ -300,20 +300,28 @@ function addDuckovVoxHat(
 ): void {
   const innerX = Math.max(1, maxX - 1);
   if (isBoss) {
-    // 经典大方块三齿纯金皇冠：黑铁底箍 + 2格高实心金冠环 + 整齐三方齿（零碎刺、零撞色杂块！）
+    // 经典大方块三齿纯金皇冠 vs 终局熔岩鹅皇（hat===3）黑曜石赤晶帝皇冠！
+    const isEmperor = hat === 3;
+    const baseCol = isEmperor ? 0x1e0e14 : IRON_DARK;
+    const crownCol = isEmperor ? 0xffb824 : BRASS_BRIGHT;
+    const gemCol = isEmperor ? 0xff281e : 0x5ce8ff;
     v.part('head');
-    v.mat(0.28, 0.78);
-    v.symBox(0, topY, zBack, maxX, topY, 2, IRON_DARK);
-    v.mat(0.16, 0.94);
-    v.symBox(0, topY + 1, zBack, maxX, topY + 2, 2, BRASS_BRIGHT);
-    // 正中与两侧方整三冠齿 + 后方对称冠齿
-    v.symBox(0, topY + 3, 1, 0, topY + 4, 2, BRASS_BRIGHT);
-    v.symBox(maxX, topY + 3, 1, maxX, topY + 3, 2, BRASS_BRIGHT);
-    v.sym(0, topY + 3, zBack, BRASS_BRIGHT);
-    v.sym(maxX, topY + 3, zBack, BRASS_BRIGHT);
-    // 冠环正中内嵌冰蓝宝石（与下方红额瘤上下分明、绝不粘连）
+    v.mat(0.26, 0.82);
+    v.symBox(0, topY, zBack, maxX, topY, 2, baseCol);
+    v.mat(0.15, 0.95);
+    v.symBox(0, topY + 1, zBack, maxX, topY + 2, 2, crownCol);
+    // 正中与两侧方整三冠齿 + 鹅皇高耸赤金主冠尖
+    v.symBox(0, topY + 3, 1, 0, topY + (isEmperor ? 5 : 4), 2, crownCol);
+    v.symBox(maxX, topY + 3, 1, maxX, topY + (isEmperor ? 4 : 3), 2, crownCol);
+    v.sym(0, topY + 3, zBack, crownCol);
+    v.sym(maxX, topY + 3, zBack, crownCol);
+    if (isEmperor) {
+      v.mat(0.18, 0.25);
+      v.sym(0, topY + 5, 2, 0xff4626, 1);
+    }
+    // 冠环正中内嵌宝石（村霸冰蓝宝石 / 鹅皇熔岩红宝石）
     v.mat(0.14, 0.25);
-    v.sym(0, topY + 1, 2, 0x5ce8ff, 1);
+    v.sym(0, topY + 1, 2, gemCol, 1);
     v.mat();
     return;
   }
@@ -351,18 +359,21 @@ function addDuckovVoxHat(
     v.mat(tuftRough, 0.03);
     v.symBox(0, topY + 2, 0, 0, topY + 3, 1, tuftCol);
   } else if (hIdx === 2) {
-    // 特攻武道体素头带 + 亮黄铜护额片 + 利落对称垂带（bandTail 骨骼）
-    v.mat(0.62, 0.04);
-    v.symBox(0, topY, zBack, maxX, topY + 1, 2, pal.main);
+    // 特攻武道鲜红体素头带（1:1 对齐绿头猛男肖像画纯正红头巾，去除额前突兀黄扣，强化后脑双飘带！）
+    const isDuckTeam = pal === TEAM_PAL[0];
+    const bandMain = isDuckTeam ? 0xe62e25 : pal.main;
+    const bandHi = isDuckTeam ? 0xff4d42 : pal.mainBright;
+    v.mat(0.54, 0.04);
+    v.symBox(0, topY, zBack, maxX, topY + 1, 2, bandMain);
+    v.symBox(0, topY + 1, 3, maxX - 1, topY + 1, 3, bandHi);
     v.mat(tuftRough, 0.03);
     v.symBox(0, topY + 2, zBack, innerX, topY + 2, 1, tuftCol);
-    v.mat(0.2, 0.9);
-    v.symBox(0, topY, 3, 1, topY + 1, 3, BRASS_BRIGHT);
 
     if (v.bonesAbs.has('bandTail')) {
       v.part('bandTail');
-      v.mat(0.62, 0.04);
-      v.symBox(0, topY - 2, zBack - 1, 1, topY, zBack - 1, pal.mainBright);
+      v.mat(0.54, 0.04);
+      v.symBox(1, topY - 2, zBack - 2, 2, topY + 1, zBack - 1, bandHi);
+      v.symBox(2, topY - 3, zBack - 2, 3, topY - 1, zBack - 1, bandMain);
       v.part('head');
     }
   } else {
@@ -390,7 +401,7 @@ function populateDuckVox(v: VoxChar, hat: number, slot: number, pal: TeamPalette
   const bodyCol = isYellow ? 0xffd638 : isMallard ? 0xd8dfe6 : isBuff ? 0xf6ead0 : 0xfaf8f2;
   const bodyTop = isYellow ? 0xffe97a : isMallard ? 0xedf2f7 : isBuff ? 0xfff9eb : 0xffffff;
   const bodyShade = isYellow ? 0xe0ad1b : isMallard ? 0xb4c0cc : isBuff ? 0xd4be98 : 0xdfd9cb;
-  const chestCol = isMallard ? 0x944827 : bodyTop;
+  const chestCol = isMallard ? 0xf5f8fc : bodyTop;
   const tailTipCol = isMallard ? 0x1b3b2e : bodyTop;
 
   const headCol = isMallard ? 0x167048 : bodyCol;
@@ -487,7 +498,7 @@ function populateDuckVox(v: VoxChar, hat: number, slot: number, pal: TeamPalette
     pupilH: 1.3,
     browW: 2.12,
     browYOff: 1.48,
-    browCant: 0.05,
+    browCant: isMallard ? -0.18 : 0.05,
     jetZ: -3.8,
     arrowTopY: 1.22,
   };
@@ -537,11 +548,15 @@ function populateGooseVox(v: VoxChar, hat: number, slot: number, pal: TeamPalett
   // 单块干净上翘鹅尾
   v.symBox(0, 4, -6, 2, 6, -5, bodyTop);
 
-  // 齐平内嵌战术胸带 + 单块胸章（不凸出侧边碎粒）
-  v.mat(0.36, 0.62);
-  v.symBox(0, 4, -4, 3, 4, 3, IRON_DARK);
-  v.mat(0.2, 0.9);
-  v.symBox(0, 4, 3, 0, 5, 3, isBoss ? BRASS_BRIGHT : pal.mainBright);
+  // 齐平内嵌战术胸带 + 单块胸章（终局鹅皇披赤金黑曜石重甲腰封与披肩！）
+  const isEmperorGoose = isBoss && hat === 3;
+  v.mat(0.32, 0.68);
+  v.symBox(0, 4, -4, 3, 4, 3, isEmperorGoose ? 0x8f1616 : IRON_DARK);
+  if (isEmperorGoose) {
+    v.symBox(0, 5, -4, 3, 5, -2, 0xb81d1d);
+  }
+  v.mat(0.18, 0.92);
+  v.symBox(0, 4, 3, 0, 5, 3, isEmperorGoose ? 0xff4228 : isBoss ? BRASS_BRIGHT : pal.mainBright);
 
   // 2) 单块干净平板鹅翅（每侧仅 1 个完整长方体薄板，0 台阶零碎尖角）
   v.part('wings');
@@ -549,12 +564,17 @@ function populateGooseVox(v: VoxChar, hat: number, slot: number, pal: TeamPalett
   v.symBox(4, 3, -3, 4, 5, 1, bodyTop);
 
   // 3) 顺直一体鹅颈柱（6 格宽 × 4 格厚，与上方鹅头完全齐平无缝衔接！）
+  const isFriendlyWhiteBoss = pal === TEAM_PAL[0] && !isLionGoose && !isBoss;
   v.part('neck');
   v.mat(0.62, 0.03);
   v.symBox(0, 6, -1, 2, 9, 2, neckFront);
   if (isLionGoose) {
-    // 狮头鹅深褐后颈纹直接齐平内嵌在背面一层，零额外几何凸块
+    // 狮头鹅深褐后颈纹直接齐平内嵌在背面一层
     v.symBox(0, 6, -1, 1, 9, -1, neckBack);
+  } else if (isFriendlyWhiteBoss) {
+    // 投诚史诗英雄【叛逆白霸】专属钴蓝战甲后颈鬃（1:1 还原 2D 肖像蓝铁护颈鬃毛！）
+    v.mat(0.36, 0.42);
+    v.symBox(0, 6, -2, 2, 9, -1, 0x2a54b5);
   }
 
   // 4) 同截面一体鹅头（y=10..14）+ 单块橘鹅喙 + 单颗方整红额瘤
@@ -563,6 +583,13 @@ function populateGooseVox(v: VoxChar, hat: number, slot: number, pal: TeamPalett
   v.symBox(0, 10, -1, 2, 14, 2, neckFront);
   if (isLionGoose) {
     v.symBox(0, 10, -1, 1, 14, -1, neckBack);
+  } else if (isFriendlyWhiteBoss) {
+    // 【叛逆白霸】头顶赤红冠羽 + 后脑阶梯钴蓝装甲鬃（不再套用绿钢盔！）
+    v.mat(0.34, 0.45);
+    v.symBox(0, 10, -2, 2, 14, -1, 0x3264d6);
+    v.symBox(0, 15, -2, 2, 15, 0, 0x457ef5);
+    v.mat(0.22, 0.08);
+    v.symBox(0, 15, 1, 1, 16, 2, 0xe83123);
   }
   v.mat(0.6, 0.02);
   v.sym(2, 11, 2, pal.blush);
@@ -575,7 +602,9 @@ function populateGooseVox(v: VoxChar, hat: number, slot: number, pal: TeamPalett
   v.mat(0.18, 0.06);
   v.symBox(0, 12, 3, 0, 13, isBoss ? 4 : 3, knobCol);
 
-  addDuckovVoxHat(v, hat, 15, 2, -1, pal, isBoss, neckFront, 0.62);
+  if (!isFriendlyWhiteBoss) {
+    addDuckovVoxHat(v, hat, 15, 2, -1, pal, isBoss, neckFront, 0.62);
+  }
 
   // 5) 单块利落下鹅喙 + 内藏红舌（与上喙完全齐平）
   v.part('jaw');

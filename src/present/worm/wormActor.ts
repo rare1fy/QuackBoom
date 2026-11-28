@@ -584,7 +584,8 @@ export class WormActor {
 
 // ================================================================ 3D 实物瞄准辅助系统（小鸟拉弓皮筋 + 点地行动光圈 + 风偏轨迹珠）
 
-const ARC_BEAD_COUNT = 22;
+const ARC_BEAD_COUNT = 42;
+const PROTRACTOR_TICKS = 14;
 const BAT_TICK_COUNT = 5;
 const STRIKE_RING_COUNT = 4;
 const TAP_RING_SEGS = 24;
@@ -593,9 +594,14 @@ const SLING_BAND_SEGS = 16;
 export class AimGuide {
   root: THREE.Group;
 
-  // 风偏抛射轨迹方块珠（单 InstancedMesh = 1 draw call）与合并立体准星框（1 draw call）
+  // 全程风偏流光圆球轨迹珠（内核高光球 + 外圈 Supercell 黑墨描边球壳 = 2 draw calls，晴空白云绿草下均百倍清晰！）
   private beadsMesh: THREE.InstancedMesh;
+  private beadOutlineMesh: THREE.InstancedMesh;
   private beadMat: THREE.MeshBasicMaterial;
+  private beadOutlineMat: THREE.MeshBasicMaterial;
+  // 炮手脚边实时发光仰角量角器扇弧（单 InstancedMesh = 1 draw call）
+  private protractorMesh: THREE.InstancedMesh;
+  private protractorMat: THREE.MeshBasicMaterial;
   private reticleMesh: THREE.Mesh;
 
   // 点地翻滚（tap）3D 贴地行动光圈 + 目标落点标（单 InstancedMesh = 1 draw call）
@@ -629,32 +635,64 @@ export class AimGuide {
     this.root.name = 'aim_guide';
     scene.add(this.root);
 
-    const vertexGlowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+    const vertexGlowMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      toneMapped: false,
+      depthTest: false,
+      depthWrite: false,
+    });
     const brassGlow = glow(0xf8cf58, 1.55);
     this.disposables.push(vertexGlowMat, brassGlow);
 
-    // 1. 22 颗高对比描边风偏轨迹方块珠（深胡桃衬底框 + 亮芯合并为单 InstancedMesh，白雪山与蓝天下均百倍清晰！）
+    // 1. 42 颗圆润高饱和发光风偏抛射圆球珠 + BackSide 漫画黑墨描边球壳（告别方块且晴空白云下极度醒目！）
     const beadGeo = new THREE.BoxGeometry(1, 1, 1);
-    const beadBack = new THREE.BoxGeometry(1.42, 1.42, 0.5).translate(0, 0, -0.35);
-    const beadCore = new THREE.BoxGeometry(1, 1, 1);
-    const outlinedBeadGeo = mergeGlowParts([
-      { geo: beadBack, color: 0x1e1108, intensity: 0.35 },
-      { geo: beadCore, color: 0xffffff, intensity: 1.0 },
-    ]);
-    beadBack.dispose();
-    beadCore.dispose();
-    this.beadMat = new THREE.MeshBasicMaterial({
-      color: 0xffdf78,
-      vertexColors: true,
+    const sphereBeadGeo = new THREE.IcosahedronGeometry(0.56, 2);
+    this.beadOutlineMat = new THREE.MeshBasicMaterial({
+      color: 0x0b1630,
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 0.56,
+      depthTest: false,
+      depthWrite: false,
       toneMapped: false,
     });
-    this.beadsMesh = new THREE.InstancedMesh(outlinedBeadGeo, this.beadMat, ARC_BEAD_COUNT);
+    this.beadOutlineMesh = new THREE.InstancedMesh(sphereBeadGeo, this.beadOutlineMat, ARC_BEAD_COUNT);
+    this.beadOutlineMesh.count = 0;
+    this.beadOutlineMesh.visible = false;
+    this.beadOutlineMesh.frustumCulled = false;
+    this.beadOutlineMesh.renderOrder = 21;
+
+    this.beadMat = new THREE.MeshBasicMaterial({
+      color: 0xffd428,
+      transparent: true,
+      opacity: 0.96,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.beadsMesh = new THREE.InstancedMesh(sphereBeadGeo, this.beadMat, ARC_BEAD_COUNT);
     this.beadsMesh.count = 0;
     this.beadsMesh.visible = false;
     this.beadsMesh.frustumCulled = false;
-    this.beadsMesh.renderOrder = 14;
-    this.disposables.push(beadGeo, outlinedBeadGeo, this.beadMat);
-    this.root.add(this.beadsMesh);
+    this.beadsMesh.renderOrder = 22;
+
+    // 1b. 角色旁发光仰角量角器扇弧（还原 B5 仰角扇标细节！）
+    this.protractorMat = new THREE.MeshBasicMaterial({
+      color: 0xffe44d,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.protractorMesh = new THREE.InstancedMesh(beadGeo, this.protractorMat, PROTRACTOR_TICKS);
+    this.protractorMesh.count = 0;
+    this.protractorMesh.visible = false;
+    this.protractorMesh.frustumCulled = false;
+    this.protractorMesh.renderOrder = 20;
+
+    this.disposables.push(beadGeo, sphereBeadGeo, this.beadMat, this.beadOutlineMat, this.protractorMat);
+    this.root.add(this.beadOutlineMesh, this.beadsMesh, this.protractorMesh);
 
     // 2. 点地翻滚（tap）贴地 3D 行动光圈（单 InstancedMesh）
     this.tapRingMat = new THREE.MeshBasicMaterial({
@@ -803,6 +841,8 @@ export class AimGuide {
   private hideAll(): void {
     this.beadsMesh.visible = false;
     this.beadsMesh.count = 0;
+    this.protractorMesh.visible = false;
+    this.protractorMesh.count = 0;
     this.tapRingMesh.visible = false;
     this.tapRingMesh.count = 0;
     this.slingBandMesh.visible = false;
@@ -1074,46 +1114,115 @@ export class AimGuide {
       return;
     }
 
-    // 4. 抛射蓄力武器（bazooka / grenade / banana）：拉弓或蓄力时铺开 22 颗稳固风偏轨迹珠，准星稳置末端落点！
+    // 4. 抛射蓄力武器（bazooka / grenade / banana）：全程铺满至真实落点 + 动态流光圆珠 + 仰角量角器 + 锁敌高亮准星！
     if (spec.charge) {
       const activelyAiming = !!(sling?.active || sim.charging);
       if (!activelyAiming) {
-        // 未拖拽时仅在炮口前方保留一枚安静小巧的朝向标，绝不悬浮长串乱飘虚线
         this.beadsMesh.count = 0;
         this.beadsMesh.visible = false;
+        this.beadOutlineMesh.count = 0;
+        this.beadOutlineMesh.visible = false;
         this.reticleMesh.visible = true;
-        this.reticleMesh.position.set(originX + dirX * 1.15, originY + dirY * 1.15, 0.26);
+        this.reticleMesh.position.set(originX + dirX * 1.15, originY + dirY * 1.15, 0.35);
         this.reticleMesh.rotation.z = 0;
-        this.reticleMesh.scale.setScalar(0.65 * camScale);
+        this.reticleMesh.scale.setScalar(0.62 * camScale);
         return;
       }
 
-      const ch = Math.max(0.1, sim.charge);
-      const pts = sim.previewArc(ch, ARC_BEAD_COUNT + 1, 0.066);
-      const n = Math.min(ARC_BEAD_COUNT, pts.length);
-      this._quat.identity();
-      for (let i = 0; i < n; i++) {
-        const pt = pts[Math.min(pts.length - 1, i + (pts.length > ARC_BEAD_COUNT ? 1 : 0))];
-        const tFrac = i / Math.max(1, n - 1);
-        const sz = 0.132 * (1 - tFrac * 0.3) * camScale;
-        this._pos.set(pt.x, pt.y, 0.26);
-        this._scl.setScalar(sz);
+      // 4a. 炮手旁实时发光仰角扇弧（从水平基准线铺到当前仰角 w.aim）
+      const arcR = 1.15 * camScale;
+      const aimRad = w.aim;
+      let pCount = 0;
+      for (let k = 0; k < PROTRACTOR_TICKS; k++) {
+        const f = k / (PROTRACTOR_TICKS - 1);
+        const a = aimRad * f;
+        const px = w.x + w.facing * Math.cos(a) * arcR;
+        const py = originY + Math.sin(a) * arcR;
+        this._pos.set(px, py, 0.32);
+        this._euler.set(0, 0, w.facing > 0 ? a : Math.PI - a);
+        this._quat.setFromEuler(this._euler);
+        const tickLen = k === 0 || k === PROTRACTOR_TICKS - 1 ? 0.16 : 0.085;
+        this._scl.set(tickLen * camScale, 0.036 * camScale, 0.036 * camScale);
         this._m4.compose(this._pos, this._quat, this._scl);
-        this.beadsMesh.setMatrixAt(i, this._m4);
+        this.protractorMesh.setMatrixAt(pCount++, this._m4);
       }
-      if (n > 0) {
-        this.beadsMesh.count = n;
-        this.beadsMesh.visible = true;
+      this.protractorMesh.count = pCount;
+      this.protractorMesh.visible = true;
+      this.protractorMesh.instanceMatrix.needsUpdate = true;
+
+      // 4b. 全射程弧长均匀重采样圆润轨迹珠（从枪口一路平滑落到敌鹅/油桶/地面/海面！）
+      const ch = Math.max(0.1, sim.charge);
+      const fullArc = sim.previewFullArc(ch, 5.4, 0.04);
+      const rawPts = fullArc.pts;
+      if (rawPts.length >= 2) {
+        const cumLen = new Float32Array(rawPts.length);
+        let totalLen = 0;
+        for (let i = 1; i < rawPts.length; i++) {
+          totalLen += Math.hypot(rawPts[i].x - rawPts[i - 1].x, rawPts[i].y - rawPts[i - 1].y);
+          cumLen[i] = totalLen;
+        }
+
+        const spacing = Math.max(0.42, totalLen / ARC_BEAD_COUNT);
+        const count = Math.max(4, Math.min(ARC_BEAD_COUNT, Math.floor(totalLen / spacing)));
+        const flowPhase = (time * 3.4) % 1;
+        this._quat.identity();
+
+        let segIdx = 0;
+        let outIdx = 0;
+        for (let i = 0; i < count; i++) {
+          const targetDist = Math.min(totalLen * 0.985, (i + flowPhase * 0.85) * (totalLen / count));
+          while (segIdx + 1 < rawPts.length - 1 && cumLen[segIdx + 1] < targetDist) {
+            segIdx++;
+          }
+          const d0 = cumLen[segIdx];
+          const d1 = Math.max(d0 + 1e-4, cumLen[segIdx + 1] ?? d0 + 1);
+          const u = Math.max(0, Math.min(1, (targetDist - d0) / (d1 - d0)));
+          const p0 = rawPts[segIdx];
+          const p1 = rawPts[Math.min(rawPts.length - 1, segIdx + 1)];
+          const bx = p0.x + (p1.x - p0.x) * u;
+          const by = p0.y + (p1.y - p0.y) * u;
+
+          const tFrac = i / Math.max(1, count - 1);
+          const sz = (0.185 - tFrac * 0.062) * camScale;
+          this._pos.set(bx, by, 0.36);
+          this._scl.setScalar(sz);
+          this._m4.compose(this._pos, this._quat, this._scl);
+          this.beadsMesh.setMatrixAt(outIdx, this._m4);
+
+          this._scl.setScalar(sz * 1.18);
+          this._m4.compose(this._pos, this._quat, this._scl);
+          this.beadOutlineMesh.setMatrixAt(outIdx, this._m4);
+          outIdx++;
+        }
+
+        this.beadsMesh.count = outIdx;
+        this.beadsMesh.visible = outIdx > 0;
         this.beadsMesh.instanceMatrix.needsUpdate = true;
+        this.beadOutlineMesh.count = outIdx;
+        this.beadOutlineMesh.visible = outIdx > 0;
+        this.beadOutlineMesh.instanceMatrix.needsUpdate = true;
       }
 
-      this.beadMat.color.setRGB(1.48, 1.18 - 0.52 * ch, 0.48 - 0.26 * ch);
+      // 仅在第 1~2 关教学期给予命中小鹅变红辅助，第 3 关起保持琥珀亮金以保留风偏预判博弈乐趣！
+      const isBeginnerStage = !sim.stage || sim.stage.id <= 2;
+      if (isBeginnerStage && fullArc.hitEnemy) {
+        this.beadMat.color.setHex(0xff6b38);
+      } else {
+        this.beadMat.color.setHex(0xffdf40);
+      }
 
-      const endPt = pts.length > 0 ? pts[pts.length - 1] : { x: originX + dirX * 2.0, y: originY + dirY * 2.0 };
-      this.reticleMesh.visible = true;
-      this.reticleMesh.position.set(endPt.x, endPt.y, 0.3);
-      this.reticleMesh.rotation.z = 0;
-      this.reticleMesh.scale.setScalar((1.02 + 0.18 * ch) * camScale);
+      // 4c. 仅在真实碰撞落点展示锁定十字准星（绝不悬在半空误导玩家！）
+      if (fullArc.impacted && rawPts.length > 0) {
+        const endPt = rawPts[rawPts.length - 1];
+        this.reticleMesh.visible = true;
+        this.reticleMesh.renderOrder = 23;
+        this.reticleMesh.position.set(endPt.x, endPt.y, 0.42);
+        this.reticleMesh.rotation.z = fullArc.hitEnemy ? time * 2.8 : 0;
+        const lockPulse = fullArc.hitEnemy ? 1.24 + Math.sin(time * 12) * 0.14 : 1.04 + 0.14 * ch;
+        this.reticleMesh.scale.setScalar(lockPulse * camScale);
+      } else {
+        this.reticleMesh.visible = false;
+      }
       return;
     }
 

@@ -1,7 +1,7 @@
-// 层叠音效合成器：组合 audio.ts 内嵌样本（ub_* / heal_s1_* / ui_tap_s1_*）与 WebAudio 程序化振荡/滤波噪声，
-// 负责蓄力音调爬升、火箭呼啸、手雷弹跳清脆叮当、地雷急促滴滴、水花咕噜气泡、软萌虫兵吱吱声与喷气背囊喷火声。
-import { audio } from '../../audio/audio';
-import type { WeaponId } from '../../core/worm/data';
+// 层叠音效与鸭嘎鹅叫合成器：组合 audio.ts 内嵌样本与 WebAudio 程序化共振峰合成，
+// 涵盖无衰减大厅领奖/升阶开箱/老虎机转轮、肥鸭嘎嘎（Quack）与大鹅哈气高亢鹅叫（Honk）、蓄力爬升、爆炸冲击与 BGM 联动。
+import { audio, type ArcadeBgmTheme } from '../../audio/audio';
+import type { BirdKind, WeaponId } from '../../core/worm/data';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
@@ -18,11 +18,38 @@ export class WormSfx {
   private lastHurtAt = -1;
 
   unlock(): void {
-    if (this.unlocked) return;
+    if (this.unlocked) {
+      audio.unlock().catch(() => {});
+      return;
+    }
     this.unlocked = true;
     audio.unlock().catch(() => {
       this.unlocked = false;
     });
+  }
+
+  get sfxEnabled(): boolean {
+    return audio.sfxEnabled;
+  }
+
+  get musicEnabled(): boolean {
+    return audio.musicEnabled;
+  }
+
+  setSfxEnabled(on: boolean): void {
+    audio.setSfxEnabled(on);
+  }
+
+  setMusicEnabled(on: boolean): void {
+    audio.setMusicEnabled(on);
+  }
+
+  toggleAllAudio(): boolean {
+    return audio.toggleAllAudio();
+  }
+
+  setBgm(theme: ArcadeBgmTheme): void {
+    audio.setArcadeBgm(theme);
   }
 
   setListener(x: number, y: number, overview: boolean): void {
@@ -31,7 +58,6 @@ export class WormSfx {
     this.overview = overview;
   }
 
-  /** 按镜头注视点距离计算音量衰减（全岛远景总览时放宽衰减半径） */
   private falloff(x: number, y: number): number {
     if (!this.unlocked) return 0;
     const maxD = this.overview ? 68 : 34;
@@ -39,10 +65,104 @@ export class WormSfx {
     return clamp(1 - d / maxD, 0, 1);
   }
 
-  /** UI 咔哒声 */
+  /** UI 咔哒声（无距离衰减） */
   uiTap(rate = 1.1, gain = 0.45): void {
     if (!this.unlocked) return;
     audio.any('ui_tap_s1_', { gain, rate, jitter: 0.03, pri: 2 });
+  }
+
+  /** 大厅通用爽脆领奖 / 升级 / 飞币音效（无世界坐标衰减！） */
+  uiReward(big = false): void {
+    if (!this.unlocked) return;
+    audio.any('heal_s1_', { gain: big ? 0.68 : 0.52, rate: big ? 1.16 : 1.08, pri: 3 });
+    audio.any('ui_tap_s1_', { gain: 0.52, rate: 1.35, pri: 2 });
+    const arp = big ? [523.25, 659.25, 783.99, 1046.5] : [587.33, 783.99, 987.77];
+    arp.forEach((hz, i) => {
+      audio.tone(hz, i === arp.length - 1 ? 0.22 : 0.09, {
+        to: hz * 1.02,
+        gain: 0.16,
+        type: 'triangle',
+        delay: i * 0.055,
+      });
+    });
+  }
+
+  /** 飞币抵达顶部货币栏时的清脆叮当声 */
+  coinTick(stepIdx = 0): void {
+    if (!this.unlocked) return;
+    const rate = 1.25 + Math.min(8, stepIdx) * 0.055;
+    audio.any('ui_tap_s1_', { gain: 0.34, rate, jitter: 0.015, pri: 2 });
+    audio.tone(980 + Math.min(8, stepIdx) * 65, 0.055, { gain: 0.09, type: 'sine' });
+  }
+
+  /** 三连点爆裂宝箱敲击与升阶音效（无衰减！） */
+  chestTap(tapIndex: number, tier: 'common' | 'rare' | 'epic'): void {
+    if (!this.unlocked) return;
+    const baseHz = tier === 'epic' ? 587.33 : tier === 'rare' ? 493.88 : 392.0;
+    audio.any('ub_parry_', { gain: 0.55, rate: 1.2 + tapIndex * 0.18, pri: 3 });
+    audio.any('ui_tap_s1_', { gain: 0.58, rate: 1.15 + tapIndex * 0.14, pri: 2 });
+    audio.tone(baseHz, 0.14, { to: baseHz * 1.5, gain: 0.22, type: 'triangle' });
+  }
+
+  /** 三连点爆裂宝箱最终大爆开奖圣歌（无衰减！） */
+  chestBurst(tier: 'common' | 'rare' | 'epic'): void {
+    if (!this.unlocked) return;
+    audio.duckMusic(0.35, 0.9, 0.6);
+    audio.any('ub_boom_', { gain: 0.52, rate: 1.35, pri: 3 });
+    audio.any('heal_s1_', { gain: 0.72, rate: tier === 'epic' ? 1.22 : 1.1, pri: 3 });
+    const notes =
+      tier === 'epic'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+        : tier === 'rare'
+          ? [440, 554.37, 659.25, 880]
+          : [392, 493.88, 587.33, 783.99];
+    notes.forEach((hz, i) => {
+      audio.tone(hz, i === notes.length - 1 ? 0.36 : 0.11, {
+        to: hz * 1.015,
+        gain: 0.2,
+        type: 'triangle',
+        delay: 0.04 + i * 0.06,
+      });
+    });
+  }
+
+  /** 老虎机摇词条转轮滴答与锁定声 */
+  slotTick(lockedIdx = -1): void {
+    if (!this.unlocked) return;
+    if (lockedIdx >= 0) {
+      audio.any('ub_parry_', { gain: 0.45, rate: 1.35 + lockedIdx * 0.15, pri: 2 });
+      audio.tone(520 + lockedIdx * 140, 0.1, { to: 680 + lockedIdx * 160, gain: 0.16, type: 'triangle' });
+    } else {
+      audio.any('ui_tap_s1_', { gain: 0.26, rate: 1.55, jitter: 0.04, pri: 1 });
+    }
+  }
+
+  /** 招牌肥鸭「嘎嘎！」（Quack）与村霸大鹅「昂——！」（Honk）程序化声带合成 */
+  birdVoice(bird: BirdKind, mood: 'emote' | 'attack' | 'hurt' = 'emote', gainMul = 1): void {
+    if (!this.unlocked) return;
+    const g = clamp(0.22 * gainMul, 0.04, 0.35);
+    if (bird === 'duck') {
+      // 扁嘴肥鸭标志性双连「嘎-嘎！」鼻腔滑音
+      const f0 = mood === 'hurt' ? 540 : 410;
+      audio.tone(f0, 0.085, { to: f0 * 0.68, gain: g, type: 'sawtooth' });
+      audio.noise(0.075, { from: 1500, to: 850, gain: g * 0.45, type: 'bandpass', q: 3.2 });
+      if (mood !== 'hurt') {
+        audio.tone(f0 * 1.08, 0.1, { to: f0 * 0.72, gain: g * 0.95, type: 'sawtooth', delay: 0.095 });
+      }
+    } else {
+      // 村霸大鹅标志性高亢破音「昂——！」喇叭鹅鸣
+      const f0 = mood === 'hurt' ? 480 : 330;
+      const f1 = mood === 'hurt' ? 760 : 620;
+      audio.tone(f0, 0.16, { to: f1, gain: g * 1.05, type: 'sawtooth' });
+      audio.tone(f0 * 1.5, 0.15, { to: f1 * 1.48, gain: g * 0.55, type: 'triangle', delay: 0.01 });
+    }
+  }
+
+  /** 大厅展示台英雄互动跳跃与嘎嘎欢呼（无世界坐标衰减！） */
+  lobbyHeroEmote(bird: BirdKind = 'duck'): void {
+    if (!this.unlocked) return;
+    audio.any('ub_jump_', { gain: 0.46, rate: 1.24, pri: 2 });
+    this.birdVoice(bird, 'emote', 1.05);
   }
 
   /** 军火木箱开合声 */
@@ -66,7 +186,6 @@ export class WormSfx {
     audio.tone(1320, 0.08, { to: 1760, gain: 0.16, type: 'sine', delay: 0.065 });
   }
 
-  /** 每帧驱动：蓄力音调爬升 + 喷气背囊气流声 + 地面雷管引信嗤火声 */
   tickContinuous(
     dt: number,
     charging: boolean,
@@ -112,10 +231,12 @@ export class WormSfx {
     }
   }
 
-  /** 武器发射声 */
-  fire(weapon: WeaponId, x: number, y: number, power = 1): void {
+  fire(weapon: WeaponId, x: number, y: number, power = 1, bird: BirdKind = 'duck'): void {
     const f = this.falloff(x, y);
     if (f <= 0.02) return;
+    if (Math.random() < 0.55) {
+      this.birdVoice(bird, 'attack', f * 0.75);
+    }
     const pw = clamp(power, 0.25, 1);
     switch (weapon) {
       case 'bazooka':
@@ -154,7 +275,6 @@ export class WormSfx {
     }
   }
 
-  /** 爆炸轰鸣与碎石飞溅声 */
   boom(x: number, y: number, power = 1): void {
     const f = this.falloff(x, y);
     if (f <= 0.02) return;
@@ -173,7 +293,6 @@ export class WormSfx {
     audio.noise(0.5 + 0.18 * pw, { from: 1500, to: 70, gain: 0.28 * f * Math.min(1.2, pw), type: 'lowpass' });
   }
 
-  /** 球棒击飞（含全垒打欢呼琶音） */
   bat(x: number, y: number, homerun: boolean): void {
     const f = this.falloff(x, y);
     if (f <= 0.02) return;
@@ -196,7 +315,6 @@ export class WormSfx {
     });
   }
 
-  /** 手雷/香蕉碰撞岩壁弹跳叮当声 */
   bounce(x: number, y: number, speed: number): void {
     const now = performance.now() / 1000;
     if (now - this.lastBounceAt < 0.045) return;
@@ -208,7 +326,6 @@ export class WormSfx {
     audio.tone(1160 + Math.random() * 260, 0.065, { to: 740, gain: 0.13 * k * f, type: 'triangle' });
   }
 
-  /** 地雷急促滴滴声 / 哑雷泄气声 */
   mineTick(x: number, y: number, dud = false): void {
     const now = performance.now() / 1000;
     if (!dud && now - this.lastMineAt < 0.08) return;
@@ -224,7 +341,6 @@ export class WormSfx {
     audio.tone(2020, 0.042, { gain: 0.2 * f, type: 'square', delay: 0.06 });
   }
 
-  /** 落水扑通与咕噜气泡声 */
   splash(x: number, y: number): void {
     const f = this.falloff(x, y);
     if (f <= 0.02) return;
@@ -235,8 +351,7 @@ export class WormSfx {
     audio.tone(390, 0.09, { to: 810, gain: 0.13 * f, type: 'sine', delay: 0.23 });
   }
 
-  /** 虫兵软萌受击吱吱声 */
-  hurt(x: number, y: number, dmg: number): void {
+  hurt(x: number, y: number, dmg: number, bird: BirdKind = 'duck'): void {
     const now = performance.now() / 1000;
     if (now - this.lastHurtAt < 0.06) return;
     this.lastHurtAt = now;
@@ -244,12 +359,9 @@ export class WormSfx {
     if (f <= 0.02) return;
     const k = clamp(dmg / 55, 0.35, 1);
     audio.any('ub_hit_kick_', { gain: 0.32 * k * f, rate: 1.48, pri: 2 });
-    const base = 610 + Math.random() * 150;
-    audio.tone(base, 0.085, { to: base * 1.55, gain: 0.17 * f, type: 'triangle' });
-    audio.tone(base * 1.38, 0.11, { to: base * 0.74, gain: 0.14 * f, type: 'sine', delay: 0.055 });
+    this.birdVoice(bird, 'hurt', f * 0.9);
   }
 
-  /** 虫兵阵亡声 */
   die(x: number, y: number, drowned: boolean): void {
     const f = this.falloff(x, y);
     if (f <= 0.02) return;
@@ -260,7 +372,6 @@ export class WormSfx {
     audio.tone(760, 0.28, { to: 220, gain: 0.2 * f, type: 'triangle' });
   }
 
-  /** 前跳与后空翻声 */
   jump(x: number, y: number, backflip: boolean): void {
     const f = this.falloff(x, y);
     if (f <= 0.02) return;
@@ -273,7 +384,6 @@ export class WormSfx {
     }
   }
 
-  /** 空投箱降落与拾取声 */
   crate(kind: 'heal' | 'ammo', picked: boolean, x: number, y: number): void {
     if (!this.unlocked) return;
     const f = picked ? this.falloff(x, y) : 0.8;
@@ -293,7 +403,6 @@ export class WormSfx {
     }
   }
 
-  /** 孤礁下沉海水上涨声 */
   waterRise(): void {
     if (!this.unlocked) return;
     audio.any('ub_thunder_', { gain: 0.62, rate: 0.78, pri: 3 });
@@ -301,7 +410,6 @@ export class WormSfx {
     audio.tone(95, 0.75, { to: 52, gain: 0.28, type: 'sine' });
   }
 
-  /** 回合轮换号角轻响 */
   turn(team: 0 | 1): void {
     if (!this.unlocked) return;
     audio.any('ui_tap_s1_', { gain: 0.42, rate: 1.15, pri: 2 });
@@ -311,7 +419,6 @@ export class WormSfx {
     audio.tone(f1, 0.12, { gain: 0.15, type: 'triangle', delay: 0.07 });
   }
 
-  /** 最后 5 秒倒计时紧迫滴答声 */
   countdownTick(secLeft: number): void {
     if (!this.unlocked) return;
     const urgent = clamp((6 - secLeft) / 5, 0, 1);
@@ -319,11 +426,13 @@ export class WormSfx {
     audio.tone(860 + urgent * 280, 0.045, { gain: 0.11 + urgent * 0.06, type: 'sine' });
   }
 
-  /** 结算胜负声 */
   finish(won: boolean, draw: boolean): void {
     if (!this.unlocked) return;
+    audio.duckMusic(0.22, 1.4, 0.9);
     if (draw) {
-      audio.play('ub_sting_stele_1', { gain: 0.82, jitter: 0, pri: 3 });
+      // Crisp arcade brass draw chord (replaces 137KB unused dark-wuxia stele sample)
+      audio.tone(392, 0.35, { to: 370, gain: 0.22, type: 'triangle' });
+      audio.tone(466.16, 0.45, { to: 440, gain: 0.2, type: 'triangle', delay: 0.12 });
     } else if (won) {
       audio.play('ub_sting_win_1', { gain: 0.88, jitter: 0, pri: 3 });
     } else {

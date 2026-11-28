@@ -1,5 +1,5 @@
 /// <reference types="vitest" />
-// 轰虫战纪 (WormShot): dev server (http://127.0.0.1:5249) + single-file web build (dist/index.html, everything inlined).
+// 嘎嘎乱炸 (WormShot): dev server (http://127.0.0.1:5249) + single-file web build (dist/index.html, everything inlined).
 import { defineConfig } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import { fileURLToPath } from 'node:url';

@@ -17,6 +17,7 @@ import {
   BRAWL_FX,
   BRAWL_ICONS,
   BRAWL_PORTRAITS,
+  MUTATOR_ICON_MAP,
   type BrawlBackdropId,
   type BrawlBannerId,
   type BrawlFxId,
@@ -24,6 +25,7 @@ import {
 } from './brawlAtlasData';
 import { buildWormRig } from './wormBody';
 
+export { MUTATOR_ICON_MAP };
 export type { BrawlBackdropId, BrawlBannerId, BrawlFxId, BrawlIconId };
 
 export const DESIGN_W = 1536;
@@ -35,18 +37,54 @@ export interface UiViewport {
   u: number;
   extraW: number;
   extraH: number;
+  safeL: number;
+  safeR: number;
+  safeT: number;
 }
 
+/** 自动读取微信小游戏刘海安全区与右上胶囊位置，或在超宽全面屏下预留安全内边距 */
 export function makeUiViewport(w: number, h: number): UiViewport {
   const sw = Math.max(320, w);
   const sh = Math.max(240, h);
-  const u = Math.min(sw / DESIGN_W, sh / DESIGN_H);
+  let safeL = 0;
+  let safeR = 0;
+  let safeT = 0;
+  try {
+    const wxApi = (globalThis as any).wx;
+    if (wxApi && typeof wxApi.getSystemInfoSync === 'function') {
+      const sys = wxApi.getSystemInfoSync();
+      if (sys?.safeArea && sys?.windowWidth) {
+        safeL = Math.max(0, Math.min(64, sys.safeArea.left || 0));
+        safeR = Math.max(0, Math.min(96, (sys.windowWidth || sw) - (sys.safeArea.right || sw)));
+        safeT = Math.max(0, Math.min(36, sys.safeArea.top || 0));
+      }
+      if (typeof wxApi.getMenuButtonBoundingClientRect === 'function') {
+        const menu = wxApi.getMenuButtonBoundingClientRect();
+        if (menu && menu.left > 0 && sys?.windowWidth) {
+          const capsuleW = Math.max(0, sys.windowWidth - menu.left + 8);
+          safeR = Math.max(safeR, Math.min(116, capsuleW));
+        }
+      }
+    } else if (sw / sh > 1.98) {
+      // 20:9 / 21:9 全面屏刘海安全内缩
+      safeL = Math.round(sw * 0.022);
+      safeR = Math.round(sw * 0.022);
+    }
+  } catch {
+    /* ignore */
+  }
+  const availW = Math.max(280, sw - safeL - safeR);
+  const availH = Math.max(220, sh - safeT);
+  const u = Math.min(availW / DESIGN_W, availH / DESIGN_H);
   return {
     w: sw,
     h: sh,
     u,
-    extraW: sw - DESIGN_W * u,
-    extraH: sh - DESIGN_H * u,
+    extraW: availW - DESIGN_W * u,
+    extraH: availH - DESIGN_H * u,
+    safeL,
+    safeR,
+    safeT,
   };
 }
 
@@ -61,8 +99,8 @@ export function mapDesignRect(
 ): { x: number; y: number; w: number; h: number; cx: number; cy: number } {
   const w = dw * vp.u;
   const h = dh * vp.u;
-  const x = dx * vp.u + vp.extraW * ax;
-  const y = dy * vp.u + vp.extraH * ay;
+  const x = vp.safeL + dx * vp.u + vp.extraW * ax;
+  const y = vp.safeT + dy * vp.u + vp.extraH * ay;
   return { x, y, w, h, cx: x + w * 0.5, cy: y + h * 0.5 };
 }
 
@@ -128,6 +166,14 @@ export function getBrawlAssetVer(): number {
 
 function loadImgFallback(url: string): Promise<any> {
   return new Promise((resolve, reject) => {
+    const wxApi = (globalThis as any).wx;
+    if (wxApi && typeof wxApi.createImage === 'function') {
+      const im = wxApi.createImage();
+      im.onload = () => resolve(im);
+      im.onerror = (e: any) => reject(e);
+      im.src = url;
+      return;
+    }
     if (typeof Image !== 'undefined') {
       const im = new Image();
       im.onload = () => resolve(im);
@@ -946,7 +992,7 @@ export function drawBrawlIcon(
   if (rot !== 0) ctx.rotate(rot);
   if (iconsImg) {
     const [sx, sy, sw, sh] = BRAWL_ICONS[id];
-    ctx.drawImage(iconsImg, sx, sy, sw, sh, -size * 0.5, -size * 0.5, size, size);
+    ctx.drawImage(iconsImg, sx + 1, sy + 1, sw - 2, sh - 2, -size * 0.5, -size * 0.5, size, size);
   } else {
     ctx.beginPath();
     ctx.arc(0, 0, size * 0.36, 0, Math.PI * 2);
@@ -956,6 +1002,207 @@ export function drawBrawlIcon(
     ctx.strokeStyle = BS_INK;
     ctx.stroke();
   }
+  ctx.restore();
+}
+
+/** 零系统 Emoji 工业级硬朗折角矢量箭头（替代 ‹ › ▴ ▾ ▸▸） */
+export function drawVectorChevron(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  dir: 'left' | 'right' | 'up' | 'down',
+  color = '#ffffff',
+  double = false,
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const rot =
+    dir === 'right' ? 0 : dir === 'down' ? Math.PI * 0.5 : dir === 'left' ? Math.PI : -Math.PI * 0.5;
+  ctx.rotate(rot);
+  const s = size * 0.5;
+  const offsets = double ? [-s * 0.42, s * 0.42] : [0];
+
+  const strokeOne = (ox: number, oy: number, col: string, lw: number) => {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const dx of offsets) {
+      ctx.beginPath();
+      ctx.moveTo(dx - s * 0.36 + ox, -s * 0.62 + oy);
+      ctx.lineTo(dx + s * 0.34 + ox, oy);
+      ctx.lineTo(dx - s * 0.36 + ox, s * 0.62 + oy);
+      ctx.stroke();
+    }
+  };
+
+  strokeOne(1.2, Math.max(2, size * 0.12), BS_INK, Math.max(4.5, size * 0.44));
+  strokeOne(0, 0, BS_INK, Math.max(4.5, size * 0.44));
+  strokeOne(0, 0, color, Math.max(2.4, size * 0.22));
+  ctx.restore();
+}
+
+/** 零系统 Emoji 工业级粗黑边矢量对勾（替代 ✓） */
+export function drawVectorCheck(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  color = '#ffffff',
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const s = size * 0.5;
+  for (const [ox, oy, col, lw] of [
+    [1, Math.max(2, size * 0.1), BS_INK, Math.max(5, size * 0.44)],
+    [0, 0, BS_INK, Math.max(5, size * 0.44)],
+    [0, 0, color, Math.max(2.6, size * 0.23)],
+  ] as const) {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.58 + ox, s * 0.04 + oy);
+    ctx.lineTo(-s * 0.14 + ox, s * 0.48 + oy);
+    ctx.lineTo(s * 0.62 + ox, -s * 0.44 + oy);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** 零 ctx.filter 跨端兼容（微信小游戏 Canvas2D 与旧版 iOS WebKit 100% 生效）：绘制深蓝凹槽空星底座 */
+export function drawEmptyBrawlStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+): void {
+  const outerR = size * 0.44;
+  const innerR = outerR * 0.45;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI * 0.5 + (i * Math.PI) / 5;
+    const r = i % 2 === 0 ? outerR : innerR;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(4, size * 0.12);
+  ctx.strokeStyle = BS_INK;
+  ctx.stroke();
+  const g = ctx.createLinearGradient(0, -outerR, 0, outerR);
+  g.addColorStop(0, '#273554');
+  g.addColorStop(1, '#141d33');
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.8, size * 0.04);
+  ctx.strokeStyle = 'rgba(130, 165, 230, 0.35)';
+  ctx.stroke();
+  ctx.restore();
+}
+
+let dimScratchCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+let dimScratchCtx: CanvasRenderingContext2D | null = null;
+
+/** 零 ctx.filter 跨端兼容压暗置灰图标（单持久化 256×256 暂存画布 source-atop 混色，0 额外内存泄漏） */
+export function drawDimmedBrawlIcon(
+  ctx: CanvasRenderingContext2D,
+  icon: BrawlIconId,
+  cx: number,
+  cy: number,
+  size: number,
+  tintCol = 'rgba(18, 26, 48, 0.58)',
+  alpha = 0.72,
+): void {
+  if (!dimScratchCanvas) {
+    const created = makeCanvas(256, 256);
+    dimScratchCanvas = created;
+    dimScratchCtx = created ? (created.getContext('2d') as CanvasRenderingContext2D) : null;
+  }
+  const g = dimScratchCtx;
+  const sc = dimScratchCanvas;
+  if (!g || !sc) {
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    drawBrawlIcon(ctx, icon, cx, cy, size);
+    ctx.restore();
+    return;
+  }
+  const pad = Math.min(256, Math.max(32, Math.ceil(size * 1.25)));
+  g.clearRect(0, 0, pad, pad);
+  g.save();
+  g.globalCompositeOperation = 'source-over';
+  drawBrawlIcon(g, icon, pad * 0.5, pad * 0.5, size);
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = tintCol;
+  g.fillRect(0, 0, pad, pad);
+  g.restore();
+
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.drawImage(sc as CanvasImageSource, 0, 0, pad, pad, cx - pad * 0.5, cy - pad * 0.5, pad, pad);
+  ctx.restore();
+}
+
+/** 零系统 Emoji 工业级双竖杠暂停图标（替代 ❚❚） */
+export function drawVectorPauseBars(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  color = '#ffffff',
+): void {
+  const barW = Math.max(5, w * 0.3);
+  const gap = Math.max(4, w * 0.22);
+  ctx.save();
+  for (const sx of [-1, 1]) {
+    const bx = cx + sx * (gap * 0.5 + barW * 0.5) - barW * 0.5;
+    const by = cy - h * 0.5;
+    ctx.fillStyle = BS_INK;
+    ctx.fillRect(bx - 2.5, by - 2.5, barW + 5, h + 7);
+    ctx.fillStyle = color;
+    ctx.fillRect(bx, by, barW, h);
+  }
+  ctx.restore();
+}
+
+/** 主按钮周期性动态斜切流光扫掠（让【对战出击!】等核心 CTA 具备商业级呼吸诱惑力） */
+export function drawSweepSheen(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  phase01: number,
+  skew = -0.22,
+  alpha = 0.34,
+): void {
+  if (phase01 <= 0 || phase01 >= 1) return;
+  ctx.save();
+  traceChamferSkewRect(ctx, x + 6, y + 6, w - 12, h - 8, 8, skew);
+  ctx.clip();
+  const sweepX = x - h * 0.6 + (w + h * 1.4) * phase01;
+  const bandW = Math.max(36, w * 0.16);
+  const g = ctx.createLinearGradient(sweepX - bandW, y, sweepX + bandW, y);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.5, `rgba(255,255,255,${alpha})`);
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(sweepX - bandW, y - 8);
+  ctx.lineTo(sweepX + bandW, y - 8);
+  ctx.lineTo(sweepX + bandW - h * 0.38, y + h + 8);
+  ctx.lineTo(sweepX - bandW - h * 0.38, y + h + 8);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 
@@ -1075,9 +1322,14 @@ export function drawHeroAvatarCard(
   const pScale = opts.portraitScale ?? 0.96;
   const pSize = Math.min(w, h) * pScale;
   if (opts.locked) {
-    ctx.filter = 'saturate(0.55) brightness(0.78)';
+    ctx.globalAlpha *= 0.72;
   }
   drawHeroPortrait(ctx, heroId, x + w * 0.5, y + h * 0.47 + (opts.portraitOffsetY ?? 0), pSize);
+  if (opts.locked) {
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(14, 22, 44, 0.34)';
+    ctx.fillRect(x - 20, y - 10, w + 40, h + 20);
+  }
   ctx.restore();
 }
 
@@ -1147,10 +1399,19 @@ export function drawCircleCountBadge(
 
 const SHARED_QUAD_GEO = new THREE.PlaneGeometry(1, 1);
 
+let brawlCanvasCreatedCount = 0;
+export function getBrawlCanvasCreatedCount(): number {
+  return brawlCanvasCreatedCount;
+}
+
 export class BrawlQuad {
   readonly mesh: THREE.Mesh;
   private mat: THREE.MeshBasicMaterial;
+  private canvas: any = null;
+  private ctx2d: CanvasRenderingContext2D | null = null;
   private tex: THREE.CanvasTexture | null = null;
+  private canvasW = 0;
+  private canvasH = 0;
   private cacheKey = '';
   cx = 0;
   cy = 0;
@@ -1173,6 +1434,53 @@ export class BrawlQuad {
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
     this.hostScene.add(this.mesh);
+  }
+
+  /** 单实例持久复用同一张离屏 Canvas 与同一张 CanvasTexture（杜绝微信 wx.createCanvas 泄漏！） */
+  private renderToReusableCanvas(
+    cw: number,
+    ch: number,
+    logicalW: number,
+    logicalH: number,
+    drawFn: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  ): void {
+    if (!this.canvas) {
+      this.canvas = makeCanvas(cw, ch);
+      this.ctx2d = this.canvas.getContext('2d') as CanvasRenderingContext2D;
+      this.canvasW = cw;
+      this.canvasH = ch;
+      brawlCanvasCreatedCount++;
+      this.tex = new THREE.CanvasTexture(this.canvas as HTMLCanvasElement);
+      this.tex.colorSpace = THREE.SRGBColorSpace;
+      this.tex.minFilter = THREE.LinearFilter;
+      this.tex.magFilter = THREE.LinearFilter;
+      this.tex.generateMipmaps = false;
+      this.mat.map = this.tex;
+      this.mat.needsUpdate = true;
+    } else if (this.canvasW !== cw || this.canvasH !== ch) {
+      this.canvas.width = cw;
+      this.canvas.height = ch;
+      this.canvasW = cw;
+      this.canvasH = ch;
+      // 尺寸变更后通知 WebGL 重新分配纹理存储，但不新建 Canvas 实例
+      this.tex?.dispose();
+      this.tex = new THREE.CanvasTexture(this.canvas as HTMLCanvasElement);
+      this.tex.colorSpace = THREE.SRGBColorSpace;
+      this.tex.minFilter = THREE.LinearFilter;
+      this.tex.magFilter = THREE.LinearFilter;
+      this.tex.generateMipmaps = false;
+      this.mat.map = this.tex;
+      this.mat.needsUpdate = true;
+    }
+
+    const ctx = this.ctx2d!;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.save();
+    ctx.scale(cw / logicalW, ch / logicalH);
+    drawFn(ctx, logicalW, logicalH);
+    ctx.restore();
+    if (this.tex) this.tex.needsUpdate = true;
   }
 
   place(
@@ -1203,21 +1511,7 @@ export class BrawlQuad {
       this.cacheKey = fullKey;
       const cw = Math.max(8, Math.ceil(rw * dpr));
       const ch = Math.max(8, Math.ceil(rh * dpr));
-      const c = makeCanvas(cw, ch);
-      const ctx = c.getContext('2d') as CanvasRenderingContext2D;
-      ctx.save();
-      ctx.scale(cw / dw, ch / dh);
-      drawFn(ctx, dw, dh);
-      ctx.restore();
-
-      this.tex?.dispose();
-      this.tex = new THREE.CanvasTexture(c as HTMLCanvasElement);
-      this.tex.colorSpace = THREE.SRGBColorSpace;
-      this.tex.minFilter = THREE.LinearFilter;
-      this.tex.magFilter = THREE.LinearFilter;
-      this.tex.generateMipmaps = false;
-      this.mat.map = this.tex;
-      this.mat.needsUpdate = true;
+      this.renderToReusableCanvas(cw, ch, dw, dh, drawFn);
     }
 
     this.cx = m.cx;
@@ -1271,21 +1565,7 @@ export class BrawlQuad {
       this.cacheKey = fullKey;
       const cw = Math.max(8, Math.ceil(rw * dpr));
       const ch = Math.max(8, Math.ceil(rh * dpr));
-      const c = makeCanvas(cw, ch);
-      const ctx = c.getContext('2d') as CanvasRenderingContext2D;
-      ctx.save();
-      ctx.scale(cw / rw, ch / rh);
-      drawFn(ctx, rw, rh);
-      ctx.restore();
-
-      this.tex?.dispose();
-      this.tex = new THREE.CanvasTexture(c as HTMLCanvasElement);
-      this.tex.colorSpace = THREE.SRGBColorSpace;
-      this.tex.minFilter = THREE.LinearFilter;
-      this.tex.magFilter = THREE.LinearFilter;
-      this.tex.generateMipmaps = false;
-      this.mat.map = this.tex;
-      this.mat.needsUpdate = true;
+      this.renderToReusableCanvas(cw, ch, rw, rh, drawFn);
     }
 
     this.cx = cx;
@@ -1321,5 +1601,125 @@ export class BrawlQuad {
     this.mesh.removeFromParent();
     this.tex?.dispose();
     this.mat.dispose();
+  }
+}
+
+// ================================================================ 商业级飞币 / 飞钻 / 飞奖章 Bezier 粒子与滚字反馈层
+
+interface FlyParticle {
+  icon: BrawlIconId;
+  x0: number;
+  y0: number;
+  cx: number;
+  cy: number;
+  x1: number;
+  y1: number;
+  t: number;
+  delay: number;
+  dur: number;
+  size: number;
+  rotSpd: number;
+  onArrive?: () => void;
+}
+
+export class UiFlyOverlay {
+  private quad: BrawlQuad;
+  private items: FlyParticle[] = [];
+  private tickBucket = 0;
+
+  constructor(private L: UiLayer) {
+    this.quad = new BrawlQuad(L.text.scene, 39);
+  }
+
+  get active(): boolean {
+    return this.items.length > 0;
+  }
+
+  spawnBurst(
+    icon: BrawlIconId,
+    fromDx: number,
+    fromDy: number,
+    toDx: number,
+    toDy: number,
+    count = 8,
+    onArriveEach?: () => void,
+  ): void {
+    const n = Math.max(1, Math.min(18, count));
+    for (let i = 0; i < n; i++) {
+      const ang = (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+      const rad = 36 + Math.random() * 68;
+      const midX = (fromDx + toDx) * 0.5 + Math.cos(ang) * rad;
+      const midY = Math.min(fromDy, toDy) - 65 - Math.random() * 90 + Math.sin(ang) * rad * 0.45;
+      this.items.push({
+        icon,
+        x0: fromDx + (Math.random() - 0.5) * 28,
+        y0: fromDy + (Math.random() - 0.5) * 24,
+        cx: midX,
+        cy: midY,
+        x1: toDx,
+        y1: toDy,
+        t: 0,
+        delay: i * 0.042,
+        dur: 0.48 + Math.random() * 0.14,
+        size: 42 + (i % 3) * 5,
+        rotSpd: (Math.random() - 0.5) * 6,
+        onArrive: onArriveEach,
+      });
+    }
+  }
+
+  draw(vp: UiViewport, dt: number): void {
+    if (this.items.length === 0) {
+      this.quad.hide();
+      return;
+    }
+
+    const step = Math.min(0.05, Math.max(0.001, dt));
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const p = this.items[i];
+      if (p.delay > 0) {
+        p.delay -= step;
+        continue;
+      }
+      p.t += step / p.dur;
+      if (p.t >= 1) {
+        p.onArrive?.();
+        this.items.splice(i, 1);
+      }
+    }
+
+    if (this.items.length === 0) {
+      this.quad.hide();
+      return;
+    }
+
+    this.tickBucket = (this.tickBucket + 1) % 100000;
+    this.quad.place(
+      this.L,
+      vp,
+      0,
+      0,
+      DESIGN_W,
+      DESIGN_H,
+      0.5,
+      0.5,
+      `fly|${this.tickBucket}`,
+      ctx => {
+        for (const p of this.items) {
+          if (p.delay > 0) continue;
+          const k = Math.max(0, Math.min(1, p.t));
+          const ease = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+          const inv = 1 - ease;
+          const x = inv * inv * p.x0 + 2 * inv * ease * p.cx + ease * ease * p.x1;
+          const y = inv * inv * p.y0 + 2 * inv * ease * p.cy + ease * ease * p.y1;
+          const pop = k < 0.2 ? 0.55 + (k / 0.2) * 0.6 : k > 0.85 ? 1.15 - ((k - 0.85) / 0.15) * 0.35 : 1.15;
+          drawBrawlIcon(ctx, p.icon, x, y, p.size * pop, k * p.rotSpd);
+        }
+      },
+    );
+  }
+
+  dispose(): void {
+    this.quad.dispose();
   }
 }

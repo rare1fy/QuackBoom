@@ -1,5 +1,6 @@
-// Auto-generated from Codex CLI UI sheets (192x192 de-bled high-res icon grid + A1 exact voxel avatars)
+// Auto-generated from Codex CLI UI sheets (40 de-bled 180x180 icons + 640x300 3D Gaga Logo + A1 exact voxel avatars)
 import type { HeroId } from '../../core/worm/campaign';
+import type { MutatorId } from '../../core/worm/data';
 
 export type BrawlIconId =
   | 'trophy'
@@ -27,7 +28,21 @@ export type BrawlIconId =
   | 'binoculars'
   | 'crown'
   | 'a1_commander'
-  | 'a1_chonker';
+  | 'a1_chonker'
+  | 'stat_heart'
+  | 'stat_burst'
+  | 'upg_arrow'
+  | 'sound_on'
+  | 'sound_off'
+  | 'timer_clock'
+  | 'm_twin'
+  | 'm_roast'
+  | 'm_swap'
+  | 'm_moon'
+  | 'm_boomerang'
+  | 'm_egg'
+  | 'm_giant'
+  | 'm_skydrop';
 
 export type BrawlBannerId = 'campaign' | 'brawl' | 'boss';
 
@@ -37,40 +52,68 @@ export type BrawlFxId =
   | 'shard'
   | 'spin_arrows'
   | 'quest_board'
-  | 'loot_confetti';
+  | 'loot_confetti'
+  | 'logo_gaga';
 
 export type BrawlBackdropId = 'hangar' | 'sunburst';
 
-const S = 192;
-const cell = (col: number, row: number): [number, number, number, number] => [col * S, row * S, S, S];
+const S = 180;
+const cell = (idx: number): [number, number, number, number] => [(idx % 8) * S, Math.floor(idx / 8) * S, S, S];
 
 export const BRAWL_ICONS: Record<BrawlIconId, [number, number, number, number]> = {
-  trophy: cell(0, 0),
-  coin: cell(1, 0),
-  gem: cell(2, 0),
-  book: cell(3, 0),
-  hero_tab: cell(4, 0),
-  pass_ticket: cell(5, 0),
-  star_chest: cell(0, 1),
-  energy_cards: cell(1, 1),
-  w_bazooka: cell(2, 1),
-  w_grenade: cell(3, 1),
-  w_banana: cell(4, 1),
-  w_shotgun: cell(5, 1),
-  w_jetpack: cell(0, 2),
-  w_dynamite: cell(1, 2),
-  w_bat: cell(2, 2),
-  w_airstrike: cell(3, 2),
-  crest_duck: cell(4, 2),
-  crest_goose: cell(5, 2),
-  star: cell(0, 3),
-  wing_star: cell(1, 3),
-  dice: cell(2, 3),
-  swords: cell(3, 3),
-  binoculars: cell(4, 3),
-  crown: cell(5, 3),
-  a1_commander: cell(0, 4),
-  a1_chonker: cell(1, 4),
+  trophy: cell(0),
+  coin: cell(1),
+  gem: cell(2),
+  book: cell(3),
+  hero_tab: cell(4),
+  pass_ticket: cell(5),
+  star_chest: cell(6),
+  energy_cards: cell(7),
+  w_bazooka: cell(8),
+  w_grenade: cell(9),
+  w_banana: cell(10),
+  w_shotgun: cell(11),
+  w_jetpack: cell(12),
+  w_dynamite: cell(13),
+  w_bat: cell(14),
+  w_airstrike: cell(15),
+  crest_duck: cell(16),
+  crest_goose: cell(17),
+  star: cell(18),
+  wing_star: cell(19),
+  dice: cell(20),
+  swords: cell(21),
+  binoculars: cell(22),
+  crown: cell(23),
+  a1_commander: cell(24),
+  a1_chonker: cell(25),
+  stat_heart: cell(26),
+  stat_burst: cell(27),
+  upg_arrow: cell(28),
+  sound_on: cell(29),
+  sound_off: cell(30),
+  timer_clock: cell(31),
+  m_twin: cell(32),
+  m_roast: cell(33),
+  m_swap: cell(34),
+  m_moon: cell(35),
+  m_boomerang: cell(36),
+  m_egg: cell(37),
+  m_giant: cell(38),
+  m_skydrop: cell(39),
+};
+
+export const MUTATOR_ICON_MAP: Record<MutatorId, BrawlIconId> = {
+  twin: 'm_twin',
+  roast: 'm_roast',
+  swap: 'm_swap',
+  moon: 'm_moon',
+  boomerang: 'm_boomerang',
+  egg: 'm_egg',
+  giant: 'm_giant',
+  sky_drop: 'm_skydrop',
+  wego: 'swords',
+  roulette: 'dice',
 };
 
 export const BRAWL_BANNERS: Record<BrawlBannerId, [number, number, number, number]> = {
@@ -95,6 +138,7 @@ export const BRAWL_FX: Record<BrawlFxId, [number, number, number, number]> = {
   spin_arrows: [0, 180, 240, 180],
   quest_board: [240, 180, 240, 180],
   loot_confetti: [480, 180, 240, 180],
+  logo_gaga: [0, 360, 640, 300],
 };
 
 export const BRAWL_BACKDROPS: Record<BrawlBackdropId, [number, number, number, number]> = {

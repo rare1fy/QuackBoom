@@ -29,17 +29,17 @@ export const SPECIES_ROSTER: Record<SpeciesId, [string[], string[]]> = {
   worm: [DUCK_NAMES, GOOSE_NAMES],
 };
 
-export const MUTATOR_TEXT: Record<MutatorId, { name: string; desc: string; color: number }> = {
-  roast: { name: '外焦里嫩', desc: '挨炸不死只攒焦香度%，越炸飞得越远落海淘汰', color: 0xff8c28 },
-  swap: { name: '移形换位', desc: '炸伤对手瞬间双方强制互换坐标，当场换房坑人', color: 0xc968ff },
-  egg: { name: '屁滚金蛋', desc: '奔跑时每隔几步屁股自动滚落一颗延时金炸蛋', color: 0xffd638 },
-  wego: { name: '同频对轰', desc: '松手瞬间双方同帧齐射，炮弹半空相撞直接殉爆', color: 0xff5242 },
-  moon: { name: '月球漂浮', desc: '全场失重低重力高弹跳，一棒子飘越半座孤礁', color: 0x62dcff },
-  boomerang: { name: '妖风回旋', desc: '狂风翻倍且每轮反转，炮弹拐大弯回旋绕墙削头', color: 0x72f5a8 },
-  twin: { name: '双黄连珠', desc: '每次开炮枪口分叉吐出双黄连珠弹，双倍火力洗地', color: 0xffb838 },
-  giant: { name: '挨打膨胀', desc: '越挨揍体型吹得越大只，自身爆炸威力也跟着暴涨', color: 0xff6e9c },
-  roulette: { name: '军火轮盘', desc: '每轮全场强制派发同款随机重武，全员神仙对轰', color: 0xf5d458 },
-  sky_drop: { name: '天降横祸', desc: '每轮换手天空随机砸落高爆油桶与跳跳感应地雷', color: 0xff6438 },
+export const MUTATOR_TEXT: Record<MutatorId, { name: string; short: string; desc: string; color: number }> = {
+  roast: { name: '外焦里嫩', short: '越炸越飞落海亡', desc: '挨炸不死只攒焦香度%，越炸飞得越远落海淘汰', color: 0xff8c28 },
+  swap: { name: '移形换位', short: '炸中瞬间互换位', desc: '炸伤对手瞬间双方强制互换坐标，当场换房坑人', color: 0xc968ff },
+  egg: { name: '屁滚金蛋', short: '狂奔沿途掉金蛋', desc: '奔跑时每隔几步身后自动滚落一颗延时金炸蛋', color: 0xffd638 },
+  wego: { name: '同频对轰', short: '同帧齐射半空爆', desc: '松手瞬间双方同帧齐射，炮弹半空相撞直接殉爆', color: 0xff5242 },
+  moon: { name: '月球漂浮', short: '月球低重高弹跳', desc: '全场失重低重力高弹跳，一棒子飘越半座孤礁', color: 0x62dcff },
+  boomerang: { name: '妖风回旋', short: '狂风翻倍拐大弯', desc: '狂风翻倍且每轮反转，炮弹拐大弯回旋绕墙削头', color: 0x72f5a8 },
+  twin: { name: '双黄连珠', short: '双弹齐发火力翻', desc: '每次开炮枪口分叉吐出双黄连珠弹，双倍火力洗地', color: 0xffb838 },
+  giant: { name: '挨打膨胀', short: '越挨打体型越大', desc: '越挨揍体型吹得越大只，自身爆炸威力也跟着暴涨', color: 0xff6e9c },
+  roulette: { name: '军火轮盘', short: '每轮同款随机枪', desc: '每轮全场强制派发同款随机重武，全员神仙对轰', color: 0xf5d458 },
+  sky_drop: { name: '天降横祸', short: '换手天降油桶雷', desc: '每轮换手天空随机砸落高爆油桶与跳跳感应地雷', color: 0xff6438 },
 };
 
 export const SPECIES_TEXT: Record<SpeciesId, { name: string; desc: string }> = {

@@ -1,4 +1,4 @@
-// 轰虫战纪（暂名）启动入口：平台适配 → 3D 像素渲染管线 → WormShow 总导演装配 → 首帧稳态就绪标记。
+// 嘎嘎乱炸（WormShot）启动入口：平台适配 → 3D 渲染管线 → WormShow 总导演装配 → 首帧稳态就绪标记。
 import { initPlatform, G, VIBE } from './platform/index';
 import { readFlags } from './debug/flags';
 import { dh } from './debug/dh';

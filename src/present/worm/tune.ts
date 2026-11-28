@@ -2,12 +2,12 @@
 import { SIM_CFG } from '../../core/worm/data';
 
 export const TUNE = {
-  // 2.5D 横版微俯镜头参数
-  camZ: 24,
-  camOverviewZ: 54,
-  camLiftY: 2.1,
+  // 2.5D 横版微俯镜头参数（拉近至 21.5m 让体素肥鸭与恶鹅饱满醒目！）
+  camZ: 21.5,
+  camOverviewZ: 52,
+  camLiftY: 1.75,
   camFov: 30,
-  camLead: 2.6,
+  camLead: 2.2,
   // 打击感权重
   hitstop: 1,
   shake: 1,
