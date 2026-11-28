@@ -7,26 +7,29 @@ import { getSharedPbrMat } from '../look/pbr';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import {
-  BAKELITE,
+  BS_SKY_BOT,
+  BS_SKY_LIP,
+  BS_SKY_TOP,
+  BS_YELLOW_BOT,
+  BS_YELLOW_LIP,
+  BS_YELLOW_TOP,
+  BrawlQuad,
+  drawBrawlIcon,
+  drawBrawlText,
+  drawSkewPanel,
+} from './brawlUiKit';
+import {
   BRASS,
   BRASS_BRIGHT,
   BRASS_DARK,
   PINE_MID,
   PINE_WARM,
-  TEAM_BLUE,
-  TEAM_RED,
   TXT_BLUE,
   TXT_BRASS,
   TXT_CREAM,
-  TXT_MUTED,
   TXT_RED,
   WALNUT,
-  buildBlocks,
-  crateBoxBlocks,
-  disposeUi,
   label,
-  mount,
-  uiGroup,
 } from './uiKit';
 import { buildWormRig, type WormRig } from './wormBody';
 
@@ -206,18 +209,15 @@ export class WormGallery {
   private items: Array<{ spec: LineupEntry; rig: WormRig; holder: THREE.Group; pad: THREE.Mesh }> = [];
   private stageMeshes: THREE.Mesh[] = [];
 
-  private backRig: THREE.Group;
-  private backCap = new THREE.Group();
-  private viewRig: THREE.Group;
-  private viewCap = new THREE.Group();
+  private qHeader: BrawlQuad;
+  private qBack: BrawlQuad;
+  private qView: BrawlQuad;
   private backSp = new Spring(300, 18);
   private viewSp = new Spring(300, 18);
 
   private W = 1280;
   private H = 720;
   private k = 1;
-  private posBack = { x: 480, y: 650, r: 44 };
-  private posView = { x: 800, y: 650, r: 54 };
 
   private dragging = false;
   private dragPid = -1;
@@ -232,41 +232,9 @@ export class WormGallery {
     scene.add(this.worldRoot);
 
     this.buildWorldStage();
-
-    this.backRig = uiGroup(L);
-    this.backRig.add(
-      buildBlocks([
-        ...crateBoxBlocks(86, 54, 14, { slats: 2, frameW: 4.5, cornerArm: 10 }),
-        [0, 0, 66, 36, 2.0, 3, BAKELITE],
-      ]),
-    );
-    this.backCap.position.set(0, 0, 6.2);
-    this.backCap.add(
-      buildBlocks([
-        [0, 0, 56, 28, 0, 5.5, TEAM_RED],
-        [-3, 0, 14, 7, 3.2, 3, BRASS_BRIGHT],
-        [-11, 0, 6, 15, 3.2, 3, BRASS_BRIGHT],
-      ]),
-    );
-    this.backRig.add(this.backCap);
-    this.backRig.visible = false;
-
-    this.viewRig = uiGroup(L);
-    this.viewRig.add(
-      buildBlocks([
-        ...crateBoxBlocks(116, 54, 14, { slats: 2, frameW: 4.5, cornerArm: 10 }),
-        [0, 0, 94, 36, 2.0, 3, BAKELITE],
-      ]),
-    );
-    this.viewCap.position.set(0, 0, 6.2);
-    this.viewCap.add(
-      buildBlocks(
-        [[0, 0, 84, 28, 0, 5.5, TEAM_BLUE]],
-        [{ x: 0, y: 0, z: 3.4, rFront: 8.5, rBack: 8.5, depth: 3.2, color: BRASS_BRIGHT }],
-      ),
-    );
-    this.viewRig.add(this.viewCap);
-    this.viewRig.visible = false;
+    this.qHeader = new BrawlQuad(L.text.scene, 24);
+    this.qBack = new BrawlQuad(L.text.scene, 25);
+    this.qView = new BrawlQuad(L.text.scene, 25);
 
     this.layout(this.W, this.H);
   }
@@ -374,8 +342,6 @@ export class WormGallery {
   open(customYaw?: number): void {
     this.on = true;
     this.worldRoot.visible = true;
-    this.backRig.visible = true;
-    this.viewRig.visible = true;
     if (customYaw !== undefined) {
       this.yaw = customYaw;
       this.presetIdx = 0;
@@ -387,8 +353,9 @@ export class WormGallery {
     this.dragging = false;
     this.dragPid = -1;
     this.worldRoot.visible = false;
-    this.backRig.visible = false;
-    this.viewRig.visible = false;
+    this.qHeader.hide();
+    this.qBack.hide();
+    this.qView.hide();
     this.hideAllText();
   }
 
@@ -426,11 +393,7 @@ export class WormGallery {
   layout(w: number, h: number): void {
     this.W = Math.max(320, w);
     this.H = Math.max(240, h);
-    const k = Math.max(0.55, Math.min(1.04, Math.min(this.H / 640, this.W / 1120)));
-    this.k = k;
-    const botY = Math.min(Math.round(this.H - 54 * k), this.H - 42);
-    this.posBack = { x: Math.round(this.W * 0.37), y: botY, r: Math.max(34, 46 * k) };
-    this.posView = { x: Math.round(this.W * 0.63), y: botY, r: Math.max(42, 58 * k) };
+    this.k = Math.max(0.55, Math.min(1.04, Math.min(this.H / 680, this.W / 1220)));
   }
 
   pointer(type: string, id: number, x: number, y: number): boolean {
@@ -445,12 +408,12 @@ export class WormGallery {
     }
 
     if (type === 'down') {
-      if (Math.hypot(x - this.posBack.x, y - this.posBack.y) <= this.posBack.r) {
+      if (this.qBack.hit(x, y, 6)) {
         this.backSp.kick(14);
         this.onClose();
         return true;
       }
-      if (Math.hypot(x - this.posView.x, y - this.posView.y) <= this.posView.r) {
+      if (this.qView.hit(x, y, 6)) {
         this.viewSp.kick(14);
         this.presetIdx = (this.presetIdx + 1) % VIEW_PRESETS.length;
         const p = VIEW_PRESETS[this.presetIdx];
@@ -505,61 +468,92 @@ export class WormGallery {
         label(L, `gal.s.${it.spec.key}`, {
           text: it.spec.sub,
           x: p.x,
-          y: p.y + (smallTxt < 1 ? 11 : 17),
-          pixScale: smallTxt < 1 ? 0.55 : 0.75,
+          y: p.y + (smallTxt < 1 ? 11 : 16),
+          pixScale: 0.55,
           color: TXT_CREAM,
           align: 'center',
         });
       }
     }
 
-    label(L, 'gal.head', {
-      text: 'PBR 倒角体素全角色陈列（上排：4款战术肥鸭+⑤原版炮虫参照 · 下排：5款村霸大鹅）',
-      x: this.W / 2,
-      y: Math.max(22, Math.round(28 * k)),
-      pixScale: k >= 0.88 ? 1.5 : 1,
-      color: TXT_BRASS,
-      align: 'center',
-    });
-    label(L, 'gal.tip', {
-      text: '统一采用初代炮虫 0.054m 倒角体素块 + 四级边角 AO + 鸭科夫 PBR 物理材质 · 按住鼠标左右拖拽 360° 检阅',
-      x: this.W / 2,
-      y: Math.max(44, Math.round(54 * k)),
-      pixScale: smallTxt,
-      color: TXT_MUTED,
-      align: 'center',
-    });
+    this.qHeader.update(
+      L,
+      Math.round(this.W * 0.5),
+      Math.round(38 * k),
+      Math.round(680 * k),
+      Math.round(54 * k),
+      'galHead',
+      (ctx, w, h) => {
+        drawSkewPanel(ctx, 10 * k, 4 * k, w - 20 * k, h - 12 * k, {
+          skew: -0.08,
+          topCol: '#246ef0',
+          botCol: '#123e9e',
+          lipCol: '#09225e',
+          lipH: 4 * k,
+          borderW: 3.4 * k,
+          radius: 9 * k,
+        });
+        drawBrawlIcon(ctx, 'book', 40 * k, h * 0.45, 38 * k);
+        drawBrawlText(ctx, '3D 倒角体素鹅鸭全图鉴 · 按住左右拖拽 360° 检视', w * 0.54, h * 0.46, {
+          size: Math.round(19 * k),
+          color: '#ffe94a',
+          botColor: '#ffffff',
+        });
+      },
+    );
 
-    const bDep = Math.max(0, Math.min(1.2, this.backSp.step(0, dt)));
-    mount(L, this.backRig, this.posBack.x, this.posBack.y, k * 0.88, 5);
-    this.backCap.position.z = 6.2 - bDep * 4.0;
-    label(L, 'gal.back', {
-      text: '回营地',
-      x: this.posBack.x,
-      y: this.posBack.y + Math.round(28 * k) + 11,
-      pixScale: smallTxt,
-      color: TXT_CREAM,
-      align: 'center',
-    });
+    const botY = Math.round(this.H - 42 * k);
+    const bPress = this.backSp.step(0, dt);
+    this.qBack.update(
+      L,
+      Math.round(this.W * 0.36),
+      botY,
+      Math.round(188 * k),
+      Math.round(58 * k),
+      'galBack',
+      (ctx, w, h) => {
+        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
+          topCol: BS_YELLOW_TOP,
+          botCol: BS_YELLOW_BOT,
+          lipCol: BS_YELLOW_LIP,
+          lipH: 5 * k,
+          borderW: 3.4 * k,
+          radius: 9 * k,
+        });
+        drawBrawlText(ctx, '‹ 返回大厅', w * 0.5, h * 0.45, { size: Math.round(20 * k) });
+      },
+      { scale: 1 - bPress * 0.05 },
+    );
 
-    const vDep = Math.max(0, Math.min(1.2, this.viewSp.step(0, dt)));
-    mount(L, this.viewRig, this.posView.x, this.posView.y, k * 0.9, 5);
-    this.viewCap.position.z = 6.2 - vDep * 4.0;
-    label(L, 'gal.view', {
-      text: preset.name,
-      x: this.posView.x,
-      y: this.posView.y + Math.round(28 * k) + 11,
-      pixScale: smallTxt,
-      color: TXT_BRASS,
-      align: 'center',
-    });
+    const vPress = this.viewSp.step(0, dt);
+    this.qView.update(
+      L,
+      Math.round(this.W * 0.62),
+      botY,
+      Math.round(272 * k),
+      Math.round(58 * k),
+      `galView|${preset.name}`,
+      (ctx, w, h) => {
+        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
+          topCol: BS_SKY_TOP,
+          botCol: BS_SKY_BOT,
+          lipCol: BS_SKY_LIP,
+          lipH: 5 * k,
+          borderW: 3.4 * k,
+          radius: 9 * k,
+        });
+        drawBrawlText(ctx, `${preset.name} ↻`, w * 0.5, h * 0.45, { size: Math.round(18 * k) });
+      },
+      { scale: 1 - vPress * 0.05 },
+    );
   }
 
   dispose(): void {
     this.hideAllText();
     for (const it of this.items) it.rig.dispose();
-    disposeUi(this.backRig);
-    disposeUi(this.viewRig);
+    this.qHeader.dispose();
+    this.qBack.dispose();
+    this.qView.dispose();
     this.worldRoot.removeFromParent();
   }
 }

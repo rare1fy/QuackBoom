@@ -83,6 +83,16 @@ import { buildProjMesh } from './weapons3d';
 import { buildArenaView, type ArenaView } from './arenaView';
 import { WormActor, AimGuide, type SlingPullVisual } from './wormActor';
 import { WormHud } from './hud';
+import {
+  BS_NAVY_BOT,
+  BS_NAVY_LIP,
+  BS_NAVY_TOP,
+  BrawlQuad,
+  drawBrawlText,
+  drawSkewPanel,
+  initBrawlUiAssets,
+  warmAllHeroPortraits,
+} from './brawlUiKit';
 import { WormLobby, type LobbySubScreen } from './lobby3d';
 import { PLAZA_Y, PlazaStage } from './plaza3d';
 import { WormGallery } from './gallery3d';
@@ -132,12 +142,13 @@ class WindMotes {
   private _euler = new THREE.Euler();
   private _scl = new THREE.Vector3();
 
-  constructor() {
-    this.geo = new THREE.BoxGeometry(0.11, 0.065, 0.065);
+  constructor(s = 0.06) {
+    this.geo = new THREE.BoxGeometry(s, s * 0.6, s * 0.6);
     this.mat = new THREE.MeshBasicMaterial({
-      color: 0xfff8dc,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.42,
+      depthTest: false,
       depthWrite: false,
       toneMapped: false,
     });
@@ -284,7 +295,8 @@ export class WormShow {
   private lastCountdownSec = -1;
   private endT = -1;
 
-  // 顶部中央像素横幅
+  // 顶部中央荒野风战况横幅
+  private qBanner!: BrawlQuad;
   private banner = {
     text: '',
     sub: '',
@@ -295,6 +307,8 @@ export class WormShow {
   };
 
   constructor(private platform: Platform, getPerfText?: () => string) {
+    initBrawlUiAssets(this.platform);
+    this.qBanner = new BrawlQuad(this.L.text.scene, 29);
     this.plaza = new PlazaStage();
     this.lobby = new WormLobby(this.L, {
       onSelectStage: stageId => {
@@ -649,22 +663,22 @@ export class WormShow {
     const focus = this.lobby.plazaFocus;
     const aspect = view.w / Math.max(1, view.h);
     const fitAspect = Math.max(1, (16 / 9) / Math.max(0.8, aspect));
-    const lookX = focus === 'brawlers' ? 1.08 : 0;
+    const lookX = focus === 'brawlers' ? 1.18 : 0;
     const lookY =
       focus === 'events' || focus === 'quests'
         ? PLAZA_Y + 1.25
-        : focus === 'chest'
-          ? PLAZA_Y + 0.88
-          : PLAZA_Y + 0.88;
+        : focus === 'brawlers'
+          ? PLAZA_Y + 0.89
+          : PLAZA_Y + 0.84;
     const distZ =
-      (focus === 'chest' ? 4.95 : focus === 'brawlers' ? 4.65 : focus === 'home' ? 4.95 : 5.45) *
+      (focus === 'chest' ? 4.85 : focus === 'brawlers' ? 4.78 : focus === 'home' ? 4.72 : 5.45) *
       fitAspect;
     this.camX = lookX;
     this.camY = lookY;
     this.camZ = distZ;
     CAM.fov = 32;
     CAM.look.set(lookX, lookY, 0.25);
-    CAM.base.set(lookX, lookY + 0.36, distZ);
+    CAM.base.set(lookX, lookY + 0.34, distZ);
     this.syncCameraMatrixNow();
   }
 
@@ -1016,6 +1030,7 @@ export class WormShow {
 
   /** 首帧 WebGL 管线与 FBO 稳定后清空 UiText 缓存键并重设开场横幅计时，避免首帧静态 Canvas 纹理丢失 */
   onFirstFrameReady(): void {
+    warmAllHeroPortraits();
     this.L.resize(this.L.w, this.L.h, this.L.dpr);
     if (this.banner.life > 0) this.banner.t = 0.16;
   }
@@ -1776,15 +1791,15 @@ export class WormShow {
 
       const aspect = view.w / Math.max(1, view.h);
       const fitAspect = Math.max(1, (16 / 9) / Math.max(0.8, aspect));
-      const wantX = focus === 'brawlers' ? 1.08 : 0;
+      const wantX = focus === 'brawlers' ? 1.18 : 0;
       const wantY =
         focus === 'events' || focus === 'quests'
           ? PLAZA_Y + 1.25
-          : focus === 'chest'
-            ? PLAZA_Y + 0.88
-            : PLAZA_Y + 0.88;
+          : focus === 'brawlers'
+            ? PLAZA_Y + 0.89
+            : PLAZA_Y + 0.84;
       const wantZ =
-        (focus === 'chest' ? 4.95 : focus === 'brawlers' ? 4.65 : focus === 'home' ? 4.95 : 5.45) *
+        (focus === 'chest' ? 4.85 : focus === 'brawlers' ? 4.78 : focus === 'home' ? 4.72 : 5.45) *
         fitAspect;
 
       this.camX = damp(this.camX, wantX, 8.5, rdt);
@@ -1792,7 +1807,7 @@ export class WormShow {
       this.camZ = damp(this.camZ, wantZ, 8.5, rdt);
       CAM.fov = 32;
       CAM.look.set(this.camX, this.camY, 0.25);
-      CAM.base.set(this.camX, this.camY + 0.36, this.camZ);
+      CAM.base.set(this.camX, this.camY + 0.34, this.camZ);
       this.syncCameraMatrixNow();
 
       this.windMotes.sync(0.18, 'meadow', this.camX, this.camY, rdt, clock.rtime);
@@ -2529,38 +2544,57 @@ export class WormShow {
     const b = this.banner;
     b.t += rdt;
     const L = this.L;
+    L.text.hide('worm.banner');
+    L.text.hide('worm.banner.sub');
+
     const alpha =
       b.life <= 0 ? 0 : Math.max(0, Math.min(1, b.t / 0.14, (b.life - b.t) / 0.32));
     const visible =
       alpha > 0.01 && this.appScreen === 'play' && this.endT < 0 && !!b.text;
 
-    const compact = L.h < 460;
-    const mainPix = Math.max(1, Math.round((b.small ? 1.25 : compact ? 1.5 : 2) * L.dpr));
-    const subPix = Math.max(1, Math.round(1 * L.dpr));
-    const y = compact ? Math.max(108, Math.round(L.h * 0.28)) : Math.max(146, Math.round(L.h * 0.22));
+    if (!visible) {
+      this.qBanner.hide();
+      return;
+    }
 
-    L.text.set('worm.banner', {
-      text: b.text,
-      x: L.w / 2,
-      y,
-      pix: mainPix,
-      color: b.col,
-      outline: '#190f09',
-      align: 'center',
-      alpha,
-      visible,
-    });
-    L.text.set('worm.banner.sub', {
-      text: b.sub,
-      x: L.w / 2,
-      y: y + (b.small ? 24 : compact ? 27 : 34),
-      pix: subPix,
-      color: '#fff2d6',
-      outline: '#190f09',
-      align: 'center',
-      alpha,
-      visible: visible && !!b.sub,
-    });
+    const k = Math.max(0.56, Math.min(1.04, Math.min(L.h / 700, L.w / 1260)));
+    const bw = Math.round((b.small ? 360 : 520) * k);
+    const bh = Math.round((b.sub ? 78 : 52) * k);
+    const by = Math.round(L.h * 0.175);
+
+    this.qBanner.update(
+      L,
+      Math.round(L.w * 0.5),
+      by,
+      bw,
+      bh,
+      `bn|${b.text}|${b.sub}|${b.col}|${b.small}`,
+      (ctx, w, h) => {
+        drawSkewPanel(ctx, 12 * k, 4 * k, w - 24 * k, h - 12 * k, {
+          skew: -0.1,
+          topCol: BS_NAVY_TOP,
+          botCol: BS_NAVY_BOT,
+          lipCol: BS_NAVY_LIP,
+          lipH: 4 * k,
+          borderW: 3.2 * k,
+          radius: 9 * k,
+          shadowAlpha: 0.28,
+        });
+        drawBrawlText(ctx, b.text, w * 0.5, b.sub ? 25 * k : h * 0.45, {
+          size: Math.round((b.small ? 19 : 24) * k),
+          color: b.col,
+          maxWidth: w - 42 * k,
+        });
+        if (b.sub) {
+          drawBrawlText(ctx, b.sub, w * 0.5, 52 * k, {
+            size: Math.round(13.5 * k),
+            color: '#e6f2ff',
+            maxWidth: w - 42 * k,
+          });
+        }
+      },
+      { alpha, scale: 0.96 + 0.04 * alpha },
+    );
   }
 
   // ---------------------------------------------------------------- 快捷动作与 window.__dh 验收接口
