@@ -1,7 +1,4 @@
-// 《嘎嘎乱炸》A1 荒野乱斗（Brawl Stars）像素级对位渲染核心、四切面斜角倒棱框体、立体紧字距游戏字效与 9 锚点屏幕适配引擎
-// 1. 原生以效果图设计分辨率 DESIGN_W=1536 × DESIGN_H=1024 为 1:1 基准坐标系（在 1536×1024 下 0 像素偏差严丝合缝叠图）
-// 2. 在 16:9 / 20:9 / 4:3 等任意分辨率下通过 9 锚点（ax, ay）等比贴边映射，四角紧凑不变形
-// 3. 完整兼容浏览器与微信/抖音小游戏（makeCanvas + platform.loadImage + WebGL 正交原生 DPR 图层，零 DOM、零 ACES 压暗）
+// 《嘎嘎乱炸》A1 荒野乱斗（Brawl Stars）像素级对位渲染核心：45° 切角八边形四切面框体、白金双层体素头像框、透视梯形金属铭牌与 9 锚点适配引擎
 import * as THREE from 'three';
 import iconsAtlasUrl from '../../assets/ui/brawl_icons.webp?inline';
 import bannersAtlasUrl from '../../assets/ui/brawl_banners.webp?inline';
@@ -35,11 +32,8 @@ export const DESIGN_H = 1024;
 export interface UiViewport {
   w: number;
   h: number;
-  /** DESIGN_W × DESIGN_H 到当前屏幕的等比缩放系数（1536×1024 时严格等于 1.0） */
   u: number;
-  /** 宽屏（如 16:9 / 20:9）多出的水平余量像素 */
   extraW: number;
-  /** 高屏（如 4:3）多出的垂直余量像素 */
   extraH: number;
 }
 
@@ -56,7 +50,6 @@ export function makeUiViewport(w: number, h: number): UiViewport {
   };
 }
 
-/** 将 1536×1024 设计稿坐标 (dx, dy, dw, dh) 按锚点 (ax, ay ∈ [0..1]) 映射为当前屏幕像素矩形 */
 export function mapDesignRect(
   vp: UiViewport,
   dx: number,
@@ -84,35 +77,35 @@ export const WEAPON_ICON_MAP: Record<WeaponId, BrawlIconId> = {
   airstrike: 'w_airstrike',
 };
 
-// Supercell 荒野乱斗标志性高饱和街机色板（直接取样自 A1 / B1-B5 原画色值）
+// 直接取样自 A1_主界面_荒野乱斗斜切街机风.png 原画的高饱和街机色值
 export const BS_INK = '#080c18';
-export const BS_NAVY_TOP = '#1f2f5c';
-export const BS_NAVY_BOT = '#101836';
-export const BS_NAVY_LIP = '#070b1c';
+export const BS_NAVY_TOP = '#1f2f58';
+export const BS_NAVY_BOT = '#111933';
+export const BS_NAVY_LIP = '#070b1a';
 
-export const BS_BLUE_TOP = '#2b7cff';
-export const BS_BLUE_BOT = '#1347cf';
-export const BS_BLUE_LIP = '#09267d';
+export const BS_BLUE_TOP = '#266df5';
+export const BS_BLUE_BOT = '#1444bf';
+export const BS_BLUE_LIP = '#0a2575';
 
-export const BS_SKY_TOP = '#3ad0ff';
-export const BS_SKY_BOT = '#0e85eb';
-export const BS_SKY_LIP = '#064a96';
+export const BS_SKY_TOP = '#2bc4ff';
+export const BS_SKY_BOT = '#0e7ee6';
+export const BS_SKY_LIP = '#074891';
 
-export const BS_PURPLE_TOP = '#9847ff';
-export const BS_PURPLE_BOT = '#6116db';
-export const BS_PURPLE_LIP = '#38088c';
+export const BS_PURPLE_TOP = '#8833ff';
+export const BS_PURPLE_BOT = '#5a12d4';
+export const BS_PURPLE_LIP = '#350785';
 
-export const BS_YELLOW_TOP = '#ffe938';
-export const BS_YELLOW_BOT = '#ffa805';
-export const BS_YELLOW_LIP = '#bd6000';
+export const BS_YELLOW_TOP = '#ffd91f';
+export const BS_YELLOW_BOT = '#ff9d00';
+export const BS_YELLOW_LIP = '#cc6600';
 
-export const BS_GREEN_TOP = '#5bf556';
-export const BS_GREEN_BOT = '#19bf2e';
-export const BS_GREEN_LIP = '#0b6e18';
+export const BS_GREEN_TOP = '#5cf24e';
+export const BS_GREEN_BOT = '#1cb829';
+export const BS_GREEN_LIP = '#0c6b17';
 
-export const BS_RED_TOP = '#ff5447';
-export const BS_RED_BOT = '#d91e24';
-export const BS_RED_LIP = '#820b12';
+export const BS_RED_TOP = '#ff4d42';
+export const BS_RED_BOT = '#d61a21';
+export const BS_RED_LIP = '#800a11';
 
 export const BS_ORANGE_TOP = '#ff9c2b';
 export const BS_ORANGE_BOT = '#de5609';
@@ -183,7 +176,6 @@ export function initBrawlUiAssets(platform?: Platform): void {
     .catch(() => {});
 }
 
-/** 获取 B1 暗蓝机库或 B4 皇家蓝金芒背景的 Three.js 纹理（供 PlazaStage 3D 舞台背景板使用） */
 export function getBrawlBackdropTexture(id: BrawlBackdropId): THREE.CanvasTexture | null {
   if (!backdropsImg) return null;
   const hit = backdropTexCache.get(id);
@@ -214,7 +206,6 @@ export function drawBrawlBackdrop(
   ctx.drawImage(backdropsImg, sx, sy, sw, sh, x, y, w, h);
 }
 
-/** 获取英雄高精半身肖像（优先采用 Codex 240×240 高清描边体素肖像图集；解码前首帧以离屏 3D 烘焙兜底） */
 export function getHeroPortrait(heroId: HeroId): CanvasImageSource | null {
   if (portraitsImg) {
     const cached = heroPortraitFallbackCache.get(heroId);
@@ -315,26 +306,8 @@ export function getHeroPortrait(heroId: HeroId): CanvasImageSource | null {
     }
   }
   rg.putImageData(imgData, 0, 0);
-
-  const outCanvas = makeCanvas(S, S);
-  const og = outCanvas.getContext('2d') as CanvasRenderingContext2D;
-  const silCanvas = makeCanvas(S, S);
-  const sg = silCanvas.getContext('2d') as CanvasRenderingContext2D;
-  sg.drawImage(rawCanvas, 0, 0);
-  sg.globalCompositeOperation = 'source-in';
-  sg.fillStyle = BS_INK;
-  sg.fillRect(0, 0, S, S);
-
-  const outlinePx = 4;
-  for (let a = 0; a < 12; a++) {
-    const ang = (a / 12) * Math.PI * 2;
-    og.drawImage(silCanvas, Math.cos(ang) * outlinePx, Math.sin(ang) * outlinePx);
-  }
-  og.drawImage(silCanvas, 0, outlinePx + 1.5);
-  og.drawImage(rawCanvas, 0, 0);
-
-  heroPortraitFallbackCache.set(heroId, outCanvas);
-  return outCanvas;
+  heroPortraitFallbackCache.set(heroId, rawCanvas);
+  return rawCanvas;
 }
 
 export function drawHeroPortrait(
@@ -362,23 +335,15 @@ export function warmAllHeroPortraits(): void {
   }
 }
 
-// ================================================================ 颜色混合与四切面斜角倒棱框体（Supercell Mitered Chisel Box）
+// ================================================================ 45° 切角八边形与斜切四切面立体框体（1:1 还原 A1 硬朗街机倒角！）
 
 function parseHexRgb(hex: string): [number, number, number] {
   const h = hex.trim().replace('#', '');
   if (h.length === 3) {
-    return [
-      parseInt(h[0] + h[0], 16),
-      parseInt(h[1] + h[1], 16),
-      parseInt(h[2] + h[2], 16),
-    ];
+    return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)];
   }
   if (h.length >= 6) {
-    return [
-      parseInt(h.slice(0, 2), 16),
-      parseInt(h.slice(2, 4), 16),
-      parseInt(h.slice(4, 6), 16),
-    ];
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
   }
   return [128, 128, 128];
 }
@@ -387,10 +352,41 @@ export function mixHex(a: string, b: string, t: number): string {
   const [r1, g1, b1] = parseHexRgb(a);
   const [r2, g2, b2] = parseHexRgb(b);
   const k = Math.max(0, Math.min(1, t));
-  const r = Math.round(r1 + (r2 - r1) * k);
-  const g = Math.round(g1 + (g2 - g1) * k);
-  const bl = Math.round(b1 + (b2 - b1) * k);
-  return `rgb(${r},${g},${bl})`;
+  return `rgb(${Math.round(r1 + (r2 - r1) * k)},${Math.round(g1 + (g2 - g1) * k)},${Math.round(b1 + (b2 - b1) * k)})`;
+}
+
+/** 绘制荒野乱斗标志性的 45° 直线切角斜切八边形（告别软塌塌的圆弧角！） */
+export function traceChamferSkewRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  chamfer: number,
+  skew = -0.20,
+  topInsetX = 0,
+): void {
+  const c = Math.max(0, Math.min(chamfer, w * 0.32, h * 0.42));
+  const dxTop = -skew * h * 0.5;
+  const dxBot = skew * h * 0.5;
+  const tlX = x + dxTop + topInsetX;
+  const trX = x + w + dxTop - topInsetX;
+  const brX = x + w + dxBot;
+  const blX = x + dxBot;
+  const tY = y;
+  const bY = y + h;
+  const f = c / Math.max(1, h);
+
+  ctx.beginPath();
+  ctx.moveTo(tlX + c, tY);
+  ctx.lineTo(trX - c, tY);
+  ctx.lineTo(trX + (brX - trX) * f, tY + c);
+  ctx.lineTo(brX - (brX - trX) * f, bY - c);
+  ctx.lineTo(brX - c, bY);
+  ctx.lineTo(blX + c, bY);
+  ctx.lineTo(blX - (blX - tlX) * f, bY - c);
+  ctx.lineTo(tlX + (blX - tlX) * f, tY + c);
+  ctx.closePath();
 }
 
 export function traceSkewRoundedRect(
@@ -400,7 +396,7 @@ export function traceSkewRoundedRect(
   w: number,
   h: number,
   r: number,
-  skew = -0.17,
+  skew = -0.18,
 ): void {
   const rad = Math.max(0, Math.min(r, w * 0.35, h * 0.45));
   const dxTop = -skew * h * 0.5;
@@ -428,6 +424,10 @@ export function traceSkewRoundedRect(
 export interface SkewPanelOpts {
   skew?: number;
   radius?: number;
+  /** 45° 直线切角像素（默认大按钮自动使用直线切角，1:1 对齐 A1 硬朗折角！） */
+  chamfer?: number;
+  /** 顶部向内收窄像素（用于展台透视梯形金属铭牌） */
+  topInsetX?: number;
   topCol: string;
   botCol: string;
   lipCol?: string;
@@ -439,11 +439,28 @@ export interface SkewPanelOpts {
   topGlint?: number;
   sheen?: boolean;
   shadowAlpha?: number;
-  /** 是否绘制荒野乱斗标志性的上亮/左亮/右暗/底厚唇 4 切面 45° 斜接倒棱（默认 h>=30 自动开启） */
   chisel?: boolean;
   bevel?: number;
-  /** 白色内描边环（如 A1 指挥官方形头像框、红色圆章） */
   innerWhiteRim?: number;
+  innerRimCol?: string;
+}
+
+function traceShape(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  skew: number,
+  useChamfer: boolean,
+  topInsetX = 0,
+): void {
+  if (useChamfer || topInsetX !== 0) {
+    traceChamferSkewRect(ctx, x, y, w, h, r, skew, topInsetX);
+  } else {
+    traceSkewRoundedRect(ctx, x, y, w, h, r, skew);
+  }
 }
 
 export function drawSkewPanel(
@@ -454,63 +471,63 @@ export function drawSkewPanel(
   h: number,
   opts: SkewPanelOpts,
 ): void {
-  const skew = opts.skew ?? -0.17;
-  const r = opts.radius ?? 10;
+  const skew = opts.skew ?? -0.18;
+  const useChisel = opts.chisel ?? h >= 34;
+  const useChamfer = opts.chamfer !== undefined ? opts.chamfer > 0 : useChisel;
+  const r = opts.chamfer ?? opts.radius ?? 10;
   const bw = opts.borderW ?? 4.8;
   const lipH = opts.lipH ?? 7;
   const borderCol = opts.borderCol ?? BS_INK;
   const shadowAlpha = opts.shadowAlpha ?? 0.36;
-  const useChisel = opts.chisel ?? h >= 32;
+  const topInsetX = opts.topInsetX ?? 0;
   const totalH = h + lipH;
 
   ctx.save();
 
-  // 1. 底部柔和外部投影
   if (shadowAlpha > 0.01) {
-    traceSkewRoundedRect(ctx, x + 2, y + 5, w, totalH, r, skew);
+    traceShape(ctx, x + 2, y + 5, w, totalH, r, skew, useChamfer, topInsetX);
     ctx.fillStyle = `rgba(5, 9, 22, ${shadowAlpha})`;
     ctx.fill();
   }
 
-  // 2. 选中态亮黄/翠绿外发光描边
   if (opts.glowCol) {
-    traceSkewRoundedRect(ctx, x - 3, y - 3, w + 6, totalH + 6, r + 3, skew);
+    traceShape(ctx, x - 3, y - 3, w + 6, totalH + 6, r + 2, skew, useChamfer, topInsetX);
     ctx.strokeStyle = opts.glowCol;
     ctx.lineWidth = (opts.glowW ?? 7) + bw;
-    ctx.lineJoin = 'round';
+    ctx.lineJoin = useChamfer ? 'miter' : 'round';
+    ctx.miterLimit = 3;
     ctx.stroke();
   }
 
-  // 3. 墨黑粗外框底壳
   if (bw > 0) {
-    traceSkewRoundedRect(ctx, x, y, w, totalH, r, skew);
+    traceShape(ctx, x, y, w, totalH, r, skew, useChamfer, topInsetX);
     ctx.fillStyle = borderCol;
     ctx.fill();
     ctx.strokeStyle = borderCol;
     ctx.lineWidth = bw * 2;
-    ctx.lineJoin = 'round';
+    ctx.lineJoin = useChamfer ? 'miter' : 'round';
+    ctx.miterLimit = 3;
     ctx.stroke();
   }
 
-  // 4. 裁剪在框体内部，绘制四切面斜接立体倒棱（Top Blazing / Left Sunlit / Right Shaded / Bottom Lip）
   ctx.save();
-  traceSkewRoundedRect(ctx, x, y, w, totalH, r, skew);
+  traceShape(ctx, x, y, w, totalH, r, skew, useChamfer, topInsetX);
   ctx.clip();
 
   const dxTop = -skew * totalH * 0.5;
   const dxBot = skew * totalH * 0.5;
-  const tlX = x + dxTop;
-  const trX = x + w + dxTop;
+  const tlX = x + dxTop + topInsetX;
+  const trX = x + w + dxTop - topInsetX;
   const brX = x + w + dxBot;
   const blX = x + dxBot;
   const tY = y;
   const bY = y + totalH;
 
   if (useChisel) {
-    const bev = opts.bevel ?? Math.max(4, Math.min(13, h * 0.105));
-    const topB = Math.max(3.5, bev * 0.78);
+    const bev = opts.bevel ?? Math.max(4.5, Math.min(14, h * 0.11));
+    const topB = Math.max(4, bev * 0.82);
     const sideB = bev;
-    const botB = Math.max(lipH + 2, bev * 0.9 + lipH * 0.75);
+    const botB = Math.max(lipH + 2, bev * 0.85 + lipH * 0.8);
 
     const tFracTop = topB / Math.max(1, totalH);
     const tFracBot = (totalH - botB) / Math.max(1, totalH);
@@ -522,26 +539,25 @@ export function drawSkewPanel(
     const itY = tY + topB;
     const ibY = tY + totalH - botB;
 
-    const topHiCol = mixHex(opts.topCol, '#ffffff', 0.52);
-    const leftHiCol = mixHex(opts.topCol, '#ffffff', 0.24);
-    const rightShCol = mixHex(opts.botCol, '#050814', 0.30);
-    const botLipCol = opts.lipCol ?? mixHex(opts.botCol, '#040610', 0.48);
+    const topHiCol = mixHex(opts.topCol, '#ffffff', 0.58);
+    const leftHiCol = mixHex(opts.topCol, '#ffffff', 0.26);
+    const rightShCol = mixHex(opts.botCol, '#050814', 0.34);
+    const botLipCol = opts.lipCol ?? mixHex(opts.botCol, '#040610', 0.50);
 
-    // 先铺底色防缝隙
     ctx.fillStyle = botLipCol;
-    ctx.fillRect(x - Math.abs(dxTop) - 12, y - 4, w + Math.abs(dxTop) * 2 + 24, totalH + 8);
+    ctx.fillRect(x - Math.abs(dxTop) - 24, y - 4, w + Math.abs(dxTop) * 2 + 48, totalH + 8);
 
-    // 上切面（强受光高光棱）
+    // 上切面（高亮柠檬白/冰蓝切棱）
     ctx.beginPath();
-    ctx.moveTo(tlX - 8, tY - 4);
-    ctx.lineTo(trX + 8, tY - 4);
+    ctx.moveTo(tlX - 10, tY - 4);
+    ctx.lineTo(trX + 10, tY - 4);
     ctx.lineTo(itrX, itY + 1);
     ctx.lineTo(itlX, itY + 1);
     ctx.closePath();
     ctx.fillStyle = topHiCol;
     ctx.fill();
 
-    // 左切面（侧受光亮面）
+    // 左切面
     ctx.beginPath();
     ctx.moveTo(tlX - 6, tY - 2);
     ctx.lineTo(itlX + 1, itY);
@@ -551,7 +567,7 @@ export function drawSkewPanel(
     ctx.fillStyle = leftHiCol;
     ctx.fill();
 
-    // 右切面（侧背光暗面）
+    // 右切面
     ctx.beginPath();
     ctx.moveTo(trX + 6, tY - 2);
     ctx.lineTo(brX + 6, bY + 2);
@@ -561,31 +577,31 @@ export function drawSkewPanel(
     ctx.fillStyle = rightShCol;
     ctx.fill();
 
-    // 下切面（3D 立体厚底唇）
+    // 下切面（立体厚唇）
     ctx.beginPath();
     ctx.moveTo(iblX, ibY - 1);
     ctx.lineTo(ibrX, ibY - 1);
-    ctx.lineTo(brX + 8, bY + 4);
-    ctx.lineTo(blX - 8, bY + 4);
+    ctx.lineTo(brX + 10, bY + 4);
+    ctx.lineTo(blX - 10, bY + 4);
     ctx.closePath();
     ctx.fillStyle = botLipCol;
     ctx.fill();
 
-    // 四角 45° 斜接倒棱脊线（让四切面机械/街机立体转折一眼跳出！）
-    ctx.lineWidth = Math.max(1.4, bev * 0.16);
-    ctx.strokeStyle = 'rgba(255,255,255,0.62)';
+    // 四角 45° 斜接脊线
+    ctx.lineWidth = Math.max(1.5, bev * 0.16);
+    ctx.strokeStyle = 'rgba(255,255,255,0.68)';
     ctx.beginPath();
     ctx.moveTo(tlX, tY);
     ctx.lineTo(itlX, itY);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.34)';
     ctx.beginPath();
     ctx.moveTo(trX, tY);
     ctx.lineTo(itrX, itY);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(0,0,0,0.38)';
+    ctx.strokeStyle = 'rgba(0,0,0,0.42)';
     ctx.beginPath();
     ctx.moveTo(blX, bY);
     ctx.lineTo(iblX, ibY);
@@ -593,99 +609,177 @@ export function drawSkewPanel(
     ctx.lineTo(ibrX, ibY);
     ctx.stroke();
 
-    // 中心主表面（高饱和垂直渐变）
-    const faceR = Math.max(2, r * 0.45);
-    const faceW = Math.max(8, itrX - itlX);
-    const faceH = Math.max(8, ibY - itY);
-    const faceMidX = (itlX + iblX) * 0.5;
-    traceSkewRoundedRect(ctx, faceMidX, itY, faceW, faceH, faceR, skew);
+    // 中心内表面多边形（严格贴合四条倒棱内缘，支持梯形！）
+    const innerC = Math.max(2, r * 0.45);
+    const inF = innerC / Math.max(1, ibY - itY);
+    ctx.beginPath();
+    ctx.moveTo(itlX + innerC, itY);
+    ctx.lineTo(itrX - innerC, itY);
+    ctx.lineTo(itrX + (ibrX - itrX) * inF, itY + innerC);
+    ctx.lineTo(ibrX - (ibrX - itrX) * inF, ibY - innerC);
+    ctx.lineTo(ibrX - innerC, ibY);
+    ctx.lineTo(iblX + innerC, ibY);
+    ctx.lineTo(iblX - (iblX - itlX) * inF, ibY - innerC);
+    ctx.lineTo(itlX + (iblX - itlX) * inF, itY + innerC);
+    ctx.closePath();
+
     const grad = ctx.createLinearGradient(0, itY, 0, ibY);
     grad.addColorStop(0, opts.topCol);
     grad.addColorStop(1, opts.botCol);
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // 中心主表面内部锐利斜向双光泽带（Brawl Stars 街机玻璃反光）
     if (opts.sheen !== false) {
       ctx.save();
       ctx.clip();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.13)';
+      const fw = Math.max(12, itrX - itlX);
+      const fx0 = (itlX + iblX) * 0.5;
+      // 宽亮玻璃斜反光带（对齐 A1 对战出击 / 蓝条内部宽亮斜带！）
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
       ctx.beginPath();
-      ctx.moveTo(faceMidX + faceW * 0.10, itY - 6);
-      ctx.lineTo(faceMidX + faceW * 0.30, itY - 6);
-      ctx.lineTo(faceMidX + faceW * 0.14, ibY + 6);
-      ctx.lineTo(faceMidX - faceW * 0.06, ibY + 6);
+      ctx.moveTo(fx0 + fw * 0.22, itY - 8);
+      ctx.lineTo(fx0 + fw * 0.48, itY - 8);
+      ctx.lineTo(fx0 + fw * 0.28, ibY + 8);
+      ctx.lineTo(fx0 + fw * 0.02, ibY + 8);
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.17)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.19)';
       ctx.beginPath();
-      ctx.moveTo(faceMidX + faceW * 0.34, itY - 6);
-      ctx.lineTo(faceMidX + faceW * 0.40, itY - 6);
-      ctx.lineTo(faceMidX + faceW * 0.24, ibY + 6);
-      ctx.lineTo(faceMidX + faceW * 0.18, ibY + 6);
+      ctx.moveTo(fx0 + fw * 0.53, itY - 8);
+      ctx.lineTo(fx0 + fw * 0.59, itY - 8);
+      ctx.lineTo(fx0 + fw * 0.39, ibY + 8);
+      ctx.lineTo(fx0 + fw * 0.33, ibY + 8);
       ctx.closePath();
       ctx.fill();
 
-      // 内表面上沿细亮边
-      ctx.fillStyle = `rgba(255, 255, 255, ${opts.topGlint ?? 0.36})`;
-      ctx.fillRect(faceMidX - 40, itY, faceW + 80, Math.max(2, faceH * 0.05));
+      ctx.fillStyle = `rgba(255, 255, 255, ${opts.topGlint ?? 0.34})`;
+      ctx.fillRect(fx0 - 50, itY, fw + 100, Math.max(2, (ibY - itY) * 0.045));
       ctx.restore();
     }
   } else {
-    // 紧凑小胶囊（货币条/小角标）
     if (lipH > 0.2) {
-      traceSkewRoundedRect(ctx, x, y + lipH, w, h, r, skew);
+      traceShape(ctx, x, y + lipH, w, h, r, skew, useChamfer, topInsetX);
       ctx.fillStyle = opts.lipCol ?? BS_NAVY_LIP;
       ctx.fill();
     }
-    traceSkewRoundedRect(ctx, x, y, w, h, r, skew);
+    traceShape(ctx, x, y, w, h, r, skew, useChamfer, topInsetX);
     const grad = ctx.createLinearGradient(0, y, 0, y + h);
     grad.addColorStop(0, opts.topCol);
     grad.addColorStop(1, opts.botCol);
     ctx.fillStyle = grad;
     ctx.fill();
 
-    const glintA = opts.topGlint ?? 0.38;
+    const glintA = opts.topGlint ?? 0.32;
     if (glintA > 0.01) {
       ctx.save();
       ctx.clip();
       ctx.fillStyle = `rgba(255, 255, 255, ${glintA})`;
-      ctx.fillRect(x - 30, y, w + 60, Math.max(2.2, h * 0.14));
+      ctx.fillRect(x - 30, y, w + 60, Math.max(2, h * 0.12));
       ctx.restore();
     }
   }
 
   if (opts.innerWhiteRim && opts.innerWhiteRim > 0) {
-    traceSkewRoundedRect(
+    const inset = bw * 0.5 + opts.innerWhiteRim * 0.5 + 0.5;
+    traceShape(
       ctx,
-      x + bw * 0.5 + opts.innerWhiteRim * 0.5,
-      y + bw * 0.5 + opts.innerWhiteRim * 0.5,
-      w - bw - opts.innerWhiteRim,
-      totalH - bw - opts.innerWhiteRim,
+      x + inset,
+      y + inset,
+      w - inset * 2,
+      totalH - inset * 2,
       Math.max(2, r - 2),
       skew,
+      useChamfer,
+      topInsetX,
     );
-    ctx.strokeStyle = '#ffffff';
+    ctx.strokeStyle = opts.innerRimCol ?? '#ffffff';
     ctx.lineWidth = opts.innerWhiteRim;
-    ctx.lineJoin = 'round';
+    ctx.lineJoin = useChamfer ? 'miter' : 'round';
     ctx.stroke();
   }
 
   ctx.restore();
 
-  // 5. 最后重勾一次锐利墨黑外轮廓，锁死干净剪影
   if (bw > 0) {
-    traceSkewRoundedRect(ctx, x, y, w, totalH, r, skew);
+    traceShape(ctx, x, y, w, totalH, r, skew, useChamfer, topInsetX);
     ctx.strokeStyle = borderCol;
     ctx.lineWidth = bw;
-    ctx.lineJoin = 'round';
+    ctx.lineJoin = useChamfer ? 'miter' : 'round';
+    ctx.miterLimit = 3;
     ctx.stroke();
   }
   ctx.restore();
 }
 
-// ================================================================ 饱满加粗 + 紧字距 + 45° 实心立体挤出荒野游戏字效
+/** 1:1 复刻 A1 左上角【银白四切面双黑框 + 深林绿底 + 3D 体素方鸭头像框】 */
+export function drawA1CommanderAvatar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  heroId: HeroId,
+): void {
+  const skew = -0.21;
+  // 1. 外层银白金属四切面斜切相框（白高光顶/左棱 + 冰蓝灰右/底棱 + 粗黑外框）
+  drawSkewPanel(ctx, x, y, w, h, {
+    skew,
+    chamfer: 4,
+    topCol: '#ffffff',
+    botCol: '#dce9fa',
+    lipCol: '#9eb6d6',
+    lipH: 5,
+    borderW: 5.0,
+    bevel: 9,
+    sheen: false,
+  });
+
+  // 2. 内层黑边深橄榄森绿视窗（对齐 A1 原画头像框内深绿背景）
+  const pad = 12;
+  const ix = x + pad;
+  const iy = y + pad - 1;
+  const iw = w - pad * 2;
+  const ih = h + 5 - pad * 2;
+
+  ctx.save();
+  traceChamferSkewRect(ctx, ix, iy, iw, ih, 2, skew);
+  const bg = ctx.createLinearGradient(0, iy, 0, iy + ih);
+  bg.addColorStop(0, '#36694a');
+  bg.addColorStop(1, '#1d3b2b');
+  ctx.fillStyle = bg;
+  ctx.fill();
+
+  ctx.save();
+  ctx.clip();
+  // 背景斜向树影亮斑
+  ctx.fillStyle = 'rgba(145, 235, 120, 0.18)';
+  ctx.beginPath();
+  ctx.moveTo(ix + iw * 0.1, iy);
+  ctx.lineTo(ix + iw * 0.55, iy);
+  ctx.lineTo(ix + iw * 0.25, iy + ih);
+  ctx.lineTo(ix - iw * 0.2, iy + ih);
+  ctx.closePath();
+  ctx.fill();
+
+  // 若为默认雪球指挥官，直接绘制 1:1 专属无遮挡体素鸭头；切换其他队长则绘制对应高精肖像
+  if (heroId === 'snowball' && iconsImg) {
+    drawBrawlIcon(ctx, 'a1_commander', ix + iw * 0.52, iy + ih * 0.56, Math.max(iw, ih) * 1.18);
+  } else {
+    drawHeroPortrait(ctx, heroId, ix + iw * 0.5, iy + ih * 0.56, Math.max(iw, ih) * 1.12);
+  }
+  ctx.restore();
+
+  // 内窗锐利墨黑描边
+  traceChamferSkewRect(ctx, ix, iy, iw, ih, 2, skew);
+  ctx.strokeStyle = BS_INK;
+  ctx.lineWidth = 4.2;
+  ctx.lineJoin = 'miter';
+  ctx.stroke();
+  ctx.restore();
+}
+
+// ================================================================ 实心 45° 块状挤出粗黑游戏字效
 
 export interface BrawlTextOpts {
   size: number;
@@ -733,13 +827,10 @@ export function drawBrawlText(
 
   const chars = Array.from(text);
   const advs = chars.map(ch => ctx.measureText(ch).width);
-  const rawTotalW =
-    advs.reduce((acc, v) => acc + v, 0) + Math.max(0, chars.length - 1) * tracking;
+  const rawTotalW = advs.reduce((acc, v) => acc + v, 0) + Math.max(0, chars.length - 1) * tracking;
 
-  let scaleX = 1;
   if (opts.maxWidth && rawTotalW > opts.maxWidth && rawTotalW > 1) {
-    scaleX = opts.maxWidth / rawTotalW;
-    ctx.scale(scaleX, 1);
+    ctx.scale(opts.maxWidth / rawTotalW, 1);
   }
 
   let startX = 0;
@@ -748,7 +839,6 @@ export function drawBrawlText(
 
   ctx.textAlign = 'left';
 
-  // 1. 多步连续 45° 墨黑立体块状挤出投影 + 外黑粗描边（相邻字的黑边自然融合成整块街机 Logo！）
   const steps = Math.max(2, Math.ceil(Math.hypot(shadowX, shadowY) / 1.6));
   ctx.strokeStyle = outline;
   ctx.fillStyle = outline;
@@ -771,7 +861,6 @@ export function drawBrawlText(
     cx += advs[i] + tracking;
   }
 
-  // 2. 饱满增肥彩色渐变字面（先用字面渐变自身做圆头内描边增肥笔画，再填充）
   let faceFill: string | CanvasGradient = opts.color ?? '#ffffff';
   if (opts.botColor) {
     const tg = ctx.createLinearGradient(0, -px * 0.46, 0, px * 0.46);
@@ -781,8 +870,8 @@ export function drawBrawlText(
   } else if ((opts.color ?? '#ffffff').toLowerCase() === '#ffffff') {
     const tg = ctx.createLinearGradient(0, -px * 0.46, 0, px * 0.46);
     tg.addColorStop(0, '#ffffff');
-    tg.addColorStop(0.65, '#f8fbff');
-    tg.addColorStop(1, '#dce9ff');
+    tg.addColorStop(0.7, '#f8fbff');
+    tg.addColorStop(1, '#ddeaff');
     faceFill = tg;
   }
 
@@ -808,11 +897,10 @@ export function drawBrawlProgressBar(
   ratio: number,
   fillTop = '#47f8ff',
   fillBot = '#0aa8eb',
-  skew = -0.17,
+  skew = -0.18,
 ): void {
-  const r = Math.min(8, h * 0.46);
+  const r = Math.min(7, h * 0.44);
   ctx.save();
-  // 深凹槽黑底
   traceSkewRoundedRect(ctx, x, y, w, h, r, skew);
   ctx.fillStyle = '#070b18';
   ctx.fill();
@@ -821,7 +909,6 @@ export function drawBrawlProgressBar(
   ctx.lineJoin = 'round';
   ctx.stroke();
 
-  // 凹槽内部上沿暗影
   ctx.save();
   ctx.clip();
   ctx.fillStyle = 'rgba(20, 32, 68, 0.75)';
@@ -839,7 +926,6 @@ export function drawBrawlProgressBar(
     fg.addColorStop(1, fillBot);
     ctx.fillStyle = fg;
     ctx.fillRect(x - 24, y, fw + 28, h);
-    // 顶部亮白玻璃高光条
     ctx.fillStyle = 'rgba(255,255,255,0.48)';
     ctx.fillRect(x - 24, y + 2.5, fw + 28, Math.max(2.5, (h - 5) * 0.36));
     ctx.restore();
@@ -847,7 +933,6 @@ export function drawBrawlProgressBar(
   ctx.restore();
 }
 
-/** 绘制图集中的高清透明 3D 图标 */
 export function drawBrawlIcon(
   ctx: CanvasRenderingContext2D,
   id: BrawlIconId,
@@ -874,7 +959,6 @@ export function drawBrawlIcon(
   ctx.restore();
 }
 
-/** 绘制 UI 特效装饰件（金翼觉醒绶带、银挂锁、紫碎片、360° 旋转双弧箭头、绿勾任务夹板、爆箱金币彩带簇） */
 export function drawBrawlFx(
   ctx: CanvasRenderingContext2D,
   id: BrawlFxId,
@@ -893,7 +977,6 @@ export function drawBrawlFx(
   ctx.restore();
 }
 
-/** 在当前裁剪区域内铺满绘制赛事立绘插画（居中 cover 裁切，不变形） */
 export function drawBrawlBanner(
   ctx: CanvasRenderingContext2D,
   id: BrawlBannerId,
@@ -904,16 +987,8 @@ export function drawBrawlBanner(
 ): void {
   if (!bannersImg) {
     const g = ctx.createLinearGradient(0, y, 0, y + h);
-    if (id === 'campaign') {
-      g.addColorStop(0, '#1ab2ff');
-      g.addColorStop(1, '#1256b5');
-    } else if (id === 'brawl') {
-      g.addColorStop(0, '#8d2eff');
-      g.addColorStop(1, '#430d96');
-    } else {
-      g.addColorStop(0, '#ff592b');
-      g.addColorStop(1, '#7a1414');
-    }
+    g.addColorStop(0, id === 'campaign' ? '#1ab2ff' : id === 'brawl' ? '#8d2eff' : '#ff592b');
+    g.addColorStop(1, id === 'campaign' ? '#1256b5' : id === 'brawl' ? '#430d96' : '#7a1414');
     ctx.fillStyle = g;
     ctx.fillRect(x, y, w, h);
     return;
@@ -935,7 +1010,6 @@ export function drawBrawlBanner(
   ctx.drawImage(bannersImg, cx, cy, cw, ch, x, y, w, h);
 }
 
-/** 绘制斜切角色头像框 + 高清 Codex 体素鹅鸭半身肖像 */
 export function drawHeroAvatarCard(
   ctx: CanvasRenderingContext2D,
   heroId: HeroId,
@@ -964,7 +1038,7 @@ export function drawHeroAvatarCard(
   const lipH = opts.lipH ?? 6;
   drawSkewPanel(ctx, x, y, w, h, {
     skew,
-    radius: r,
+    chamfer: r,
     topCol: opts.topCol,
     botCol: opts.botCol,
     lipCol: opts.lipCol ?? BS_NAVY_LIP,
@@ -977,16 +1051,14 @@ export function drawHeroAvatarCard(
 
   ctx.save();
   if (opts.allowOutTop) {
-    // 仅裁剪左/右/底边，允许头顶冲出上框实现破框立体感！
     ctx.beginPath();
     ctx.rect(x - 40, y - h * 0.35, w + 80, h * 1.32);
     ctx.clip();
   } else {
-    traceSkewRoundedRect(ctx, x + 3, y + 3, w - 6, h - 6, Math.max(2, r - 2), skew);
+    traceChamferSkewRect(ctx, x + 3, y + 3, w - 6, h - 6, Math.max(2, r - 2), skew);
     ctx.clip();
   }
 
-  // 背景中心亮光晕
   const rg = ctx.createRadialGradient(
     x + w * 0.52,
     y + h * 0.48,
@@ -1005,17 +1077,10 @@ export function drawHeroAvatarCard(
   if (opts.locked) {
     ctx.filter = 'saturate(0.55) brightness(0.78)';
   }
-  drawHeroPortrait(
-    ctx,
-    heroId,
-    x + w * 0.5,
-    y + h * 0.47 + (opts.portraitOffsetY ?? 0),
-    pSize,
-  );
+  drawHeroPortrait(ctx, heroId, x + w * 0.5, y + h * 0.47 + (opts.portraitOffsetY ?? 0), pSize);
   ctx.restore();
 }
 
-/** 绘制斜切平行四边形角标（例如绿色「可升级」、「免费×1」、「Lv.6」） */
 export function drawSkewBadge(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -1027,28 +1092,28 @@ export function drawSkewBadge(
   botCol: string,
   lipCol: string,
   fontSize: number,
-  skew = -0.18,
+  skew = -0.20,
 ): void {
   drawSkewPanel(ctx, cx - w * 0.5, cy - h * 0.5, w, h, {
     skew,
+    chamfer: Math.min(6, h * 0.22),
     topCol,
     botCol,
     lipCol,
     lipH: Math.max(2.5, h * 0.12),
-    borderW: Math.max(3.0, h * 0.11),
-    radius: Math.min(8, h * 0.28),
+    borderW: Math.max(3.2, h * 0.11),
     shadowAlpha: 0.28,
     chisel: false,
   });
   drawBrawlText(ctx, text, cx, cy + 0.5, {
     size: fontSize,
     color: '#ffffff',
-    strokeW: Math.max(3.2, fontSize * 0.26),
+    strokeW: Math.max(3.2, fontSize * 0.25),
     shadowY: Math.max(1.8, fontSize * 0.1),
   });
 }
 
-/** 绘制 A1 标志性白圈红底圆形数字角标（如乱斗战令右上角的「2」） */
+/** 1:1 复刻 A1 乱斗战令右上角的【白内框斜切切角红底数字角标】（而非平庸圆圈！） */
 export function drawCircleCountBadge(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -1056,44 +1121,29 @@ export function drawCircleCountBadge(
   cy: number,
   radius: number,
 ): void {
-  ctx.save();
-  // 外层墨黑厚边
-  ctx.beginPath();
-  ctx.arc(cx + 1, cy + 2.5, radius + 3.5, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(5,9,22,0.35)';
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius + 3.5, 0, Math.PI * 2);
-  ctx.fillStyle = BS_INK;
-  ctx.fill();
-
-  // 中层纯白环（A1 原画细节！）
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-
-  // 内层高饱和红渐变圆
-  const rIn = radius - Math.max(3, radius * 0.16);
-  const g = ctx.createLinearGradient(0, cy - rIn, 0, cy + rIn);
-  g.addColorStop(0, '#ff594d');
-  g.addColorStop(1, '#d61820');
-  ctx.beginPath();
-  ctx.arc(cx, cy, rIn, 0, Math.PI * 2);
-  ctx.fillStyle = g;
-  ctx.fill();
-
-  drawBrawlText(ctx, text, cx, cy + 1, {
-    size: Math.round(radius * 1.18),
-    color: '#ffffff',
-    strokeW: Math.max(3, radius * 0.24),
-    shadowY: 1.8,
+  const w = radius * 2.15;
+  const h = radius * 1.72;
+  drawSkewPanel(ctx, cx - w * 0.5, cy - h * 0.5, w, h, {
+    skew: -0.20,
+    chamfer: 8,
+    topCol: '#ff4248',
+    botCol: '#d9111b',
+    lipCol: '#85060d',
+    lipH: 3,
+    borderW: 4.5,
+    innerWhiteRim: 3.4,
+    chisel: false,
+    shadowAlpha: 0.32,
   });
-  ctx.restore();
+  drawBrawlText(ctx, text, cx, cy + 1, {
+    size: Math.round(radius * 1.15),
+    color: '#ffffff',
+    strokeW: Math.max(3.2, radius * 0.24),
+    shadowY: 2.0,
+  });
 }
 
-// ================================================================ 正交原生 DPR WebGL 面板组件（支持直接挂载 1536×1024 设计坐标）
+// ================================================================ 正交原生 DPR WebGL 面板组件
 
 const SHARED_QUAD_GEO = new THREE.PlaneGeometry(1, 1);
 
@@ -1125,11 +1175,6 @@ export class BrawlQuad {
     this.hostScene.add(this.mesh);
   }
 
-  /**
-   * 直接按 1536×1024 设计稿矩形 (dx, dy, dw, dh) 与 9 锚点 (ax, ay) 摆放并渲染矢量高清纹理：
-   * - 在 1536×1024 分辨率下，屏幕位置与原画 1:1 完全重合；
-   * - drawFn(ctx, dw, dh) 内部坐标系恒为设计稿像素 (dw, dh)，字号/线宽/偏移直接照原画填像素值！
-   */
   place(
     L: UiLayer,
     vp: UiViewport,
@@ -1145,7 +1190,6 @@ export class BrawlQuad {
       scale?: number;
       offsetY?: number;
       alpha?: number;
-      /** 设计坐标系内的精确点击热区 [hx, hy, hw, hh]（默认整个 dw×dh） */
       hitRect?: [number, number, number, number];
     } = {},
   ): void {

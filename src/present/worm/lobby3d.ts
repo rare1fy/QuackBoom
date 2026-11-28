@@ -59,6 +59,7 @@ import {
   BS_YELLOW_TOP,
   BrawlQuad,
   WEAPON_ICON_MAP,
+  drawA1CommanderAvatar,
   drawBrawlBanner,
   drawBrawlFx,
   drawBrawlIcon,
@@ -593,32 +594,21 @@ export class WormLobby {
       0,
       `jA1|${save.captainId}|${save.trophies}|${nextJ.id}|${!!claimJ}`,
       ctx => {
-        // 钴蓝四切面主体长条 (x=18..658, y=18..148)
+        // 钴蓝四切面主体长条 (45° 直线切角，对齐 A1 原画硬朗折角！)
         drawSkewPanel(ctx, 20, 18, 636, 118, {
           skew: -0.22,
+          chamfer: 10,
           topCol: BS_BLUE_TOP,
           botCol: BS_BLUE_BOT,
           lipCol: BS_BLUE_LIP,
           lipH: 12,
           borderW: 5.5,
-          radius: 11,
           bevel: 9,
           glowCol: claimJ ? '#ffe938' : undefined,
         });
 
-        // 左侧纯白内框方形指挥官体素鸭头像（微破上框 y=12..138）
-        drawHeroAvatarCard(ctx, save.captainId, 34, 13, 132, 118, {
-          topCol: '#7be0ff',
-          botCol: '#2482eb',
-          lipCol: '#0d4394',
-          lipH: 6,
-          borderW: 5.0,
-          radius: 8,
-          skew: -0.18,
-          whiteRim: 5.0,
-          portraitScale: 1.06,
-          portraitOffsetY: 5,
-        });
+        // 左侧 1:1 银白金属双黑框 + 深林绿底 + 专属无遮挡 3D 体素方鸭头像框！
+        drawA1CommanderAvatar(ctx, 32, 13, 134, 118, save.captainId);
 
         // 中段：雪球指挥官 + 金奖杯 + 1,280 + 青色凹槽亮光进度条
         const midX = 192;
@@ -640,51 +630,57 @@ export class WormLobby {
         });
         drawBrawlProgressBar(ctx, midX - 6, 118, 224, 19, jRatio, '#63fbff', '#0ba8eb', -0.22);
 
-        // 斜向内凹分隔槽线
+        // 斜向亮白斜杠分隔线 (对齐 A1 原画白色亮斜线!)
         ctx.save();
-        ctx.strokeStyle = 'rgba(6, 11, 28, 0.72)';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(442, 30);
-        ctx.lineTo(418, 134);
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(130, 195, 255, 0.25)';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(6, 11, 28, 0.55)';
+        ctx.lineWidth = 4.5;
         ctx.beginPath();
         ctx.moveTo(445, 30);
         ctx.lineTo(421, 134);
         ctx.stroke();
+        ctx.strokeStyle = 'rgba(235, 246, 255, 0.85)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(443, 30);
+        ctx.lineTo(419, 134);
+        ctx.stroke();
         ctx.restore();
 
-        // 右段：下一档奖励文字 + 破出上边框的英雄半身像！
-        const rx = 450;
-        drawBrawlText(ctx, claimJ ? '可领取!' : '下一档:', rx, 60, {
-          size: 24,
+        // 右段：下一档奖励文字 + 破出上边框的 A1 专属体素军官鸭半身像！
+        const rx = 442;
+        drawBrawlText(ctx, claimJ ? '可领取!' : '下一档:', rx, 58, {
+          size: 23,
           align: 'left',
           color: claimJ ? '#7dff8b' : '#ffffff',
-          strokeW: 6.5,
+          strokeW: 6.2,
         });
-        const previewHero: HeroId = nextJ.heroId ?? 'chonker';
-        const shortTitle = nextJ.heroId ? HERO_SPECS[nextJ.heroId].name : nextJ.title.replace(/\s+/g, '');
-        drawBrawlText(ctx, shortTitle, rx - 4, 100, {
-          size: 27,
+        const showChonkerBust = !save.heroes.chonker.unlocked || !!nextJ.heroId || save.trophies <= 1300;
+        const shortTitle = nextJ.heroId
+          ? HERO_SPECS[nextJ.heroId].name
+          : showChonkerBust
+            ? '铁锅墩墩'
+            : nextJ.title.replace(/\s+/g, '');
+        drawBrawlText(ctx, shortTitle, rx - 2, 100, {
+          size: 26,
           align: 'left',
           color: '#ffe83d',
           botColor: '#ffa00a',
-          maxWidth: 112,
-          strokeW: 7,
+          maxWidth: 98,
+          strokeW: 6.8,
         });
 
-        // 破框半身肖像（头顶帽子冲出 y=18 蓝条上沿，底部齐平蓝条内框！）
+        // 破框体素半身像（红白军官帽冲出 y=18 蓝条上沿，底边严丝合缝贴齐蓝条内棱 y=126！）
         ctx.save();
         ctx.beginPath();
-        ctx.rect(520, 0, 148, 135);
+        ctx.rect(536, 0, 132, 128);
         ctx.clip();
-        if (nextJ.heroId || save.trophies < 500) {
-          drawHeroPortrait(ctx, previewHero, 594, 78, 118);
+        if (showChonkerBust && (!nextJ.heroId || nextJ.heroId === 'chonker')) {
+          drawBrawlIcon(ctx, 'a1_chonker', 598, 73, 114);
+        } else if (nextJ.heroId) {
+          drawHeroPortrait(ctx, nextJ.heroId, 598, 76, 112);
         } else {
           const rIcon: BrawlIconId = nextJ.chests ? 'star_chest' : nextJ.gems ? 'gem' : 'coin';
-          drawBrawlIcon(ctx, rIcon, 596, 80, 86);
+          drawBrawlIcon(ctx, rIcon, 598, 80, 80);
         }
         ctx.restore();
       },
@@ -731,7 +727,7 @@ export class WormLobby {
             radius: 12,
             bevel: 10,
           });
-          drawBrawlIcon(ctx, 'hero_tab', 84, 90, 114, -0.05);
+          drawBrawlIcon(ctx, 'hero_tab', 84, 90, 118, 0);
           drawBrawlText(ctx, '英雄', 202, 76, {
             size: 40,
             color: '#ffffff',
@@ -819,7 +815,7 @@ export class WormLobby {
             radius: 12,
             bevel: 10,
           });
-          drawBrawlIcon(ctx, 'star_chest', 86, 94, 122, -0.04);
+          drawBrawlIcon(ctx, 'star_chest', 86, 94, 124, 0);
           drawBrawlText(ctx, '爆裂宝箱', 214, 96, {
             size: 34,
             color: '#ffffff',
@@ -847,11 +843,10 @@ export class WormLobby {
       );
     }
 
-    // 4. 中央展台下方暗钢金属铭牌（星星与 Lv.6 骑跨上边，天蓝四切面左右箭头叠压两端！）
-    // A1 原画实测: hero_prev x=504..580 y=712..780; hero_plate x=560..945 y=683..780; hero_next x=928..1000 y=712..780
+    // 4. 中央展台下方透视梯形银框金属铭牌（1:1 复刻 A1 上窄下宽梯形 + 银白内框 + 切角八边形纯白折角箭头！）
     const capSpec = HERO_SPECS[save.captainId];
     const capProg = save.heroes[save.captainId];
-    const evo = heroEvoStars(capProg.level);
+    const evo = capProg.level >= 9 ? 3 : capProg.level >= 4 ? 2 : 1;
 
     this.qHeroPlate.place(
       L,
@@ -862,31 +857,34 @@ export class WormLobby {
       118,
       0.5,
       1,
-      `plateA1|${save.captainId}|${capProg.level}|${evo}`,
+      `plateA1v3|${save.captainId}|${capProg.level}|${evo}`,
       ctx => {
         drawSkewPanel(ctx, 20, 28, 372, 74, {
           skew: 0,
-          topCol: '#384359',
-          botCol: '#181f2e',
-          lipCol: '#090d16',
+          chamfer: 8,
+          topInsetX: 18,
+          topCol: '#3a4354',
+          botCol: '#1b202b',
+          lipCol: '#0b0e15',
           lipH: 8,
           borderW: 5.0,
-          radius: 9,
-          bevel: 6,
+          bevel: 5,
+          innerWhiteRim: 2.0,
+          innerRimCol: 'rgba(218, 234, 255, 0.56)',
         });
 
         // 骑跨在铭牌上边框 (y=28) 的金色觉醒星 + 天蓝 Lv.X 胶囊
-        const starSpan = evo * 40;
+        const starSpan = evo * 42;
         const groupStartX = 206 - (starSpan + 86) * 0.5;
         for (let s = 0; s < evo; s++) {
-          drawBrawlIcon(ctx, 'star', groupStartX + 20 + s * 40, 26, 44);
+          drawBrawlIcon(ctx, 'star', groupStartX + 20 + s * 42, 26, 46);
         }
         drawSkewBadge(
           ctx,
           `Lv.${capProg.level}`,
-          groupStartX + starSpan + 46,
+          groupStartX + starSpan + 48,
           27,
-          80,
+          82,
           34,
           BS_SKY_TOP,
           BS_SKY_BOT,
@@ -897,7 +895,7 @@ export class WormLobby {
 
         drawBrawlText(ctx, `${capSpec.name} · ${capSpec.perkName}`, 206, 72, {
           size: 29,
-          slant: -0.06,
+          slant: -0.05,
           color: '#ffffff',
           strokeW: 7.5,
           shadowY: 3.5,
@@ -911,31 +909,31 @@ export class WormLobby {
     const rDep = this.arrowRSp.step(0, dt);
     const drawArrow = (dir: -1 | 1) => (ctx: CanvasRenderingContext2D) => {
       drawSkewPanel(ctx, 8, 8, 70, 62, {
-        skew: -0.06,
-        topCol: BS_SKY_TOP,
-        botCol: BS_SKY_BOT,
-        lipCol: BS_SKY_LIP,
+        skew: 0,
+        chamfer: 12,
+        topCol: '#36c9ff',
+        botCol: '#127be6',
+        lipCol: '#084794',
         lipH: 8,
         borderW: 5.0,
-        radius: 10,
         bevel: 7,
       });
-      // 绘制饱满带黑描边的粗白折角箭头
+      // A1 原画细节：切角蓝钮内为干净利落的纯白几何折角箭头（底层仅投深海蓝暗影，不套黑边！）
       ctx.save();
       ctx.translate(43, 39);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      for (const [lw, col, oy] of [
-        [15, BS_INK, 3],
-        [15, BS_INK, 0],
-        [8.5, '#ffffff', 0],
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'miter';
+      ctx.miterLimit = 4;
+      for (const [col, oy] of [
+        ['#083b82', 3.5],
+        ['#ffffff', 0],
       ] as const) {
         ctx.strokeStyle = col;
-        ctx.lineWidth = lw;
+        ctx.lineWidth = 10.5;
         ctx.beginPath();
-        ctx.moveTo(dir * -6, -13 + oy);
+        ctx.moveTo(dir * -7, -14 + oy);
         ctx.lineTo(dir * 7, oy);
-        ctx.lineTo(dir * -6, 13 + oy);
+        ctx.lineTo(dir * -7, 14 + oy);
         ctx.stroke();
       }
       ctx.restore();
@@ -997,8 +995,8 @@ export class WormLobby {
           });
           for (let s = 0; s < 3; s++) {
             ctx.save();
-            if (s >= curStars) ctx.filter = 'grayscale(1) brightness(0.76)';
-            drawBrawlIcon(ctx, 'star', 178 + (s - 1) * 44, 134, 42);
+            if (s >= curStars) ctx.filter = 'hue-rotate(175deg) saturate(0.38) brightness(0.92)';
+            drawBrawlIcon(ctx, 'star', 178 + (s - 1) * 44, 134, 44);
             ctx.restore();
           }
         } else if (isBrawl) {
@@ -1089,27 +1087,29 @@ export class WormLobby {
     const L = this.L;
     const vp = this.vp;
 
-    // 金币胶囊 (160×68)
-    this.qCoins.place(L, vp, startX, startY, 162, 68, ax, ay, `coinA1|${save.coins}`, ctx => {
-      drawSkewPanel(ctx, 20, 16, 134, 39, {
-        skew: -0.20,
-        topCol: BS_NAVY_TOP,
-        botCol: BS_NAVY_BOT,
-        lipCol: BS_NAVY_LIP,
+    // 金币胶囊 (162×68)：深海蓝钢内框 + 左侧大号立体星币破框 + 「金币」骑跨上边
+    this.qCoins.place(L, vp, startX, startY, 162, 68, ax, ay, `coinA1v3|${save.coins}`, ctx => {
+      drawSkewPanel(ctx, 22, 16, 132, 39, {
+        skew: -0.22,
+        chamfer: 6,
+        topCol: '#1f2e54',
+        botCol: '#121b36',
+        lipCol: '#070b1a',
         lipH: 5,
         borderW: 4.5,
-        radius: 9,
+        innerWhiteRim: 1.8,
+        innerRimCol: 'rgba(130, 168, 230, 0.45)',
         chisel: false,
       });
-      drawBrawlIcon(ctx, 'coin', 30, 37, 56);
-      drawBrawlText(ctx, '金币', 96, 16, {
+      drawBrawlIcon(ctx, 'coin', 30, 38, 58);
+      drawBrawlText(ctx, '金币', 92, 15, {
         size: 16,
         color: '#ffffff',
         strokeW: 4.8,
         shadowY: 2,
       });
-      drawBrawlText(ctx, save.coins.toLocaleString(), 98, 38, {
-        size: 25,
+      drawBrawlText(ctx, save.coins.toLocaleString(), 96, 38, {
+        size: 26,
         color: '#ffffff',
         strokeW: 6.5,
         shadowY: 2.8,
@@ -1117,47 +1117,52 @@ export class WormLobby {
       });
     });
 
-    // 宝石胶囊 (148×68)
-    this.qGems.place(L, vp, startX + 164, startY, 150, 68, ax, ay, `gemA1|${save.gems}`, ctx => {
-      drawSkewPanel(ctx, 20, 16, 122, 39, {
-        skew: -0.20,
-        topCol: BS_NAVY_TOP,
-        botCol: BS_NAVY_BOT,
-        lipCol: BS_NAVY_LIP,
+    // 宝石胶囊 (150×68)：左侧大号八角祖母绿宝石破框
+    this.qGems.place(L, vp, startX + 164, startY, 150, 68, ax, ay, `gemA1v3|${save.gems}`, ctx => {
+      drawSkewPanel(ctx, 22, 16, 120, 39, {
+        skew: -0.22,
+        chamfer: 6,
+        topCol: '#1f2e54',
+        botCol: '#121b36',
+        lipCol: '#070b1a',
         lipH: 5,
         borderW: 4.5,
-        radius: 9,
+        innerWhiteRim: 1.8,
+        innerRimCol: 'rgba(130, 168, 230, 0.45)',
         chisel: false,
       });
-      drawBrawlIcon(ctx, 'gem', 30, 37, 56);
-      drawBrawlText(ctx, '宝石', 90, 16, {
+      drawBrawlIcon(ctx, 'gem', 30, 38, 58);
+      drawBrawlText(ctx, '宝石', 88, 15, {
         size: 16,
         color: '#ffffff',
         strokeW: 4.8,
         shadowY: 2,
       });
       drawBrawlText(ctx, `${save.gems}`, 90, 38, {
-        size: 25,
+        size: 26,
         color: '#ffffff',
         strokeW: 6.5,
         shadowY: 2.8,
       });
     });
 
+    // 图鉴按钮 (138×68)：左半侧大号斜切金鸭蓝皮图鉴手册破框叠压深蓝右标签！
     if (showGallery) {
-      this.qGallery.place(L, vp, startX + 316, startY + 2, 138, 66, ax, ay, 'galA1', ctx => {
-        drawSkewPanel(ctx, 8, 8, 122, 44, {
-          skew: -0.20,
-          topCol: BS_BLUE_TOP,
-          botCol: BS_BLUE_BOT,
-          lipCol: BS_BLUE_LIP,
-          lipH: 6,
+      this.qGallery.place(L, vp, startX + 314, startY, 142, 68, ax, ay, 'galA1v3', ctx => {
+        drawSkewPanel(ctx, 18, 15, 114, 41, {
+          skew: -0.22,
+          chamfer: 7,
+          topCol: '#2458c2',
+          botCol: '#143582',
+          lipCol: '#091b4a',
+          lipH: 5,
           borderW: 4.5,
-          radius: 9,
-          bevel: 5,
+          innerWhiteRim: 1.8,
+          innerRimCol: 'rgba(140, 185, 255, 0.5)',
+          chisel: false,
         });
-        drawBrawlIcon(ctx, 'book', 40, 32, 52);
-        drawBrawlText(ctx, '图鉴', 88, 32, {
+        drawBrawlIcon(ctx, 'book', 40, 36, 62);
+        drawBrawlText(ctx, '图鉴', 96, 36, {
           size: 24,
           color: '#ffffff',
           strokeW: 6.5,
