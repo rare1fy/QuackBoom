@@ -8,7 +8,14 @@ import { addDebris, floor, debrisHooks } from '../engine/prims';
 import { GRADE } from '../look/post';
 import { PX, setPixel } from '../look/pixel';
 import { UI_LOOK } from '../look/uiLook';
-import { applyBiomePbrEnv } from '../look/pbr';
+import {
+  ACTOR_ROUND,
+  applyBiomePbrEnv,
+  cycleActorRoundMode,
+  getActorRoundLabel,
+  setActorRoundMode,
+  type ActorRoundMode,
+} from '../look/pbr';
 import { UiLayer } from '../ui3d/layer';
 import { fxImpact, fxFlare, fxSparks, fxRing, fxSmoke, fxGlow, fxHeal, trailSeg } from '../fx/fx';
 import { popPix } from '../v2/pix';
@@ -584,6 +591,12 @@ export class WormShow {
         {
           label: () => `核心玩法：${RULE_TEXT[this.labRule].name}`,
           run: () => this.cyclePlayRule(),
+        },
+        {
+          label: () => `模型圆润：${getActorRoundLabel(ACTOR_ROUND.mode)}`,
+          run: () => {
+            cycleActorRoundMode();
+          },
         },
         {
           label: () =>
@@ -2853,6 +2866,12 @@ export class WormShow {
       galleryYaw: (yaw: number) => {
         this.gallery.setYaw(yaw);
         return this.gallery.yaw;
+      },
+      roundMode: (m?: ActorRoundMode) => {
+        if (m === 'bevel' || m === 'plush' || m === 'sharp') {
+          return setActorRoundMode(m);
+        }
+        return cycleActorRoundMode();
       },
       startStage: (stageId = 1) => {
         const st = this.startCampaignStage(stageId);

@@ -155,6 +155,9 @@ function appendBoxesIntoVoxGeo(
   const openAttr = baseGeo.getAttribute('aOpen') as THREE.BufferAttribute | undefined;
   const sizeAttr = baseGeo.getAttribute('aSize') as THREE.BufferAttribute | undefined;
   const pbrAttr = baseGeo.getAttribute('aPbr') as THREE.BufferAttribute | undefined;
+  const bevPosAttr = baseGeo.getAttribute('aBevelPos') as THREE.BufferAttribute | undefined;
+  const smPosAttr = baseGeo.getAttribute('aSmoothPos') as THREE.BufferAttribute | undefined;
+  const smNrmAttr = baseGeo.getAttribute('aSmoothNrm') as THREE.BufferAttribute | undefined;
   const baseIdx = baseGeo.getIndex();
   if (!posAttr || !normAttr || !colAttr || !baseIdx) return;
 
@@ -178,10 +181,16 @@ function appendBoxesIntoVoxGeo(
   const newOpen = openAttr ? new Float32Array(totalVerts * 4) : null;
   const newSize = sizeAttr ? new Float32Array(totalVerts * 2) : null;
   const newPbr = pbrAttr ? new Float32Array(totalVerts * 2) : null;
+  const newBevPos = bevPosAttr ? new Float32Array(totalVerts * 3) : null;
+  const newSmPos = smPosAttr ? new Float32Array(totalVerts * 3) : null;
+  const newSmNrm = smNrmAttr ? new Float32Array(totalVerts * 3) : null;
   if (newVox && voxAttr) newVox.set(voxAttr.array as Float32Array);
   if (newOpen && openAttr) newOpen.set(openAttr.array as Float32Array);
   if (newSize && sizeAttr) newSize.set(sizeAttr.array as Float32Array);
   if (newPbr && pbrAttr) newPbr.set(pbrAttr.array as Float32Array);
+  if (newBevPos && bevPosAttr) newBevPos.set(bevPosAttr.array as Float32Array);
+  if (newSmPos && smPosAttr) newSmPos.set(smPosAttr.array as Float32Array);
+  if (newSmNrm && smNrmAttr) newSmNrm.set(smNrmAttr.array as Float32Array);
 
   const IndexArrayCtor = totalVerts > 65535 ? Uint32Array : Uint16Array;
   const newIdx = new IndexArrayCtor(baseIdx.count + extraIndices);
@@ -194,18 +203,32 @@ function appendBoxesIntoVoxGeo(
   for (const b of boxes) {
     const bp = b.attributes.position.array as Float32Array;
     const bn = b.attributes.normal.array as Float32Array;
+    const buv = b.attributes.uv ? (b.attributes.uv.array as Float32Array) : null;
     const vc = b.attributes.position.count;
+    // 计算该眼白方盒的包围盒中心与半尺寸，使其在圆胖盲盒模式下同步收圆成温润圆角白眼！
+    let cx = 0, cy = 0, cz = 0;
+    for (let i = 0; i < vc; i++) {
+      cx += bp[i * 3]; cy += bp[i * 3 + 1]; cz += bp[i * 3 + 2];
+    }
+    cx /= Math.max(1, vc); cy /= Math.max(1, vc); cz /= Math.max(1, vc);
     newPos.set(bp, vOff * 3);
     newNorm.set(bn, vOff * 3);
     for (let i = 0; i < vc; i++) {
-      const ny = bn[i * 3 + 1];
+      const px = bp[i * 3], py = bp[i * 3 + 1], pz = bp[i * 3 + 2];
+      const nx = bn[i * 3], ny = bn[i * 3 + 1], nz = bn[i * 3 + 2];
       const shade = ny < -0.5 ? 0.88 : ny > 0.5 ? 1.03 : 0.98;
       newCol[(vOff + i) * 3] = col.r * shade;
       newCol[(vOff + i) * 3 + 1] = col.g * shade;
       newCol[(vOff + i) * 3 + 2] = col.b * shade;
       if (newVox) {
-        newVox[(vOff + i) * 2] = 0.5;
-        newVox[(vOff + i) * 2 + 1] = 0.5;
+        newVox[(vOff + i) * 2] = buv ? buv[i * 2] : 0.5;
+        newVox[(vOff + i) * 2 + 1] = buv ? buv[i * 2 + 1] : 0.5;
+      }
+      if (newOpen) {
+        newOpen[(vOff + i) * 4] = 1;
+        newOpen[(vOff + i) * 4 + 1] = 1;
+        newOpen[(vOff + i) * 4 + 2] = 1;
+        newOpen[(vOff + i) * 4 + 3] = 1;
       }
       if (newSize) {
         newSize[(vOff + i) * 2] = 1;
@@ -214,6 +237,27 @@ function appendBoxesIntoVoxGeo(
       if (newPbr) {
         newPbr[(vOff + i) * 2] = rm[0];
         newPbr[(vOff + i) * 2 + 1] = rm[1];
+      }
+      if (newBevPos) {
+        newBevPos[(vOff + i) * 3] = cx + (px - cx) * 0.96;
+        newBevPos[(vOff + i) * 3 + 1] = cy + (py - cy) * 0.96;
+        newBevPos[(vOff + i) * 3 + 2] = pz + 0.003;
+      }
+      if (newSmPos) {
+        newSmPos[(vOff + i) * 3] = cx + (px - cx) * 0.95;
+        newSmPos[(vOff + i) * 3 + 1] = cy + (py - cy) * 0.95;
+        newSmPos[(vOff + i) * 3 + 2] = pz + 0.0065;
+      }
+      if (newSmNrm) {
+        const dx = px - cx, dy = py - cy, dz = (pz - cz) * 1.4;
+        const dLen = Math.max(1e-5, Math.hypot(dx, dy, dz));
+        const mx = nx * 0.68 + (dx / dLen) * 0.32;
+        const my = ny * 0.68 + (dy / dLen) * 0.32;
+        const mz = nz * 0.68 + (dz / dLen) * 0.32;
+        const mLen = Math.max(1e-5, Math.hypot(mx, my, mz));
+        newSmNrm[(vOff + i) * 3] = mx / mLen;
+        newSmNrm[(vOff + i) * 3 + 1] = my / mLen;
+        newSmNrm[(vOff + i) * 3 + 2] = mz / mLen;
       }
     }
     if (b.index) {
@@ -233,6 +277,9 @@ function appendBoxesIntoVoxGeo(
   if (newOpen) baseGeo.setAttribute('aOpen', new THREE.BufferAttribute(newOpen, 4));
   if (newSize) baseGeo.setAttribute('aSize', new THREE.BufferAttribute(newSize, 2));
   if (newPbr) baseGeo.setAttribute('aPbr', new THREE.BufferAttribute(newPbr, 2));
+  if (newBevPos) baseGeo.setAttribute('aBevelPos', new THREE.BufferAttribute(newBevPos, 3));
+  if (newSmPos) baseGeo.setAttribute('aSmoothPos', new THREE.BufferAttribute(newSmPos, 3));
+  if (newSmNrm) baseGeo.setAttribute('aSmoothNrm', new THREE.BufferAttribute(newSmNrm, 3));
   baseGeo.setIndex(new THREE.BufferAttribute(newIdx, 1));
   baseGeo.computeBoundingSphere();
 }
@@ -377,7 +424,9 @@ function addDuckovVoxHat(
       v.part('head');
     }
   } else {
-    // 战术军官体素大檐帽（黑亮漆皮前帽舌 + 金帽箍 + 宽顶军帽冠 + 金帽徽）
+    // 战术军官体素大檐帽（黑亮漆皮前帽舌 + 贴头内圈帽座 + 金帽箍 + 宽顶军帽冠 + 金帽徽）
+    v.mat(0.45, 0.12);
+    v.symBox(0, topY, zBack, innerX, topY, 1, 0x262c3a);
     v.mat(0.18, 0.38);
     v.symBox(0, topY, 2, innerX, topY, 3, 0x1a1e26);
     v.mat(0.22, 0.88);
@@ -813,7 +862,7 @@ export function buildWormRig(
   disposables.push(pupilsMergedGeo);
 
   const pupilHomeY = ey - 0.08 * s;
-  const pupilHomeZ = ez + 0.5 * s;
+  const pupilHomeZ = ez + 0.58 * s;
   const pupilL = new THREE.Group();
   pupilL.position.set(0, pupilHomeY, pupilHomeZ);
   const pupilsMesh = new THREE.Mesh(pupilsMergedGeo, getPupilMat());
@@ -838,8 +887,8 @@ export function buildWormRig(
   const browR = new THREE.Object3D();
   const browPivotL = new THREE.Object3D();
   const browPivotR = new THREE.Object3D();
-  browPivotL.position.set((-eyeSpec.spanX - 0.1) * s, ey + eyeSpec.browYOff * s, ez + 0.38 * s);
-  browPivotR.position.set((eyeSpec.spanX + 0.1) * s, ey + eyeSpec.browYOff * s, ez + 0.38 * s);
+  browPivotL.position.set((-eyeSpec.spanX - 0.1) * s, ey + eyeSpec.browYOff * s, ez + 0.46 * s);
+  browPivotR.position.set((eyeSpec.spanX + 0.1) * s, ey + eyeSpec.browYOff * s, ez + 0.46 * s);
   // 大鹅自带村霸倒八字怒眉底角，肥鸭带憨萌微挑眉
   browPivotL.rotation.z = eyeSpec.browCant;
   browPivotR.rotation.z = -eyeSpec.browCant;

@@ -34,6 +34,7 @@ import {
 } from '../../core/worm/campaign';
 import { MUTATOR_IDS, type MutatorId } from '../../core/worm/data';
 import { BIOME_NAME, MUTATOR_TEXT } from '../../core/worm/names';
+import { ACTOR_ROUND, cycleActorRoundMode, getActorRoundLabel } from '../look/pbr';
 import type { UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import {
@@ -146,6 +147,7 @@ export class WormLobby {
   private qCoins: BrawlQuad;
   private qGems: BrawlQuad;
   private qGallery: BrawlQuad;
+  private qRoundBtn: BrawlQuad;
   private qTopBack: BrawlQuad;
   private qPageTitle: BrawlQuad;
 
@@ -196,6 +198,7 @@ export class WormLobby {
   private coinPillSp = new Spring(380, 16);
   private gemPillSp = new Spring(380, 16);
   private audioSp = new Spring(340, 18);
+  private roundSp = new Spring(340, 18);
   private flyTickCount = 0;
 
   // 弹簧物理反馈
@@ -235,6 +238,7 @@ export class WormLobby {
     this.qCoins = new BrawlQuad(host, 24);
     this.qGems = new BrawlQuad(host, 24);
     this.qGallery = new BrawlQuad(host, 24);
+    this.qRoundBtn = new BrawlQuad(host, 25);
     this.qTopBack = new BrawlQuad(host, 26);
     this.qPageTitle = new BrawlQuad(host, 25);
 
@@ -292,6 +296,7 @@ export class WormLobby {
       this.qCoins,
       this.qGems,
       this.qGallery,
+      this.qRoundBtn,
       this.qTopBack,
       this.qPageTitle,
       ...this.qSides,
@@ -403,6 +408,13 @@ export class WormLobby {
     if (this.qAudioBtn.hit(x, y, 6)) {
       this.audioSp.kick(14);
       this.actions.onToggleAudio?.();
+      return true;
+    }
+
+    if ((this.mode === 'home' || this.mode === 'brawlers') && this.qRoundBtn.hit(x, y, 6)) {
+      this.roundSp.kick(14);
+      cycleActorRoundMode();
+      this.actions.onHeroEmote?.();
       return true;
     }
 
@@ -721,6 +733,46 @@ export class WormLobby {
     this.flyFx.draw(this.vp, dt);
   }
 
+  private drawRoundModePill(dx: number, dy: number, ax: number, ay: number, dt: number): void {
+    const rPress = this.roundSp.step(0, dt);
+    const mode = ACTOR_ROUND.mode;
+    const label = `质感: ${getActorRoundLabel(mode)}`;
+    const topCol = mode === 'bevel' ? BS_GREEN_TOP : mode === 'plush' ? BS_PURPLE_TOP : BS_SKY_TOP;
+    const botCol = mode === 'bevel' ? BS_GREEN_BOT : mode === 'plush' ? BS_PURPLE_BOT : BS_SKY_BOT;
+    const lipCol = mode === 'bevel' ? BS_GREEN_LIP : mode === 'plush' ? BS_PURPLE_LIP : BS_SKY_LIP;
+    this.qRoundBtn.place(
+      this.L,
+      this.vp,
+      dx,
+      dy,
+      236,
+      56,
+      ax,
+      ay,
+      `rndPill|${mode}`,
+      ctx => {
+        drawSkewPanel(ctx, 8, 5, 220, 44, {
+          skew: -0.16,
+          topCol,
+          botCol,
+          lipCol,
+          lipH: 5,
+          borderW: 4.0,
+          radius: 9,
+          chisel: false,
+        });
+        drawBrawlText(ctx, label, 106, 27, {
+          size: 20,
+          color: '#ffffff',
+          strokeW: 5.5,
+          maxWidth: 168,
+        });
+        drawVectorChevron(ctx, 204, 27, 15, 'right', '#ffe94a');
+      },
+      { scale: 1 - rPress * 0.05 },
+    );
+  }
+
   /** 子页面明亮街机晴空海蓝底板（100% 不压暗雾抬黑，既隔绝 3D 广场穿帮又保持阳光通透！） */
   private drawSubBackdropScrim(topHex = '#2282f5', botHex = '#0e44ab'): void {
     this.qSubScrim.place(
@@ -864,8 +916,9 @@ export class WormLobby {
       { hitRect: [16, 14, 644, 144] },
     );
 
-    // 2. 右上角：静音快捷钮 + 金币胶囊 + 宝石胶囊 + 图鉴钮（右侧严格留空 x>1255 微信胶囊安全区）
+    // 2. 右上角：静音快捷钮 + 金币胶囊 + 宝石胶囊 + 图鉴钮 + 模型圆润度秒切胶囊（右侧严格留空 x>1255 微信胶囊安全区）
     this.drawTopCurrenciesA1(save, true, 800, 28, 1, 0, dt);
+    this.drawRoundModePill(1184, 96, 1, 0, dt);
 
     // 3. 左侧三枚电光紫四切面大按钮（严格区分真可升级 vs 仅可金币招募！）
     const unlockedCount = HERO_IDS.filter(id => save.heroes[id]?.unlocked).length;
@@ -1480,10 +1533,11 @@ export class WormLobby {
     const canAct = canUpgradeHero(save, hid);
     const pal = RARITY_PALETTE[sp.rarity] ?? RARITY_PALETTE.starter;
 
-    // 左上角高精 3D 肥鸭头盔《嘎嘎乱炸!》主视觉 Logo 镇场！
+    // 左上角高精 3D 肥鸭头盔《嘎嘎乱炸!》主视觉 Logo 镇场 + 模型圆润秒切对比胶囊！
     this.qBrandLogo.place(L, vp, 24, 4, 286, 126, 0, 0, 'logoB1', ctx => {
       drawBrawlFx(ctx, 'logo_gaga', 143, 63, 276, 124);
     });
+    this.drawRoundModePill(318, 36, 0, 0, dt);
 
     // 左列：不裁切的硬朗金翼觉醒横幅 + 稀有度定位签
     this.qBrLeftTop.place(L, vp, 68, 126, 468, 146, 0, 0, `brLTv4|${hid}|${evo}`, ctx => {

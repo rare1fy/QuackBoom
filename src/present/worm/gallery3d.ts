@@ -3,10 +3,21 @@
 import * as THREE from 'three';
 import type { BirdKind, SpeciesId, WeaponId } from '../../core/worm/data';
 import { scene, V3 } from '../engine/world';
-import { getSharedPbrMat } from '../look/pbr';
+import {
+  ACTOR_ROUND,
+  cycleActorRoundMode,
+  getActorRoundLabel,
+  getSharedPbrMat,
+} from '../look/pbr';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import {
+  BS_GREEN_BOT,
+  BS_GREEN_LIP,
+  BS_GREEN_TOP,
+  BS_PURPLE_BOT,
+  BS_PURPLE_LIP,
+  BS_PURPLE_TOP,
   BS_SKY_BOT,
   BS_SKY_LIP,
   BS_SKY_TOP,
@@ -206,9 +217,11 @@ export class WormGallery {
 
   private qHeader: BrawlQuad;
   private qBack: BrawlQuad;
+  private qRound: BrawlQuad;
   private qView: BrawlQuad;
   private qNameTags: BrawlQuad[] = [];
   private backSp = new Spring(300, 18);
+  private roundSp = new Spring(300, 18);
   private viewSp = new Spring(300, 18);
 
   private W = 1280;
@@ -230,6 +243,7 @@ export class WormGallery {
     this.buildWorldStage();
     this.qHeader = new BrawlQuad(L.text.scene, 24);
     this.qBack = new BrawlQuad(L.text.scene, 25);
+    this.qRound = new BrawlQuad(L.text.scene, 25);
     this.qView = new BrawlQuad(L.text.scene, 25);
     this.qNameTags = LINEUP_SPECS.map(() => new BrawlQuad(L.text.scene, 23));
 
@@ -331,6 +345,7 @@ export class WormGallery {
     this.worldRoot.visible = false;
     this.qHeader.hide();
     this.qBack.hide();
+    this.qRound.hide();
     this.qView.hide();
     this.hideAllText();
   }
@@ -358,6 +373,7 @@ export class WormGallery {
   hideAllText(): void {
     this.qHeader?.hide();
     this.qBack?.hide();
+    this.qRound?.hide();
     this.qView?.hide();
     for (const q of this.qNameTags) q.hide();
   }
@@ -394,6 +410,11 @@ export class WormGallery {
       if (this.qBack.hit(x, y, 6)) {
         this.backSp.kick(14);
         this.onClose();
+        return true;
+      }
+      if (this.qRound.hit(x, y, 6)) {
+        this.roundSp.kick(14);
+        cycleActorRoundMode();
         return true;
       }
       if (this.qView.hit(x, y, 6)) {
@@ -508,7 +529,7 @@ export class WormGallery {
     const bPress = this.backSp.step(0, dt);
     this.qBack.update(
       L,
-      Math.round(this.W * 0.36),
+      Math.round(this.W * 0.24),
       botY,
       Math.round(188 * k),
       Math.round(58 * k),
@@ -528,10 +549,35 @@ export class WormGallery {
       { scale: 1 - bPress * 0.05 },
     );
 
+    const rPress = this.roundSp.step(0, dt);
+    const rMode = ACTOR_ROUND.mode;
+    const rLabel = `模型质感：${getActorRoundLabel(rMode)}`;
+    this.qRound.update(
+      L,
+      Math.round(this.W * 0.50),
+      botY,
+      Math.round(268 * k),
+      Math.round(58 * k),
+      `galRound|${rMode}`,
+      (ctx, w, h) => {
+        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
+          topCol: rMode === 'bevel' ? BS_GREEN_TOP : rMode === 'plush' ? BS_PURPLE_TOP : BS_SKY_TOP,
+          botCol: rMode === 'bevel' ? BS_GREEN_BOT : rMode === 'plush' ? BS_PURPLE_BOT : BS_SKY_BOT,
+          lipCol: rMode === 'bevel' ? BS_GREEN_LIP : rMode === 'plush' ? BS_PURPLE_LIP : BS_SKY_LIP,
+          lipH: 5 * k,
+          borderW: 3.4 * k,
+          radius: 9 * k,
+        });
+        drawBrawlText(ctx, rLabel, w * 0.47, h * 0.45, { size: Math.round(18 * k) });
+        drawVectorChevron(ctx, w - 24 * k, h * 0.45, 16 * k, 'right', '#ffe94a');
+      },
+      { scale: 1 - rPress * 0.05 },
+    );
+
     const vPress = this.viewSp.step(0, dt);
     this.qView.update(
       L,
-      Math.round(this.W * 0.62),
+      Math.round(this.W * 0.76),
       botY,
       Math.round(272 * k),
       Math.round(58 * k),
@@ -557,6 +603,7 @@ export class WormGallery {
     for (const it of this.items) it.rig.dispose();
     this.qHeader.dispose();
     this.qBack.dispose();
+    this.qRound.dispose();
     this.qView.dispose();
     for (const q of this.qNameTags) q.dispose();
     this.worldRoot.removeFromParent();

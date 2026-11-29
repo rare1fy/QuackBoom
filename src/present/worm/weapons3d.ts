@@ -20,12 +20,12 @@ let sharedGlowMat: THREE.Material | null = null;
 function getSolidMat(ui: boolean): THREE.Material {
   if (ui) {
     if (!uiSolidMat) {
-      uiSolidMat = getSharedPbrMat({ envMapIntensity: 1.15, rimStrength: 0.16 });
+      uiSolidMat = getSharedPbrMat({ envMapIntensity: 1.15, rimStrength: 0.16, boxUvBevel: true });
     }
     return uiSolidMat;
   }
   if (!worldSolidMat) {
-    worldSolidMat = getSharedPbrMat({ envMapIntensity: 1.22, rimStrength: 0.24 });
+    worldSolidMat = getSharedPbrMat({ envMapIntensity: 1.22, rimStrength: 0.24, boxUvBevel: true });
   }
   return worldSolidMat;
 }
@@ -104,6 +104,11 @@ function compileParts(parts: Part[], norm: { centerAndNormalize: boolean; tiltZ?
 
   for (const [x, y, z, w, h, d, hex, isGlow] of parts) {
     const g = UNIT_BOX.index ? UNIT_BOX.toNonIndexed() : UNIT_BOX.clone();
+    // 在缩放与平移前提取标准单位盒局部坐标 [-1..1]^3，供 PBR 着色器计算任意朝向方盒的精准圆角倒角法线！
+    const rawUnitArr = g.attributes.position.array as Float32Array;
+    const unitBox = new Float32Array(rawUnitArr.length);
+    for (let k = 0; k < rawUnitArr.length; k++) unitBox[k] = rawUnitArr[k] * 2;
+    g.setAttribute('aUnitBox', new THREE.BufferAttribute(unitBox, 3));
     g.scale(w * scale, h * scale, d * scale);
     g.translate((x - cx) * scale, (y - cy) * scale, (z - cz) * scale);
     if (rotM) g.applyMatrix4(rotM);

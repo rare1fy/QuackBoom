@@ -168,6 +168,31 @@ export function applyBiomePbrEnv(worldScene: THREE.Scene, biome: BiomeId, uiScen
   }
 }
 
+// ================================================================ 角色与武器双模 GPU 圆润化全局状态（0=原版硬棱 | 1=圆角潮玩积木 | 2=圆胖盲盒公仔）
+
+export type ActorRoundMode = 'bevel' | 'plush' | 'sharp';
+
+export const ACTOR_ROUND = {
+  mode: 'bevel' as ActorRoundMode,
+  uMode: { value: 1.0 },
+};
+
+export function setActorRoundMode(mode: ActorRoundMode): ActorRoundMode {
+  ACTOR_ROUND.mode = mode;
+  ACTOR_ROUND.uMode.value = mode === 'sharp' ? 0.0 : mode === 'bevel' ? 1.0 : 2.0;
+  return mode;
+}
+
+export function cycleActorRoundMode(): ActorRoundMode {
+  const next: ActorRoundMode =
+    ACTOR_ROUND.mode === 'bevel' ? 'plush' : ACTOR_ROUND.mode === 'plush' ? 'sharp' : 'bevel';
+  return setActorRoundMode(next);
+}
+
+export function getActorRoundLabel(mode: ActorRoundMode = ACTOR_ROUND.mode): string {
+  return mode === 'bevel' ? '圆角潮玩' : mode === 'plush' ? '圆胖盲盒' : '原版体素';
+}
+
 // ================================================================ 逐顶点 PBR 材质属性（aPbr = [roughness, metalness]）
 
 export interface PbrVertexMatOpts {
@@ -177,13 +202,14 @@ export interface PbrVertexMatOpts {
   rimColor?: number;
   defaultRoughness?: number;
   defaultMetalness?: number;
+  boxUvBevel?: boolean;
 }
 
 const sharedPbrCache = new Map<string, THREE.MeshStandardMaterial>();
 
 /**
  * 获取支持顶点色 + 逐顶点 `aPbr(roughness, metalness)` 属性的共享 PBR 材质。
- * 若几何体未绑定 `aPbr`，自动平滑回退至 `(defaultRoughness, defaultMetalness)`，绝不报错。
+ * 若开启 `boxUvBevel`，自动利用 `aUnitBox` 对武器块体做丝滑圆角法线倒角。
  */
 export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandardMaterial {
   const flat = !!opts.flatShading;
@@ -192,7 +218,8 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
   const rimHex = opts.rimColor ?? 0xd8eeff;
   const defR = opts.defaultRoughness ?? 0.58;
   const defM = opts.defaultMetalness ?? 0.06;
-  const key = `${flat ? 1 : 0}|${envI.toFixed(2)}|${rimS.toFixed(2)}|${rimHex}|${defR.toFixed(2)}|${defM.toFixed(2)}`;
+  const boxBev = !!opts.boxUvBevel;
+  const key = `${flat ? 1 : 0}|${envI.toFixed(2)}|${rimS.toFixed(2)}|${rimHex}|${defR.toFixed(2)}|${defM.toFixed(2)}|${boxBev ? 1 : 0}`;
   const hit = sharedPbrCache.get(key);
   if (hit) return hit;
 
@@ -209,32 +236,55 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
   mat.onBeforeCompile = sh => {
     sh.uniforms.uRimCol = { value: rimCol };
     sh.uniforms.uRimS = { value: rimS };
+    sh.uniforms.uRoundMode = ACTOR_ROUND.uMode;
     sh.vertexShader =
+      (boxBev ? 'attribute vec3 aUnitBox;\nvarying vec3 vUnitBox;\nvarying mat3 vNrmMat;\n' : '') +
       'attribute vec2 aPbr;\nvarying vec2 vPbr;\n' +
-      sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vPbr = aPbr;');
-    sh.fragmentShader =
-      'varying vec2 vPbr;\nuniform vec3 uRimCol;\nuniform float uRimS;\n' +
-      sh.fragmentShader
-        .replace(
-          '#include <roughnessmap_fragment>',
-          `#include <roughnessmap_fragment>
-          vec2 pbrRM = (vPbr.x + vPbr.y < 0.001) ? vec2(${defR.toFixed(3)}, ${defM.toFixed(3)}) : vPbr;
-          roughnessFactor = clamp(pbrRM.x, 0.05, 1.0);`
-        )
-        .replace(
-          '#include <metalnessmap_fragment>',
-          `#include <metalnessmap_fragment>
-          vec2 pbrRM2 = (vPbr.x + vPbr.y < 0.001) ? vec2(${defR.toFixed(3)}, ${defM.toFixed(3)}) : vPbr;
-          metalnessFactor = clamp(pbrRM2.y, 0.0, 1.0);`
-        )
-        .replace(
-          '#include <opaque_fragment>',
-          `{
-            float fres = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.0);
-            outgoingLight += uRimCol * fres * uRimS * (0.4 + 0.6 * diffuseColor.rgb);
+      sh.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n vPbr = aPbr;' +
+          (boxBev ? '\n vUnitBox = aUnitBox;\n vNrmMat = normalMatrix;' : ''),
+      );
+    let frag =
+      (boxBev ? 'varying vec3 vUnitBox;\nvarying mat3 vNrmMat;\n' : '') +
+      'varying vec2 vPbr;\nuniform vec3 uRimCol;\nuniform float uRimS;\nuniform float uRoundMode;\n' +
+      sh.fragmentShader;
+    if (boxBev) {
+      frag = frag.replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (uRoundMode > 0.5 && length(vUnitBox) > 0.1) {
+          float bw = uRoundMode > 1.5 ? 0.42 : 0.28;
+          vec3 edgeD = max(abs(vUnitBox) - (1.0 - bw), vec3(0.0)) / bw;
+          vec3 sgn = sign(vUnitBox) * sin(clamp(edgeD, 0.0, 1.0) * 1.5707963);
+          if (length(sgn) > 0.01) {
+            vec3 roundViewN = normalize(vNrmMat * normalize(sgn + 1e-5));
+            normal = normalize(mix(normal, roundViewN, uRoundMode > 1.5 ? 0.85 : 0.72));
           }
-          #include <opaque_fragment>`
-        );
+        }`,
+      );
+    }
+    sh.fragmentShader = frag
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        vec2 pbrRM = (vPbr.x + vPbr.y < 0.001) ? vec2(${defR.toFixed(3)}, ${defM.toFixed(3)}) : vPbr;
+        roughnessFactor = clamp(pbrRM.x, 0.05, 1.0);`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+        vec2 pbrRM2 = (vPbr.x + vPbr.y < 0.001) ? vec2(${defR.toFixed(3)}, ${defM.toFixed(3)}) : vPbr;
+        metalnessFactor = clamp(pbrRM2.y, 0.0, 1.0);`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
+          float fres = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.0);
+          outgoingLight += uRimCol * fres * uRimS * (0.4 + 0.6 * diffuseColor.rgb);
+        }
+        #include <opaque_fragment>`,
+      );
   };
   mat.customProgramCacheKey = () => `worm_pbr_vc_${key}`;
   mat.userData.shared = true;
@@ -266,48 +316,110 @@ export function createActorPbrMat(isUi = false): ActorPbrMaterial {
   mat.onBeforeCompile = sh => {
     sh.uniforms.uRoast = roastUniform;
     sh.uniforms.uRimCol = { value: rimCol };
+    sh.uniforms.uRoundMode = ACTOR_ROUND.uMode;
     sh.vertexShader =
-      'attribute vec2 aPbr;\nattribute vec2 aVox;\nattribute vec2 aSize;\nattribute vec4 aOpen;\nvarying vec2 vPbr;\nvarying vec2 vVox;\nvarying vec2 vSize;\nvarying vec4 vOpen;\n' +
-      sh.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\n vPbr = aPbr;\n vVox = aVox;\n vSize = aSize;\n vOpen = aOpen;'
-      );
+      'attribute vec2 aPbr;\nattribute vec2 aVox;\nattribute vec2 aSize;\nattribute vec4 aOpen;\nattribute vec3 aBevelPos;\nattribute vec3 aSmoothPos;\nattribute vec3 aSmoothNrm;\nuniform float uRoundMode;\nvarying vec2 vPbr;\nvarying vec2 vVox;\nvarying vec2 vSize;\nvarying vec4 vOpen;\nvarying vec3 vViewT1;\nvarying vec3 vViewT2;\n' +
+      sh.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+          vec3 rawFaceN = objectNormal;
+          vec3 objT1 = abs(rawFaceN.x) > 0.5 ? vec3(0.0, 1.0, 0.0) : (abs(rawFaceN.y) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0));
+          vec3 objT2 = abs(rawFaceN.x) > 0.5 ? vec3(0.0, 0.0, 1.0) : (abs(rawFaceN.y) > 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0));
+          vViewT1 = normalize(normalMatrix * objT1);
+          vViewT2 = normalize(normalMatrix * objT2);
+          if (uRoundMode > 1.5 && length(aSmoothNrm) > 0.1) {
+            objectNormal = normalize(aSmoothNrm);
+          }`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          if (uRoundMode > 1.5 && length(aSmoothNrm) > 0.1) {
+            transformed = aSmoothPos;
+          } else if (uRoundMode > 0.5 && length(aSmoothNrm) > 0.1) {
+            transformed = aBevelPos;
+          }
+          vPbr = aPbr;
+          vVox = aVox;
+          vSize = aSize;
+          vOpen = aOpen;`,
+        );
     sh.fragmentShader =
-      'varying vec2 vPbr;\nvarying vec2 vVox;\nvarying vec2 vSize;\nvarying vec4 vOpen;\nuniform float uRoast;\nuniform vec3 uRimCol;\n' +
+      'varying vec2 vPbr;\nvarying vec2 vVox;\nvarying vec2 vSize;\nvarying vec4 vOpen;\nvarying vec3 vViewT1;\nvarying vec3 vViewT2;\nuniform float uRoast;\nuniform vec3 uRimCol;\nuniform float uRoundMode;\n' +
       sh.fragmentShader
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-          if (vSize.x > 0.01) {
+          float voxTx = 0.0;
+          float voxTy = 0.0;
+          float voxBevMask = 0.0;
+          if (uRoundMode > 0.5 && vSize.x > 0.01) {
+            float bevW = uRoundMode > 1.5 ? 0.24 : 0.45;
+            if (vOpen.x > 0.5 && vVox.x < bevW) {
+              voxTx = -sin(((bevW - vVox.x) / bevW) * 1.5707963);
+            } else if (vOpen.y > 0.5 && (vSize.x - vVox.x) < bevW) {
+              voxTx = sin(((bevW - (vSize.x - vVox.x)) / bevW) * 1.5707963);
+            }
+            if (vOpen.z > 0.5 && vVox.y < bevW) {
+              voxTy = -sin(((bevW - vVox.y) / bevW) * 1.5707963);
+            } else if (vOpen.w > 0.5 && (vSize.y - vVox.y) < bevW) {
+              voxTy = sin(((bevW - (vSize.y - vVox.y)) / bevW) * 1.5707963);
+            }
+            voxBevMask = clamp(length(vec2(voxTx, voxTy)), 0.0, 1.0);
+          }
+          if (uRoundMode > 1.5) {
+            // 方案二【圆胖盲盒】：柔化体素阶梯暗角 AO，呈现奶油搪胶温润通透感
+            diffuseColor.rgb = mix(diffuseColor.rgb, pow(max(diffuseColor.rgb, vec3(0.001)), vec3(0.84)), 0.52);
+          } else if (vSize.x > 0.01) {
             float dEdge = 1.0;
             if (vOpen.x > 0.5) dEdge = min(dEdge, vVox.x);
             if (vOpen.y > 0.5) dEdge = min(dEdge, vSize.x - vVox.x);
             if (vOpen.z > 0.5) dEdge = min(dEdge, vVox.y);
             if (vOpen.w > 0.5) dEdge = min(dEdge, vSize.y - vVox.y);
-            float bev = 1.0 + 0.16 * (1.0 - smoothstep(0.03, 0.11, dEdge));
+            float bevMul = uRoundMode > 0.5 ? 0.11 : 0.16;
+            float bev = 1.0 + bevMul * (1.0 - smoothstep(0.03, 0.22, dEdge));
             diffuseColor.rgb *= bev;
-          }`
+          }`,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          if (uRoundMode > 0.5 && (abs(voxTx) + abs(voxTy) > 0.001)) {
+            float tiltStrength = uRoundMode > 1.5 ? 0.28 : 1.08;
+            normal = normalize(normal + tiltStrength * (voxTx * normalize(vViewT1) + voxTy * normalize(vViewT2)));
+          }`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
           vec2 pm = (vPbr.x + vPbr.y < 0.001) ? vec2(0.62, 0.03) : vPbr;
-          float rGlaze = mix(pm.x, min(pm.x, 0.22), clamp(uRoast, 0.0, 1.0) * 0.85);
-          roughnessFactor = clamp(rGlaze, 0.05, 1.0);`
+          float baseR = uRoundMode > 1.5 ? mix(pm.x, 0.42, 0.36) : (uRoundMode > 0.5 ? mix(pm.x, 0.24, voxBevMask * 0.58) : pm.x);
+          float rGlaze = mix(baseR, min(baseR, 0.22), clamp(uRoast, 0.0, 1.0) * 0.85);
+          roughnessFactor = clamp(rGlaze, 0.05, 1.0);`,
         )
         .replace(
           '#include <metalnessmap_fragment>',
           `#include <metalnessmap_fragment>
           vec2 pm2 = (vPbr.x + vPbr.y < 0.001) ? vec2(0.62, 0.03) : vPbr;
-          metalnessFactor = clamp(pm2.y, 0.0, 1.0);`
+          metalnessFactor = clamp(pm2.y, 0.0, 1.0);`,
         )
         .replace(
           '#include <opaque_fragment>',
           `{
-            float fres = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 2.8);
-            outgoingLight += uRimCol * fres * ${isUi ? '0.12' : '0.18'} * (0.45 + 0.55 * diffuseColor.rgb);
+            vec3 vDir = normalize(vViewPosition);
+            float nDotV = clamp(dot(normalize(normal), vDir), 0.0, 1.0);
+            float fres = pow(1.0 - nDotV, uRoundMode > 0.5 ? 2.3 : 2.8);
+            // 圆润模式下注入柔和次表面搪胶包裹漫射（Subsurface Vinyl Wrap），消除背光面死硬折线
+            if (uRoundMode > 0.5) {
+              vec3 softLightDir = normalize(vec3(0.35, 0.78, 0.52));
+              float wrap = clamp((dot(normalize(normal), softLightDir) + 0.55) / 1.55, 0.0, 1.0);
+              float wrapBoost = uRoundMode > 1.5 ? 0.15 : 0.10;
+              outgoingLight += diffuseColor.rgb * wrap * wrapBoost;
+            }
+            outgoingLight += uRimCol * fres * ${isUi ? '0.14' : '0.21'} * (0.45 + 0.55 * diffuseColor.rgb);
           }
-          #include <opaque_fragment>`
+          #include <opaque_fragment>`,
         );
   };
   mat.customProgramCacheKey = () => `worm_actor_vox_pbr_${isUi ? 'ui' : 'w'}`;

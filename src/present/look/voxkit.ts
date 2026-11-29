@@ -138,11 +138,124 @@ export class VoxChar {
     for (const [name, b] of this.bonesAbs) if (b.parent) bones[b.parent].add(bones[name]);
     const occ = (x: number, y: number, z: number) => this.cells.has(key(x, y, z));
     const jit = o.jitter ?? 0.05, col = new THREE.Color();
+
+    // ---------------------------------------------------------------- 全雕像静息态外表面焊接图：计算【圆角潮玩微倒角 aBevelPos】与【圆胖盲盒保体积平滑 aSmoothPos / aSmoothNrm】
+    const cKey = (ix: number, iy: number, iz: number) => ((ix + 512) * 1024 + (iy + 512)) * 1024 + (iz + 512);
+    interface ExtCorner {
+      x0: number; y0: number; z0: number;
+      x: number; y: number; z: number;
+      nx: number; ny: number; nz: number;
+      nbs: Set<number>;
+    }
+    const extNodes = new Map<number, ExtCorner>();
+    const extQuads: Array<[number, number, number, number]> = [];
+    let minCellY = 1e9;
+    for (const v of this.cells.values()) {
+      if (v.y < minCellY) minCellY = v.y;
+    }
+    const getExtNode = (ix: number, iy: number, iz: number): number => {
+      const k = cKey(ix, iy, iz);
+      let nd = extNodes.get(k);
+      if (!nd) {
+        nd = { x0: ix, y0: iy, z0: iz, x: ix, y: iy, z: iz, nx: 0, ny: 0, nz: 0, nbs: new Set() };
+        extNodes.set(k, nd);
+      }
+      return k;
+    };
+    for (const v of this.cells.values()) {
+      for (let d = 0; d < 6; d++) {
+        const [dx, dy, dz] = DIRS[d];
+        if (occ(v.x + dx, v.y + dy, v.z + dz)) continue; // 仅采集真正暴露在空气中的雕像外表面（跨骨骼如鹅颈/鹅头无缝连通不缩腰！）
+        const [t1, t2] = TAN[d];
+        const pos = dx + dy + dz > 0;
+        const cx = v.x + 0.5 + dx * 0.5, cy = v.y + 0.5 + dy * 0.5, cz = v.z + 0.5 + dz * 0.5;
+        const qk: number[] = [];
+        for (const [s1, s2] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+          const ix = Math.round(cx + (t1[0] * s1 + t2[0] * s2) * 0.5);
+          const iy = Math.round(cy + (t1[1] * s1 + t2[1] * s2) * 0.5);
+          const iz = Math.round(cz + (t1[2] * s1 + t2[2] * s2) * 0.5);
+          const nk = getExtNode(ix, iy, iz);
+          const nd = extNodes.get(nk)!;
+          nd.nx += dx; nd.ny += dy; nd.nz += dz;
+          qk.push(nk);
+        }
+        const ordered: [number, number, number, number] = pos
+          ? [qk[0], qk[1], qk[2], qk[3]]
+          : [qk[0], qk[3], qk[2], qk[1]];
+        extQuads.push(ordered);
+        for (let i = 0; i < 4; i++) {
+          const a = ordered[i], b = ordered[(i + 1) % 4];
+          extNodes.get(a)!.nbs.add(b);
+          extNodes.get(b)!.nbs.add(a);
+        }
+      }
+    }
+
+    // 6 轮保体积 Taubin λ/μ 平滑（λ=+0.48 收圆直角，μ=-0.50 微鼓平面防萎缩；脚底贴地锁止、眼框前向限幅防穿模）
+    const tmpPos = new Map<number, [number, number, number]>();
+    const taubinStep = (weight: number) => {
+      for (const [k, nd] of extNodes) {
+        if (nd.nbs.size === 0) {
+          tmpPos.set(k, [nd.x, nd.y, nd.z]);
+          continue;
+        }
+        let ax = 0, ay = 0, az = 0;
+        for (const nbk of nd.nbs) {
+          const nb = extNodes.get(nbk)!;
+          ax += nb.x; ay += nb.y; az += nb.z;
+        }
+        const inv = 1 / nd.nbs.size;
+        let nx = nd.x + weight * (ax * inv - nd.x);
+        let ny = nd.y + weight * (ay * inv - nd.y);
+        let nz = nd.z + weight * (az * inv - nd.z);
+        // 限幅保护 1 格厚薄嘴/翅膀饱满度，并锁止脚掌底面与正脸前鼓上限
+        nx = Math.max(nd.x0 - 0.34, Math.min(nd.x0 + 0.34, nx));
+        ny = nd.y0 <= minCellY ? nd.y0 : Math.max(nd.y0 - 0.34, Math.min(nd.y0 + 0.34, ny));
+        nz = Math.max(nd.z0 - 0.34, Math.min(nd.z0 + 0.04, nz));
+        tmpPos.set(k, [nx, ny, nz]);
+      }
+      for (const [k, [nx, ny, nz]] of tmpPos) {
+        const nd = extNodes.get(k)!;
+        nd.x = nx; nd.y = ny; nd.z = nz;
+      }
+    };
+    for (let iter = 0; iter < 6; iter++) {
+      taubinStep(0.48);
+      taubinStep(-0.50);
+    }
+
+    // 计算平滑后外表面的连续面积加权顶点法线（供方案二【圆胖盲盒】使用）
+    const smoothNormals = new Map<number, [number, number, number]>();
+    for (const k of extNodes.keys()) smoothNormals.set(k, [0, 0, 0]);
+    for (const [q0, q1, q2, q3] of extQuads) {
+      const p0 = extNodes.get(q0)!, p1 = extNodes.get(q1)!, p2 = extNodes.get(q2)!, p3 = extNodes.get(q3)!;
+      for (const [a, b, c] of [[p0, p1, p2], [p0, p2, p3]] as const) {
+        const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+        const vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+        const cxN = uy * vz - uz * vy;
+        const cyN = uz * vx - ux * vz;
+        const czN = ux * vy - uy * vx;
+        for (const qk of [q0, q1, q2, q3]) {
+          const acc = smoothNormals.get(qk)!;
+          acc[0] += cxN; acc[1] += cyN; acc[2] += czN;
+        }
+      }
+    }
+    for (const [k, acc] of smoothNormals) {
+      const len = Math.hypot(acc[0], acc[1], acc[2]);
+      if (len > 1e-5) { acc[0] /= len; acc[1] /= len; acc[2] /= len; }
+      else {
+        const nd = extNodes.get(k)!;
+        const nLen = Math.max(1e-5, Math.hypot(nd.nx, nd.ny, nd.nz));
+        acc[0] = nd.nx / nLen; acc[1] = nd.ny / nLen; acc[2] = nd.nz / nLen;
+      }
+    }
+
     const byPart = new Map<string, { solid: number[][]; glow: number[][] }>();
     const hash = (x: number, y: number, z: number) => { let h = (x * 374761393 + y * 668265263 + z * 1274126177) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
     for (const v of this.cells.values()) {
-      if (!byPart.has(v.part)) byPart.set(v.part, { solid: [[], [], [], [], [], [], [], []], glow: [[], [], [], [], [], [], [], []] });
-      const tgt = v.g > 0 ? byPart.get(v.part)!.glow : byPart.get(v.part)!.solid, [P, N, C, U, I, E, S, M] = tgt;
+      if (!byPart.has(v.part)) byPart.set(v.part, { solid: [[], [], [], [], [], [], [], [], [], [], []], glow: [[], [], [], [], [], [], [], [], [], [], []] });
+      const tgt = v.g > 0 ? byPart.get(v.part)!.glow : byPart.get(v.part)!.solid, [P, N, C, U, I, E, S, M, BP, SP, SN] = tgt;
       col.set(v.c); const sh = v.g > 0 ? 1 : 1 + (hash(v.x, v.y, v.z) - 0.5) * 2 * jit;
       const rm0 = v.rm ? v.rm[0] : 0.62, rm1 = v.rm ? v.rm[1] : 0.03;
       const bp = this.bonesAbs.get(v.part)!.p;
@@ -156,8 +269,41 @@ export class VoxChar {
         const open = (tx: number, ty: number, tz: number) => (occ(v.x + tx, v.y + ty, v.z + tz) ? 0 : 1);
         const eo = [open(-t1[0], -t1[1], -t1[2]), open(t1[0], t1[1], t1[2]), open(-t2[0], -t2[1], -t2[2]), open(t2[0], t2[1], t2[2])];
         for (const [s1, s2] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-          P.push((cx + (t1[0] * s1 + t2[0] * s2) * 0.5 - bp.x) * s, (cy + (t1[1] * s1 + t2[1] * s2) * 0.5 - bp.y) * s, (cz + (t1[2] * s1 + t2[2] * s2) * 0.5 - bp.z) * s);
+          const gx = cx + (t1[0] * s1 + t2[0] * s2) * 0.5;
+          const gy = cy + (t1[1] * s1 + t2[1] * s2) * 0.5;
+          const gz = cz + (t1[2] * s1 + t2[2] * s2) * 0.5;
+          const px = (gx - bp.x) * s, py = (gy - bp.y) * s, pz = (gz - bp.z) * s;
+          P.push(px, py, pz);
           N.push(dx, dy, dz); U.push(s1 > 0 ? 1 : 0, s2 > 0 ? 1 : 0); E.push(...eo); S.push(1, 1); M.push(rm0, rm1);
+
+          const nk = cKey(Math.round(gx), Math.round(gy), Math.round(gz));
+          const extNd = extNodes.get(nk);
+          if (extNd) {
+            // 精确统计角点周围 2×2×2 八邻格实心数：1=三面外凸尖角，2~3=两面外凸棱线，>=4=平面或内凹折缝
+            const ix0 = Math.round(gx), iy0 = Math.round(gy), iz0 = Math.round(gz);
+            let occ8 = 0;
+            for (let ox = -1; ox <= 0; ox++) {
+              for (let oy = -1; oy <= 0; oy++) {
+                for (let oz = -1; oz <= 0; oz++) {
+                  if (occ(ix0 + ox, iy0 + oy, iz0 + oz)) occ8++;
+                }
+              }
+            }
+            const nLen = Math.max(1e-5, Math.hypot(extNd.nx, extNd.ny, extNd.nz));
+            const tuck = occ8 === 1 ? 0.20 : (occ8 === 2 || occ8 === 3) ? 0.135 : 0;
+            const bx = gx - (extNd.nx / nLen) * tuck;
+            const by = extNd.y0 <= minCellY ? gy : gy - (extNd.ny / nLen) * tuck;
+            const bz = tuck > 0 ? Math.max(gz - 0.18, gz - (extNd.nz / nLen) * tuck) : gz;
+            BP.push((bx - bp.x) * s, (by - bp.y) * s, (bz - bp.z) * s);
+            SP.push((extNd.x - bp.x) * s, (extNd.y - bp.y) * s, (extNd.z - bp.z) * s);
+            const sn = smoothNormals.get(nk)!;
+            SN.push(sn[0], sn[1], sn[2]);
+          } else {
+            BP.push(px, py, pz);
+            SP.push(px, py, pz);
+            SN.push(dx, dy, dz);
+          }
+
           // corner AO from the three cells in front of the face around this corner
           const ox = v.x + dx, oy = v.y + dy, oz = v.z + dz;
           const a1 = occ(ox + t1[0] * s1, oy + t1[1] * s1, oz + t1[2] * s1) ? 1 : 0, a2 = occ(ox + t2[0] * s2, oy + t2[1] * s2, oz + t2[2] * s2) ? 1 : 0;
@@ -174,10 +320,14 @@ export class VoxChar {
     const solidMat = voxToon({ rim: o.rim, self: o.self, edge: o.edge });
     for (const [part, { solid, glow }] of byPart) {
       for (const [arr, isGlow] of [[solid, false], [glow, true]] as const) {
-        const [P, N, C, U, I, E, S, M] = arr; if (!I.length) continue;
+        const [P, N, C, U, I, E, S, M, BP, SP, SN] = arr; if (!I.length) continue;
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
-        g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('aVox', new THREE.Float32BufferAttribute(U, 2)); g.setAttribute('aOpen', new THREE.Float32BufferAttribute(E, 4)); g.setAttribute('aSize', new THREE.Float32BufferAttribute(S, 2)); g.setAttribute('aPbr', new THREE.Float32BufferAttribute(M, 2)); g.setIndex(I);
+        g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('aVox', new THREE.Float32BufferAttribute(U, 2)); g.setAttribute('aOpen', new THREE.Float32BufferAttribute(E, 4)); g.setAttribute('aSize', new THREE.Float32BufferAttribute(S, 2)); g.setAttribute('aPbr', new THREE.Float32BufferAttribute(M, 2));
+        g.setAttribute('aBevelPos', new THREE.Float32BufferAttribute(BP, 3));
+        g.setAttribute('aSmoothPos', new THREE.Float32BufferAttribute(SP, 3));
+        g.setAttribute('aSmoothNrm', new THREE.Float32BufferAttribute(SN, 3));
+        g.setIndex(I);
         g.computeBoundingSphere();
         const m = new THREE.Mesh(g, isGlow ? glowMat(o.glow ?? 2.6) : solidMat); m.castShadow = !isGlow; m.receiveShadow = false; m.name = part + (isGlow ? '_glow' : '');
         bones[part].add(m); if (!isGlow) meshes.push(m);
