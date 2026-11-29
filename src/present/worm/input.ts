@@ -198,18 +198,29 @@ export class WormInput {
     let sx = (has(['d', 'arrowright']) ? 1 : 0) - (has(['a', 'arrowleft']) ? 1 : 0);
     let sy = (has(['w', 'arrowup']) ? 1 : 0) - (has(['s', 'arrowdown']) ? 1 : 0);
 
-    // 2. 触屏左下摇杆
+    // 2. 触屏左下水平走位滑杆（地面走位锁定纯水平轴避免误扰仰角；喷气包飞行时保留上推升空）
     if (this.stick.id >= 0) {
       const dx = this.stick.x - this.stick.ox;
       const dy = this.stick.y - this.stick.oy;
-      const d = Math.hypot(dx, dy);
       const r = Math.max(28, stickRadius);
-      if (d > r * 0.14) {
-        const m = Math.min(1, (d - r * 0.14) / (r * 0.72));
-        sx = (dx / d) * m;
-        sy = (-dy / d) * m;
+      if (this.stick.allowVertical) {
+        const d = Math.hypot(dx, dy);
+        if (d > r * 0.12) {
+          const m = Math.min(1, (d - r * 0.12) / (r * 0.72));
+          sx = (dx / d) * m;
+          sy = (-dy / d) * m;
+        } else {
+          sx = 0;
+          sy = 0;
+        }
       } else {
-        sx = 0;
+        const adx = Math.abs(dx);
+        if (adx > r * 0.08) {
+          const m = Math.min(1, (adx - r * 0.08) / (r * 0.68));
+          sx = Math.sign(dx) * m;
+        } else {
+          sx = 0;
+        }
         sy = 0;
       }
       this.device = 'touch';

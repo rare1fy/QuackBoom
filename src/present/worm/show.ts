@@ -251,7 +251,7 @@ export class WormShow {
   private matchGeeseDrowned = 0;
 
   private labSpecies: SpeciesId = 'duck';
-  private labMove: MoveStyle = 'tap';
+  private labMove: MoveStyle = 'walk';
   private labRule: PlayRule = 'classic';
 
   // 智能镜头状态与拖拽巡看状态
@@ -836,7 +836,7 @@ export class WormShow {
     const st = getStageSpec(stageId);
     this.rebuildWorldForSim(st.seed, 'ai', {
       stage: st,
-      moveStyle: 'tap',
+      moveStyle: this.labMove,
       atkMul: playerAtkMultiplier(this.save.atkLv),
       playerMaxHp: playerDuckMaxHp(this.save.hpLv),
       squad: buildSquadDeployList(this.save, st.duckCount),
@@ -857,7 +857,7 @@ export class WormShow {
     this.lobby.setMode('hidden');
     this.rebuildWorldForSim(st.seed, this.botOn ? 'bot' : 'ai', {
       stage: st,
-      moveStyle: 'tap',
+      moveStyle: this.labMove,
       atkMul: playerAtkMultiplier(this.save.atkLv),
       playerMaxHp: playerDuckMaxHp(this.save.hpLv),
       squad: buildSquadDeployList(this.save, st.duckCount),
@@ -886,7 +886,7 @@ export class WormShow {
     const rSeed = Math.floor(1 + Math.random() * 999999);
     this.rebuildWorldForSim(rSeed, this.botOn ? 'bot' : this.humanMode, {
       species: 'duck',
-      moveStyle: 'tap',
+      moveStyle: this.labMove,
       mutators: picked,
       atkMul: playerAtkMultiplier(this.save.atkLv),
       playerMaxHp: playerDuckMaxHp(this.save.hpLv),
@@ -1152,24 +1152,34 @@ export class WormShow {
       };
     }
 
-    // 在 HUD 安全视窗内双焦点取景：保证主角距左边缘 ≥20% 不贴边，且手机端拉近镜头让角色饱满清晰！
+    // 在 HUD 安全视窗内双焦点取景：严控相机上下与左右偏移上限，确保当前行动角色与全息量角器 100% 落在中腹安全带（绝不掉进左下移动滑杆后方！）
     const aspect = Math.max(1.25, this.L.w / Math.max(1, this.L.h));
     const isCompactScreen = this.L.h < 520;
-    const maxCamZ = isCompactScreen ? 25.8 : 28.5;
+    const maxCamZ = isCompactScreen ? 27.6 : 30.5;
     const clampedFoeX = clamp(nearestFoe.x, aw.x - 16.5, aw.x + 16.5);
-    // 右侧有武器托盘占用底高，镜头适度右移但严控偏移 <= 7.2m 以确保主角绝不贴左框边！
-    const trayBiasX = nearestFoe.x > aw.x ? 1.2 : 0;
-    const trayBiasY = nearestFoe.x > aw.x && nearestFoe.y < aw.y + 1.5 ? -0.95 : 0;
-    const midX = clamp(aw.x * 0.60 + clampedFoeX * 0.40 + trayBiasX, aw.x - 6.8, aw.x + 7.2);
+    const sepX = Math.min(18.0, Math.abs(nearestFoe.x - aw.x));
+    const sepY = Math.min(10.5, Math.abs(nearestFoe.y - aw.y));
+    const halfVisFactor = 2 * Math.tan((30 * Math.PI) / 360) * aspect;
+    const neededZ = Math.max(
+      (sepX + 7.2) / Math.max(0.68, halfVisFactor),
+      (sepY + 5.8) / (2 * Math.tan((30 * Math.PI) / 360)),
+    );
+    const dynamicZ = clamp(Math.max(TUNE.camZ, neededZ), TUNE.camZ, maxCamZ);
+    const halfVisH = dynamicZ * Math.tan((30 * Math.PI) / 360);
+    const halfVisW = halfVisH * aspect;
+
+    // 严控主角在画面左半区 ≥26% 处、纵向 ≤66% 处，彻底避开左下 <移动> 与底边武器球
+    const maxHorizShift = Math.max(2.2, halfVisW * 0.42);
+    const maxUpShift = Math.max(1.5, halfVisH * 0.30);
+    const maxDownShift = Math.max(1.2, halfVisH * 0.24);
+    const rawMidX = aw.x * 0.64 + clampedFoeX * 0.36 + (nearestFoe.x > aw.x ? 0.65 : 0);
+    const midX = clamp(rawMidX, aw.x - maxHorizShift, aw.x + maxHorizShift);
+    const rawMidY = aw.y * 0.62 + nearestFoe.y * 0.38 + 0.95;
     const midY = clamp(
-      Math.max(aw.y, nearestFoe.y * 0.72 + aw.y * 0.28) + 1.35 + trayBiasY,
-      sim.waterY + 1.6,
+      clamp(rawMidY, aw.y - maxDownShift, aw.y + maxUpShift),
+      sim.waterY + 2.2,
       25,
     );
-    const sepX = Math.min(17.5, Math.abs(nearestFoe.x - aw.x));
-    const halfVisFactor = 2 * Math.tan((30 * Math.PI) / 360) * aspect;
-    const neededZ = (sepX + 6.4) / Math.max(0.68, halfVisFactor);
-    const dynamicZ = clamp(Math.max(TUNE.camZ, neededZ), TUNE.camZ, maxCamZ);
     return {
       x: clamp(midX, -HALF_W + 2, HALF_W - 2),
       y: midY,
@@ -1538,10 +1548,15 @@ export class WormShow {
         }
 
         if (this.slingDragging) {
-          if (pullDist < 12) {
-            this.slingCancel = true;
-          } else {
-            this.slingCancel = false;
+          const inCancelZone = this.hud.hitCancelZone(x, y);
+          const inStartRing = pullDist < this.hud.innerCancelRadius();
+          const nextCancel = inCancelZone || inStartRing;
+          if (nextCancel !== this.slingCancel) {
+            this.slingCancel = nextCancel;
+            this.sfx.uiTap(nextCancel ? 0.78 : 1.14, 0.24);
+            if (nextCancel) this.platform.vibrate('light');
+          }
+          if (!this.slingCancel) {
             const isMouse = !raw || raw.pointerType === 'mouse';
             const minPull = 14;
             const maxPull = isMouse
@@ -2134,9 +2149,12 @@ export class WormShow {
           ? {
               active: true,
               cancel: this.slingCancel,
+              cancelByZone: this.hud.hitCancelZone(this.slingLastX, this.slingLastY),
               fine: this.slingFine || this.inp.shiftDown,
               startX: this.slingStartX,
               startY: this.slingStartY,
+              curX: this.slingLastX,
+              curY: this.slingLastY,
               angleDeg: Math.round((this.slingAimCur.aim * 180) / Math.PI),
               powerPct: Math.round(this.slingAimCur.power * 100),
             }
@@ -2694,7 +2712,12 @@ export class WormShow {
             const p = V3(w.x, w.y + 0.1, 0.28);
             fxSmoke(p, 0xded4c3, e.backflip ? 5 : 3, { s: 0.22, r: 0.22, up: 0.35, life: 0.42, alpha: 0.34 });
             if (e.backflip) {
-              fxRing(p, 0xfff0b8, 0.85, { billboard: true, life: 0.24, width: 0.16, bright: 1.8 });
+              this.actors.get(e.wormId)?.triggerBackflip();
+              if (w.team === sim.activeTeam && this.isHumanTurn()) {
+                this.hud.notifyBackflipVisual();
+              }
+              fxRing(p, 0xfff0b8, 0.95, { billboard: true, life: 0.28, width: 0.18, bright: 2.1 });
+              fxSparks(p, 0x7ef2ff, 8, 4.2, { dir: V3(0, 1, 0), life: 0.28, hot: true });
             }
             this.sfx.jump(w.x, w.y, e.backflip);
           }
@@ -2767,10 +2790,10 @@ export class WormShow {
       return;
     }
 
-    const k = Math.max(0.56, Math.min(1.04, Math.min(L.h / 700, L.w / 1260)));
-    const bw = Math.round((b.small ? 360 : 520) * k);
-    const bh = Math.round((b.sub ? 78 : 52) * k);
-    const by = Math.round(L.h * 0.175);
+    const k = Math.max(0.56, Math.min(1.0, Math.min(L.h / 720, L.w / 1280)));
+    const bw = Math.round((b.small ? 340 : 496) * k);
+    const bh = Math.round((b.sub ? 68 : 46) * k);
+    const by = Math.round(L.h * (this.sim?.mutators.size ? 0.235 : 0.195));
 
     this.qBanner.update(
       L,
@@ -2778,27 +2801,27 @@ export class WormShow {
       by,
       bw,
       bh,
-      `bn|${b.text}|${b.sub}|${b.col}|${b.small}`,
+      `bnC1|${b.text}|${b.sub}|${b.col}|${b.small}`,
       (ctx, w, h) => {
-        drawSkewPanel(ctx, 12 * k, 4 * k, w - 24 * k, h - 12 * k, {
-          skew: -0.1,
-          topCol: BS_NAVY_TOP,
-          botCol: BS_NAVY_BOT,
-          lipCol: BS_NAVY_LIP,
-          lipH: 4 * k,
-          borderW: 3.2 * k,
-          radius: 9 * k,
-          shadowAlpha: 0.28,
-        });
-        drawBrawlText(ctx, b.text, w * 0.5, b.sub ? 25 * k : h * 0.45, {
-          size: Math.round((b.small ? 19 : 24) * k),
+        ctx.beginPath();
+        ctx.roundRect(10 * k, 4 * k, w - 20 * k, h - 8 * k, (h - 8 * k) * 0.5);
+        const bg = ctx.createLinearGradient(0, 4 * k, 0, h - 4 * k);
+        bg.addColorStop(0, 'rgba(18, 42, 92, 0.84)');
+        bg.addColorStop(1, 'rgba(8, 20, 48, 0.90)');
+        ctx.fillStyle = bg;
+        ctx.fill();
+        ctx.lineWidth = Math.max(2, 2.8 * k);
+        ctx.strokeStyle = 'rgba(130, 212, 255, 0.72)';
+        ctx.stroke();
+        drawBrawlText(ctx, b.text, w * 0.5, b.sub ? 22 * k : h * 0.5, {
+          size: Math.round((b.small ? 18 : 22) * k),
           color: b.col,
           maxWidth: w - 42 * k,
         });
         if (b.sub) {
-          drawBrawlText(ctx, b.sub, w * 0.5, 52 * k, {
-            size: Math.round(13.5 * k),
-            color: '#e6f2ff',
+          drawBrawlText(ctx, b.sub, w * 0.5, 46 * k, {
+            size: Math.round(13 * k),
+            color: '#d9eeff',
             maxWidth: w - 42 * k,
           });
         }
@@ -2947,6 +2970,15 @@ export class WormShow {
         this.slingDragging = true;
         this.slingCancel = cancel;
         this.slingAimCur = { facing, aim, power };
+        this.slingStartX = Math.round(this.L.w * 0.44);
+        this.slingStartY = Math.round(this.L.h * 0.54);
+        if (cancel) {
+          this.slingLastX = Math.round(this.L.w * 0.76);
+          this.slingLastY = Math.round(this.L.h * 0.13);
+        } else {
+          this.slingLastX = Math.round(this.slingStartX - facing * 136);
+          this.slingLastY = Math.round(this.slingStartY + 86);
+        }
         const w = this.sim.activeWorm;
         if (w && !cancel) {
           w.facing = facing;
@@ -2955,6 +2987,15 @@ export class WormShow {
           this.sim.charge = power;
         }
         return this.slingAimCur;
+      },
+      tapJump: (backflip = false) => {
+        if (backflip) {
+          this.hud.notifyBackflipVisual();
+          this.inp.triggerBackflip();
+        } else {
+          this.inp.triggerJump();
+        }
+        return true;
       },
       state: () => {
         const s = this.sim;

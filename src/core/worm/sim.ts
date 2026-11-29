@@ -77,6 +77,8 @@ export interface Worm {
   blastMul?: number;
   knockMul?: number;
   knockResist?: number;
+  /** 单键跳跃升空初段双击触发后空翻的响应时间窗（秒） */
+  jumpWindowT?: number;
 }
 
 export type ProjKind =
@@ -1309,19 +1311,32 @@ export class Sim {
       }
     }
 
+    const moonBoost = this.mutators.has('moon') ? 1.16 : 1;
     if (w.grounded) {
-      const moonBoost = this.mutators.has('moon') ? 1.16 : 1;
       if (intent.backflip) {
         w.vx = -w.facing * 2.3;
         w.vy = 11.2 * moonBoost;
         w.grounded = false;
+        w.jumpWindowT = 0;
         evs.push({ type: 'jump', wormId: w.id, backflip: true });
       } else if (intent.jump) {
         w.vx = w.facing * 5.2;
         w.vy = 8.4 * moonBoost;
         w.grounded = false;
+        w.jumpWindowT = 0.34;
         evs.push({ type: 'jump', wormId: w.id, backflip: false });
       }
+    } else if (
+      !w.sliding &&
+      !w.jetpack &&
+      (w.jumpWindowT ?? 0) > 0 &&
+      (intent.jump || intent.backflip)
+    ) {
+      // 单键跳跃双击后空翻：起跳升空初段 0.34s 内再次点按跳跃，即刻收住前冲转为高抛后空翻！
+      w.vx = -w.facing * 2.45;
+      w.vy = 11.4 * moonBoost;
+      w.jumpWindowT = 0;
+      evs.push({ type: 'jump', wormId: w.id, backflip: true });
     }
   }
 
@@ -2395,6 +2410,9 @@ export class Sim {
     for (const w of this.worms) {
       if (!w.alive) continue;
       if (w.hurtT > 0) w.hurtT = Math.max(0, w.hurtT - dt);
+      if (w.jumpWindowT && w.jumpWindowT > 0) {
+        w.jumpWindowT = w.grounded ? 0 : Math.max(0, w.jumpWindowT - dt);
+      }
 
       this.depenetrateWorm(w);
 

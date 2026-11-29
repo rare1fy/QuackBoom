@@ -863,5 +863,41 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       expect(cr.heroId).not.toBe('lion_king');
       expect(cr.heroId).not.toBe('white_boss');
     }
+
+    // 9. 单键跳跃双态校验：单击零延迟前跳跨距，起跳初段 0.34s 内双击自动翻转为高抛后空翻（且禁止无限三段跳）
+    const simJumpA = new Sim(st1.seed, 'hotseat', { stage: st1, moveStyle: 'walk' });
+    const wA = simJumpA.activeWorm!;
+    const startXA = wA.x;
+    const startYA = wA.y;
+    let peakYA = startYA;
+    const evJump1 = simJumpA.step(1 / 60, { ...emptyIntent(), jump: true });
+    expect(evJump1.some(e => e.type === 'jump' && !e.backflip)).toBe(true);
+    for (let i = 0; i < 60 && !wA.grounded; i++) {
+      simJumpA.step(1 / 60, emptyIntent());
+      peakYA = Math.max(peakYA, wA.y);
+    }
+    expect((wA.x - startXA) * wA.facing).toBeGreaterThan(1.2);
+
+    const simJumpB = new Sim(st1.seed, 'hotseat', { stage: st1, moveStyle: 'walk' });
+    const wB = simJumpB.activeWorm!;
+    const startYB = wB.y;
+    let peakYB = startYB;
+    simJumpB.step(1 / 60, { ...emptyIntent(), jump: true });
+    for (let i = 0; i < 6; i++) {
+      simJumpB.step(1 / 60, emptyIntent());
+    }
+    // 起跳 0.1s 后第二次点击同一跳跃键 -> 触发后空翻！
+    const evJump2 = simJumpB.step(1 / 60, { ...emptyIntent(), jump: true });
+    expect(evJump2.some(e => e.type === 'jump' && e.backflip)).toBe(true);
+    // 第三次连点绝不可再次二段/三段升空
+    const vyAfterFlip = wB.vy;
+    const evJump3 = simJumpB.step(1 / 60, { ...emptyIntent(), jump: true });
+    expect(evJump3.some(e => e.type === 'jump')).toBe(false);
+    expect(wB.vy).toBeLessThan(vyAfterFlip);
+    for (let i = 0; i < 90 && !wB.grounded; i++) {
+      simJumpB.step(1 / 60, emptyIntent());
+      peakYB = Math.max(peakYB, wB.y);
+    }
+    expect(peakYB - startYB).toBeGreaterThan(peakYA - startYA + 0.9);
   });
 });

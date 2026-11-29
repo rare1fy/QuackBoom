@@ -143,6 +143,12 @@ export class WormActor {
     this.squashSpring.kick(weapon === 'bat' ? 2.4 : -1.8);
   }
 
+  /** 触发 360° 空中后空翻演出（兼容地面起翻与单键跳跃升空初段双击空翻） */
+  triggerBackflip(): void {
+    this.backflipT = 0;
+    this.squashSpring.kick(3.2);
+  }
+
   private ensureWeaponShown(w: WeaponId | null): void {
     if (w === this.shownWeapon) return;
     if (this.shownWeapon) {
@@ -558,22 +564,9 @@ export class WormActor {
       }
     }
 
-    // ---------------------------------------------------------------- 7. 当前行动角色头顶悬浮队色箭头
-    const wantArrow =
-      isActive &&
-      (sim.phase === 'turn' || sim.phase === 'retreat') &&
-      !(sim.charging && sim.charge > 0.06);
-    const targetArrow = wantArrow ? 1 : 0;
-    this.arrowScale += (targetArrow - this.arrowScale) * Math.min(1, stepDt * 14);
-    const arrowTop = bird === 'goose' ? 1.38 : 1.18;
-    if (this.arrowScale > 0.03) {
-      this.rig.arrowMarker.visible = true;
-      this.rig.arrowMarker.position.set(0, arrowTop + Math.sin(time * 5.4) * 0.08, 0);
-      this.rig.arrowMarker.rotation.y = time * 2.2;
-      this.rig.arrowMarker.scale.setScalar(this.arrowScale);
-    } else {
-      this.rig.arrowMarker.visible = false;
-    }
+    // ---------------------------------------------------------------- 7. 行动箭头已统一交由 C1 轻量 HUD 头顶金三角渲染，隐藏 3D 重复箭头消除叠压
+    this.arrowScale = 0;
+    this.rig.arrowMarker.visible = false;
   }
 
   dispose(): void {
@@ -1129,26 +1122,31 @@ export class AimGuide {
         return;
       }
 
-      // 4a. 炮手旁实时发光仰角扇弧（从水平基准线铺到当前仰角 w.aim）
-      const arcR = 1.15 * camScale;
-      const aimRad = w.aim;
-      let pCount = 0;
-      for (let k = 0; k < PROTRACTOR_TICKS; k++) {
-        const f = k / (PROTRACTOR_TICKS - 1);
-        const a = aimRad * f;
-        const px = w.x + w.facing * Math.cos(a) * arcR;
-        const py = originY + Math.sin(a) * arcR;
-        this._pos.set(px, py, 0.32);
-        this._euler.set(0, 0, w.facing > 0 ? a : Math.PI - a);
-        this._quat.setFromEuler(this._euler);
-        const tickLen = k === 0 || k === PROTRACTOR_TICKS - 1 ? 0.16 : 0.085;
-        this._scl.set(tickLen * camScale, 0.036 * camScale, 0.036 * camScale);
-        this._m4.compose(this._pos, this._quat, this._scl);
-        this.protractorMesh.setMatrixAt(pCount++, this._m4);
+      // 4a. 拉弓拖拽态由 C1 全息量角器承接高清角度与力度槽；仅在纯按键蓄力时显示基础 3D 刻度弧
+      if (!sling?.active) {
+        const arcR = 1.15 * camScale;
+        const aimRad = w.aim;
+        let pCount = 0;
+        for (let k = 0; k < PROTRACTOR_TICKS; k++) {
+          const f = k / (PROTRACTOR_TICKS - 1);
+          const a = aimRad * f;
+          const px = w.x + w.facing * Math.cos(a) * arcR;
+          const py = originY + Math.sin(a) * arcR;
+          this._pos.set(px, py, 0.32);
+          this._euler.set(0, 0, w.facing > 0 ? a : Math.PI - a);
+          this._quat.setFromEuler(this._euler);
+          const tickLen = k === 0 || k === PROTRACTOR_TICKS - 1 ? 0.16 : 0.085;
+          this._scl.set(tickLen * camScale, 0.036 * camScale, 0.036 * camScale);
+          this._m4.compose(this._pos, this._quat, this._scl);
+          this.protractorMesh.setMatrixAt(pCount++, this._m4);
+        }
+        this.protractorMesh.count = pCount;
+        this.protractorMesh.visible = true;
+        this.protractorMesh.instanceMatrix.needsUpdate = true;
+      } else {
+        this.protractorMesh.count = 0;
+        this.protractorMesh.visible = false;
       }
-      this.protractorMesh.count = pCount;
-      this.protractorMesh.visible = true;
-      this.protractorMesh.instanceMatrix.needsUpdate = true;
 
       // 4b. 全射程弧长均匀重采样圆润轨迹珠（从枪口一路平滑落到敌鹅/油桶/地面/海面！）
       const ch = Math.max(0.1, sim.charge);
