@@ -26,20 +26,22 @@ function findActiveGamepad(): Gamepad | null {
 
 export class WormInput {
   device: InputDevice = 'key';
-  /** 供 WormHud.pointer 读写的左下摇杆与右下起爆活塞触控状态 */
+  /** 供 WormHud.pointer 读写的左下 C1 圆形摇杆触控状态（id 使用 null 哨兵以完整兼容 iOS 负值 identifier） */
   stick: StickTouchState = {
-    id: -1,
-    ox: 96,
+    id: null,
+    ox: 144,
     oy: 620,
-    x: 96,
+    x: 144,
     y: 620,
     fireDown: false,
-    fireId: -1,
+    fireId: null,
   };
 
-  /** 当前帧合成后的连续轴（stickX: 左-1..右+1；stickY: 下-1..上+1） */
+  /** 当前帧合成后的连续轴（stickX: 左右走位 -1..+1；stickY: 摇杆/键盘上下 -1..+1 供镜头侦察或喷气包使用） */
   stickX = 0;
   stickY = 0;
+  /** 仅来自键盘 W/S 或手柄的仰角微调轴（触屏圆摇杆上下推仅偏移侦察视野，绝不篡改火炮仰角！） */
+  aimKeyY = 0;
   /** 开火钮状态与边沿 */
   fireDown = false;
   firePressed = false;
@@ -145,10 +147,17 @@ export class WormInput {
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.shiftDown = false;
-      this.stick.id = -1;
-      this.stick.fireDown = false;
-      this.stick.fireId = -1;
+      this.resetStick();
     });
+  }
+
+  /** 回合切换、暂停或切回大厅时强制归零摇杆触控状态，彻底杜绝触控 ID 残留死锁 */
+  resetStick(): void {
+    this.stick.id = null;
+    this.stick.x = this.stick.ox;
+    this.stick.y = this.stick.oy;
+    this.stick.fireDown = false;
+    this.stick.fireId = null;
   }
 
   /** 锁住当前按住的开火键，直到玩家松手后再响应下一次开火 */
@@ -180,49 +189,37 @@ export class WormInput {
   /** 指针抬起时兜底清理触控残留 ID，防止多指手势粘连 */
   releasePointer(id: number): void {
     if (this.stick.id === id) {
-      this.stick.id = -1;
+      this.stick.id = null;
       this.stick.x = this.stick.ox;
       this.stick.y = this.stick.oy;
     }
     if (this.stick.fireId === id) {
       this.stick.fireDown = false;
-      this.stick.fireId = -1;
+      this.stick.fireId = null;
     }
   }
 
-  /** 每帧采样三端输入（传入 HUD 摇杆半径 stickRadius 以换算归一化推杆量） */
-  poll(stickRadius = 56): void {
+  /** 每帧采样三端输入（传入 HUD 圆形摇杆半径 stickRadius 以换算归一化推杆量） */
+  poll(stickRadius = 64): void {
     const has = (ks: string[]) => ks.some(k => this.keys.has(k));
 
     // 1. 键盘连续方向轴
-    let sx = (has(['d', 'arrowright']) ? 1 : 0) - (has(['a', 'arrowleft']) ? 1 : 0);
-    let sy = (has(['w', 'arrowup']) ? 1 : 0) - (has(['s', 'arrowdown']) ? 1 : 0);
+    const keyX = (has(['d', 'arrowright']) ? 1 : 0) - (has(['a', 'arrowleft']) ? 1 : 0);
+    const keyY = (has(['w', 'arrowup']) ? 1 : 0) - (has(['s', 'arrowdown']) ? 1 : 0);
+    let sx = keyX;
+    let sy = keyY;
+    let aimY = keyY;
 
-    // 2. 触屏左下水平走位滑杆（地面走位锁定纯水平轴避免误扰仰角；喷气包飞行时保留上推升空）
-    if (this.stick.id >= 0) {
+    // 2. 触屏左下 C1 圆形摇杆（2D 球头全向跟手：X 轴控左右移动，Y 轴控战场镜头上下侦察偏向！）
+    if (this.stick.id !== null) {
       const dx = this.stick.x - this.stick.ox;
       const dy = this.stick.y - this.stick.oy;
       const r = Math.max(28, stickRadius);
-      if (this.stick.allowVertical) {
-        const d = Math.hypot(dx, dy);
-        if (d > r * 0.12) {
-          const m = Math.min(1, (d - r * 0.12) / (r * 0.72));
-          sx = (dx / d) * m;
-          sy = (-dy / d) * m;
-        } else {
-          sx = 0;
-          sy = 0;
-        }
-      } else {
-        const adx = Math.abs(dx);
-        if (adx > r * 0.08) {
-          const m = Math.min(1, (adx - r * 0.08) / (r * 0.68));
-          sx = Math.sign(dx) * m;
-        } else {
-          sx = 0;
-        }
-        sy = 0;
-      }
+      const adx = Math.abs(dx);
+      const ady = Math.abs(dy);
+      sx = adx > r * 0.10 ? Math.sign(dx) * Math.min(1, (adx - r * 0.10) / (r * 0.68)) : 0;
+      sy = ady > r * 0.12 ? Math.sign(-dy) * Math.min(1, (ady - r * 0.12) / (r * 0.68)) : 0;
+      aimY = 0; // 触屏圆摇杆上下不改仰角，交由拖拽屏幕瞄准！
       this.device = 'touch';
     }
     if (this.stick.fireDown) this.device = 'touch';
@@ -246,6 +243,7 @@ export class WormInput {
       if (ls.x || ls.y) {
         sx = ls.x;
         sy = -ls.y;
+        aimY = -ls.y;
         this.device = 'pad';
       }
       const dpx = (b[15] ? 1 : 0) - (b[14] ? 1 : 0);
@@ -253,6 +251,7 @@ export class WormInput {
       if (dpx || dpy) {
         sx = dpx;
         sy = dpy;
+        aimY = dpy;
         this.device = 'pad';
       }
 
@@ -274,13 +273,9 @@ export class WormInput {
       this.padPrev = [];
     }
 
-    const len = Math.hypot(sx, sy);
-    if (len > 1) {
-      sx /= len;
-      sy /= len;
-    }
-    this.stickX = sx;
-    this.stickY = sy;
+    this.stickX = Math.max(-1, Math.min(1, sx));
+    this.stickY = Math.max(-1, Math.min(1, sy));
+    this.aimKeyY = Math.max(-1, Math.min(1, aimY));
 
     // 4. 合成开火键状态与锁止保护
     let rawFire = this.keys.has(' ') || this.stick.fireDown || padFire;

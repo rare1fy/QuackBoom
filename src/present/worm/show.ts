@@ -254,15 +254,17 @@ export class WormShow {
   private labMove: MoveStyle = 'walk';
   private labRule: PlayRule = 'classic';
 
-  // 智能镜头状态与拖拽巡看状态
+  // 智能镜头状态、摇杆侦察视野偏置与拖拽巡看状态
   private camX = 0;
   private camY = 9;
   private camZ = TUNE.camZ;
+  private scoutOffX = 0;
+  private scoutOffY = 0;
   private kickVel = V3();
   private panActive = false;
   private panX = 0;
   private panY = 9;
-  private panPointerId = -1;
+  private panPointerId: number | null = null;
   private panStartX = 0;
   private panStartY = 0;
   private panLastX = 0;
@@ -276,7 +278,7 @@ export class WormShow {
   private boomHoldY = 8;
 
   // 愤怒的小鸟式全屏拉弓手势与点地移动缓存
-  private slingPointerId = -1;
+  private slingPointerId: number | null = null;
   private slingStartX = 0;
   private slingStartY = 0;
   private slingLastX = 0;
@@ -518,6 +520,7 @@ export class WormShow {
         ev.y,
         (ev as { raw?: PointerEvent }).raw,
       );
+      return true;
     });
     platform.onResize(() => this.layout());
 
@@ -539,6 +542,16 @@ export class WormShow {
         { capture: true, passive: true },
       );
       window.addEventListener('contextmenu', e => e.preventDefault());
+      const domCanvas = this.platform.canvas as HTMLElement | null;
+      if (domCanvas && typeof domCanvas.addEventListener === 'function') {
+        domCanvas.addEventListener(
+          'touchmove',
+          e => {
+            if (e.cancelable) e.preventDefault();
+          },
+          { passive: false },
+        );
+      }
       window.addEventListener('keydown', unlockOnce);
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', () => {
@@ -701,6 +714,7 @@ export class WormShow {
     this.hud.paused = on;
     if (on) {
       this.cancelSlingDrag(false);
+      this.inp.resetStick();
     }
     this.sfx.uiTap(on ? 0.92 : 1.18, 0.45);
   }
@@ -1091,9 +1105,11 @@ export class WormShow {
     this.hud.toggleCrate(false);
     this.setOverview(false, true);
     this.customCamZ = 0;
+    this.scoutOffX = 0;
+    this.scoutOffY = 0;
     this.panActive = false;
-    this.panPointerId = -1;
-    this.slingPointerId = -1;
+    this.panPointerId = null;
+    this.slingPointerId = null;
     this.slingDragging = false;
     this.slingCancel = false;
     this.slingCamLocked = false;
@@ -1109,6 +1125,7 @@ export class WormShow {
     this.boomHoldT = 0;
     this.lastCountdownSec = -1;
     this.endT = -1;
+    this.inp.resetStick();
     this.inp.latchFire();
     this.applyLookGrade();
     GRADE.flash = 0;
@@ -1168,13 +1185,13 @@ export class WormShow {
     const halfVisH = dynamicZ * Math.tan((30 * Math.PI) / 360);
     const halfVisW = halfVisH * aspect;
 
-    // 严控主角在画面左半区 ≥26% 处、纵向 ≤66% 处，彻底避开左下 <移动> 与底边武器球
-    const maxHorizShift = Math.max(2.2, halfVisW * 0.42);
-    const maxUpShift = Math.max(1.5, halfVisH * 0.30);
+    // 严控主角在画面左半区 ≥26% 处、纵向 ≤60% 处，彻底避开左下 C1 圆形摇杆与右下大号弧形武器坞
+    const maxHorizShift = Math.max(2.0, halfVisW * 0.40);
+    const maxUpShift = Math.max(1.4, halfVisH * 0.24);
     const maxDownShift = Math.max(1.2, halfVisH * 0.24);
-    const rawMidX = aw.x * 0.64 + clampedFoeX * 0.36 + (nearestFoe.x > aw.x ? 0.65 : 0);
+    const rawMidX = aw.x * 0.64 + clampedFoeX * 0.36 + (nearestFoe.x > aw.x ? 0.55 : 0);
     const midX = clamp(rawMidX, aw.x - maxHorizShift, aw.x + maxHorizShift);
-    const rawMidY = aw.y * 0.62 + nearestFoe.y * 0.38 + 0.95;
+    const rawMidY = aw.y * 0.68 + nearestFoe.y * 0.32 + 0.65;
     const midY = clamp(
       clamp(rawMidY, aw.y - maxDownShift, aw.y + maxUpShift),
       sim.waterY + 2.2,
@@ -1357,7 +1374,7 @@ export class WormShow {
 
   private cancelSlingDrag(playSfx = true): void {
     const wasDragging = this.slingDragging;
-    this.slingPointerId = -1;
+    this.slingPointerId = null;
     this.slingDragging = false;
     this.slingCancel = false;
     this.slingFine = false;
@@ -1408,7 +1425,7 @@ export class WormShow {
         } else if (type === 'up') {
           this.onWorldTap(x, y);
         }
-        this.slingPointerId = -1;
+        this.slingPointerId = null;
         this.slingFine = false;
         this.slingCamLocked = false;
       }
@@ -1417,7 +1434,7 @@ export class WormShow {
         if (type === 'up' && this.panMoved < 8) {
           this.onWorldTap(x, y);
         }
-        this.panPointerId = -1;
+        this.panPointerId = null;
       }
       return;
     }
@@ -1436,21 +1453,24 @@ export class WormShow {
       return;
     }
 
-    // 优先交由 HUD（含暂停弹窗吸收全屏点击）判定
+    if (type === 'down') {
+      try {
+        (raw?.target as Element | null)?.setPointerCapture?.(id);
+      } catch {
+        /* ignore */
+      }
+    }
+
+    // 优先交由 HUD（含左下 C1 圆形摇杆拖拽与暂停弹窗）判定
     if (this.hud.pointer(type, id, x, y, this.inp.stick)) {
       return;
     }
 
     const isRightOrMid = !!raw && (raw.button === 2 || raw.button === 1);
     if (type === 'down' && isRightOrMid) {
-      if (this.slingPointerId >= 0) {
+      if (this.slingPointerId !== null) {
         this.cancelSlingDrag(true);
         return;
-      }
-      try {
-        (raw?.target as Element | null)?.setPointerCapture?.(id);
-      } catch {
-        /* ignore */
       }
       this.panPointerId = id;
       this.panStartX = x;
@@ -1471,11 +1491,6 @@ export class WormShow {
       !this.hud.crateOpen;
 
     if (type === 'down') {
-      try {
-        (raw?.target as Element | null)?.setPointerCapture?.(id);
-      } catch {
-        /* ignore */
-      }
       if (canSlingHere) {
         this.slingPointerId = id;
         this.slingStartX = x;
@@ -1579,7 +1594,7 @@ export class WormShow {
 
       if (id === this.panPointerId) {
         if (raw && raw.pointerType === 'mouse' && raw.buttons === 0) {
-          this.panPointerId = -1;
+          this.panPointerId = null;
           return;
         }
         const dx = x - this.panLastX;
@@ -1793,9 +1808,12 @@ export class WormShow {
       }
       it.moveX = 0;
       it.aimY = 0;
-    } else {
+    } else if (w.jetpack) {
       it.moveX = this.inp.stickX;
       it.aimY = this.inp.stickY;
+    } else {
+      it.moveX = this.inp.stickX;
+      it.aimY = this.inp.aimKeyY;
     }
     this.pendingTargetX = null;
 
@@ -2042,7 +2060,7 @@ export class WormShow {
 
     if (this.endT < 0) {
       if (this.inp.escapePressed) {
-        if (this.slingPointerId >= 0) {
+        if (this.slingPointerId !== null) {
           this.cancelSlingDrag(true);
         } else {
           this.setPaused(true);
@@ -2291,7 +2309,7 @@ export class WormShow {
       tx = this.boomHoldX;
       ty = clamp(this.boomHoldY + 0.6, sim.waterY + 1.6, 28);
       trackSpeed = 7.0;
-    } else if (this.slingCamLocked && (this.slingDragging || this.slingPointerId >= 0)) {
+    } else if (this.slingCamLocked && (this.slingDragging || this.slingPointerId !== null)) {
       tx = this.slingCamLockX;
       ty = this.slingCamLockY;
       this.camX = tx;
@@ -2304,6 +2322,16 @@ export class WormShow {
       ty = Math.max(sim.waterY + 6.5, 9.8);
       trackSpeed = 5.0;
     } else {
+      const canScout =
+        this.isHumanTurn() &&
+        (sim.phase === 'turn' || sim.phase === 'retreat') &&
+        !this.slingDragging &&
+        !sim.activeWorm?.jetpack;
+      const wantScoutX = canScout && Math.abs(this.inp.stickX) > 0.05 ? this.inp.stickX * 2.4 : 0;
+      const wantScoutY = canScout && Math.abs(this.inp.stickY) > 0.05 ? this.inp.stickY * 6.5 : 0;
+      this.scoutOffX = damp(this.scoutOffX, wantScoutX, 7.6, rdt);
+      this.scoutOffY = damp(this.scoutOffY, wantScoutY, 7.6, rdt);
+
       let flyingWorm = null;
       let bestSpd = 2.8;
       for (const w of sim.worms) {
@@ -2326,24 +2354,25 @@ export class WormShow {
         trackSpeed = 12.0;
       } else if (sim.activeWorm && sim.activeWorm.alive) {
         const w = sim.activeWorm;
+        const scoutingNow = Math.hypot(wantScoutX, wantScoutY) > 0.25;
         if (sim.phase === 'turn' && sim.weapon === 'airstrike' && !w.jetpack && this.beaconFocusT > 0) {
-          tx = clamp(sim.targetX, -HALF_W, HALF_W);
-          ty = clamp(Math.max(sim.waterY + 2.5, sim.terrain.surfaceY(sim.targetX) + 1.8), sim.waterY + 2, 26);
+          tx = clamp(sim.targetX + this.scoutOffX, -HALF_W, HALF_W);
+          ty = clamp(Math.max(sim.waterY + 2.5, sim.terrain.surfaceY(sim.targetX) + 1.8) + this.scoutOffY, sim.waterY + 2, 27);
           trackSpeed = 7.5;
         } else if (sim.phase === 'turn' && this.isHumanTurn() && w.moveGoalX === null) {
-          // 人类回合待机/准备拉弓：自动采用敌我双框智能构图，让目标恶鹅进入视野！
+          // 人类回合待机/准备拉弓：敌我双框智能构图 + 叠加上下推摇杆的战场侦察视野偏向！
           const dual = this.computeDualFrameTarget();
-          tx = dual.x;
-          ty = dual.y;
+          tx = clamp(dual.x + this.scoutOffX, -HALF_W + 1.8, HALF_W - 1.8);
+          ty = clamp(dual.y + this.scoutOffY, sim.waterY + 1.6, 27.5);
           if (this.customCamZ <= 0 && !this.overviewOn) {
             wantZ = dual.z * Math.max(1, 1.35 / Math.max(0.85, aspect));
           }
-          trackSpeed = 5.2;
+          trackSpeed = scoutingNow ? 8.2 : 5.2;
         } else {
           const calmLead = Math.min(1.05, TUNE.camLead * 0.42);
-          tx = clamp(w.x + w.facing * calmLead, -HALF_W + 1, HALF_W - 1);
-          ty = clamp(w.y + 1.25, sim.waterY + 1.8, 27);
-          trackSpeed = 5.6;
+          tx = clamp(w.x + w.facing * calmLead + this.scoutOffX, -HALF_W + 1, HALF_W - 1);
+          ty = clamp(w.y + 1.25 + this.scoutOffY, sim.waterY + 1.8, 27.5);
+          trackSpeed = scoutingNow ? 8.2 : 5.6;
         }
       }
     }
@@ -2733,12 +2762,15 @@ export class WormShow {
 
         case 'turn': {
           this.panActive = false;
+          this.scoutOffX = 0;
+          this.scoutOffY = 0;
           this.slingDragging = false;
           this.slingCancel = false;
           this.slingCamLocked = false;
           this.retreatGoalX = null;
           this.hud.toggleCrate(false);
           this.chargeHoldPower = 0;
+          this.inp.resetStick();
           this.inp.latchFire();
           const w = sim.worms.find(item => item.id === e.wormId);
           const tName = TEAM_NAMES[e.team];
