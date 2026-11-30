@@ -234,18 +234,21 @@ export class WormInput {
     let sy = keyY;
     let aimY = keyY;
 
-    // 2. 触屏左下 C1 圆形摇杆（纯左右走位/转向；仅在喷气包飞行时启用纵向推力，仰角交由右侧独立调角滑杆！）
+    // 2. 触屏左下 C1 圆形摇杆（定速干脆左右走位，去模拟慢爬迟滞；喷气包时启用全向推力）
     if (this.stick.id !== null) {
       const dx = this.stick.x - this.stick.ox;
       const dy = this.stick.y - this.stick.oy;
       const r = Math.max(28, stickRadius);
       const adx = Math.abs(dx);
       const ady = Math.abs(dy);
-      sx = adx > r * 0.09 ? Math.sign(dx) * Math.min(1, (adx - r * 0.09) / (r * 0.66)) : 0;
-      sy =
-        allowStickVertical && ady > r * 0.12
-          ? Math.sign(-dy) * Math.min(1, (ady - r * 0.12) / (r * 0.68))
-          : 0;
+      if (allowStickVertical) {
+        sx = adx > r * 0.08 ? Math.sign(dx) * Math.min(1, (adx - r * 0.08) / (r * 0.5)) : 0;
+        sy = ady > r * 0.08 ? Math.sign(-dy) * Math.min(1, (ady - r * 0.08) / (r * 0.5)) : 0;
+      } else {
+        // 经典百战天虫定速手感：越过极小中心防误触区即全速恒定响应，松手即停零滑行
+        sx = adx > r * 0.06 ? Math.sign(dx) : 0;
+        sy = 0;
+      }
       aimY = 0;
       this.device = 'touch';
     }

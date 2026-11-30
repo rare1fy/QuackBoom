@@ -118,8 +118,8 @@ export interface StickTouchState {
 const MAX_WORMS_UI = 12;
 const AIM_MIN_RAD = -1.22; // 约 -70°
 const AIM_MAX_RAD = 1.48; // 约 +85°
-const AIM_TRACK_TOP = 84;
-const AIM_TRACK_BOT = 352;
+const AIM_ARC_TOP = 64;
+const AIM_ARC_BOT = 324;
 
 const DUCK_PORTRAIT_FALLBACK: HeroId[] = [
   'snowball',
@@ -500,6 +500,10 @@ export class WormHud {
   private jumpPid: number | null = null;
   private aimPid: number | null = null;
   private aimDragTrack = false;
+  private aimDragStartY = 0;
+  private aimDragStartRad = 0;
+  private aimHoldDir: -1 | 0 | 1 = 0;
+  private aimHoldTime = 0;
   private lastAimTickDeg = -999;
   private lastJumpTapMs = -9999;
   private flipFlashUntil = 0;
@@ -665,11 +669,11 @@ export class WormHud {
     }
   }
 
-  private applyAimTrackAtY(screenY: number): void {
-    const topY = this.qAimSlider.cy - this.qAimSlider.h * 0.5;
-    const ly = (screenY - topY) / Math.max(0.01, this.vp.u);
-    const t = Math.max(0, Math.min(1, (AIM_TRACK_BOT - ly) / (AIM_TRACK_BOT - AIM_TRACK_TOP)));
-    const aimRad = AIM_MIN_RAD + t * (AIM_MAX_RAD - AIM_MIN_RAD);
+  /** 相对拖动微调仰角（落指不瞬跳，上下拖像精密光学旋钮一样顺滑跟手） */
+  private applyAimDragAtY(screenY: number): void {
+    const spanPx = Math.max(84, (AIM_ARC_BOT - AIM_ARC_TOP) * 0.86 * Math.max(0.01, this.vp.u));
+    const deltaRad = ((this.aimDragStartY - screenY) / spanPx) * (AIM_MAX_RAD - AIM_MIN_RAD);
+    const aimRad = Math.max(AIM_MIN_RAD, Math.min(AIM_MAX_RAD, this.aimDragStartRad + deltaRad));
     const deg5 = Math.round(((aimRad * 180) / Math.PI) / 5);
     if (deg5 !== this.lastAimTickDeg) {
       this.lastAimTickDeg = deg5;
@@ -702,6 +706,8 @@ export class WormHud {
       if (this.aimPid === id) {
         this.aimPid = null;
         this.aimDragTrack = false;
+        this.aimHoldDir = 0;
+        this.aimHoldTime = 0;
         this.lastAimTickDeg = -999;
         used = true;
       }
@@ -788,7 +794,7 @@ export class WormHud {
       }
       if (this.aimPid !== null && this.aimPid === id) {
         if (this.aimDragTrack) {
-          this.applyAimTrackAtY(y);
+          this.applyAimDragAtY(y);
         }
         return true;
       }
@@ -896,22 +902,32 @@ export class WormHud {
       return true;
     }
 
-    // 右侧独立垂直仰角滑杆（顶 ▲ +1° · 中轨连续调角 · 底 ▼ -1°）
+    // 右侧紧凑型「战术弧形仰角仪」（顶 ▲ / 底 ▼ 支持轻点 ±1° 与长按匀速连调；弧轨支持相对滑动精调不瞬跳）
     if (!this.overviewOn && this.qAimSlider.mesh.visible && this.qAimSlider.hit(x, y, 16)) {
       const topY = this.qAimSlider.cy - this.qAimSlider.h * 0.5;
       const ly = (y - topY) / Math.max(0.01, this.vp.u);
       this.aimPid = id;
-      if (ly < 72) {
+      if (ly < 64) {
         this.aimDragTrack = false;
+        this.aimHoldDir = 1;
+        this.aimHoldTime = 0;
         this.aimStepSp.kick(14);
         this.actions.onStepAimDeg?.(1);
-      } else if (ly > 364) {
+      } else if (ly > 324) {
         this.aimDragTrack = false;
+        this.aimHoldDir = -1;
+        this.aimHoldTime = 0;
         this.aimStepSp.kick(-14);
         this.actions.onStepAimDeg?.(-1);
       } else {
         this.aimDragTrack = true;
-        this.applyAimTrackAtY(y);
+        this.aimHoldDir = 0;
+        this.aimHoldTime = 0;
+        this.aimDragStartY = y;
+        this.aimDragStartRad = Math.max(
+          AIM_MIN_RAD,
+          Math.min(AIM_MAX_RAD, sim?.activeWorm?.aim ?? 0.35),
+        );
       }
       return true;
     }
@@ -983,20 +999,20 @@ export class WormHud {
       }
     }
 
-    // 左下 C1 圆形走位摇杆：无条件接管新手指（彻底根治旧 ID 死锁与负值 ID 失灵）
+    // 左下 C1 圆形走位摇杆：定速零迟滞响应（轻点左/右半区即触发转身/微步，滑过中线瞬时换向）
     if (!this.overviewOn && moveStyle !== 'sling') {
       const cx = this.qStick.mesh.visible ? this.qStick.cx : this.stickHome.x;
       const cy = this.qStick.mesh.visible ? this.qStick.cy : this.stickHome.y;
-      const hitR = Math.max(64, 132 * this.vp.u);
+      const hitR = Math.max(66, 136 * this.vp.u);
       if (Math.hypot(x - cx, y - cy) <= hitR) {
         st.id = id;
         st.ox = cx;
         st.oy = cy;
         const dx0 = x - cx;
         const dy0 = y - cy;
-        const minNudge = Math.max(8, this.stickSize * 0.14);
-        st.x = Math.abs(dx0) > 6 && Math.abs(dx0) < minNudge ? cx + Math.sign(dx0) * minNudge : x;
-        st.y = Math.abs(dy0) > 8 && Math.abs(dy0) < minNudge ? cy + Math.sign(dy0) * minNudge : y;
+        const minNudge = Math.max(10, this.stickSize * 0.16);
+        st.x = Math.abs(dx0) > 4 && Math.abs(dx0) < minNudge ? cx + Math.sign(dx0) * minNudge : x;
+        st.y = Math.abs(dy0) > 6 && Math.abs(dy0) < minNudge ? cy + Math.sign(dy0) * minNudge : y;
         return true;
       }
     }
@@ -1485,7 +1501,7 @@ export class WormHud {
       });
     }
 
-    // 3. 右侧独立 C1 垂直仰角滑杆（▲ +1° 步进 · -70°..+85° 连续锁角滑轨 · ▼ -1° 步进）
+    // 3. 右侧紧凑型 C1「战术弧形仰角仪」（顶 ▲ / 底 ▼ 轻点 ±1° & 长按连调 · 弧轨相对滑动零瞬跳）
     const showAimSlider =
       !this.overviewOn &&
       humanTurn &&
@@ -1493,120 +1509,196 @@ export class WormHud {
       sim.moveStyle !== 'sling' &&
       weaponUsesElevation(curW, jetpackOn);
 
+    if (!showAimSlider || !aw) {
+      if (this.aimHoldDir !== 0) {
+        this.aimHoldDir = 0;
+        this.aimHoldTime = 0;
+      }
+    }
+
     if (showAimSlider && aw) {
+      if (this.aimPid !== null && this.aimHoldDir !== 0 && !this.aimDragTrack) {
+        const stepDt = Math.min(0.05, Math.max(0, dt));
+        this.aimHoldTime += stepDt;
+        if (this.aimHoldTime > 0.2) {
+          const degPerSec = this.aimHoldTime > 0.65 ? 76 : 38;
+          const nextRad = Math.max(
+            AIM_MIN_RAD,
+            Math.min(AIM_MAX_RAD, aw.aim + this.aimHoldDir * ((degPerSec * Math.PI) / 180) * stepDt),
+          );
+          this.actions.onSetAim?.(nextRad);
+        }
+      }
+
       const aimStepVal = this.aimStepSp.step(0, dt);
       const clampedAim = Math.max(AIM_MIN_RAD, Math.min(AIM_MAX_RAD, aw.aim));
       const aimDeg = Math.round((clampedAim * 180) / Math.PI);
       const aimT = (clampedAim - AIM_MIN_RAD) / (AIM_MAX_RAD - AIM_MIN_RAD);
       const draggingAim = this.aimPid !== null && this.aimDragTrack;
+      const holdDir = this.aimHoldDir;
 
       this.qAimSlider.place(
         L,
         vp,
-        1404,
-        188,
-        114,
-        436,
+        1376,
+        354,
+        144,
+        388,
         1,
-        0.22,
-        `c1AimSliderV18|${aimDeg}|${draggingAim}`,
+        0.68,
+        `c1AimArcV23|${aimDeg}|${draggingAim}|${holdDir}`,
         ctx => {
-          const cx = 57;
+          // 向左微拱的战术弧形刻度弓（Canvas Y 轴向下：aBot = π - span 在底，aTop = π + span 在顶，顺时针经过 π）
+          const arcCx = 274;
+          const arcCy = 194;
+          const arcR = 196;
+          const span = 0.60; // 弧顶到弧底总张角
+          const angForT = (t: number) => Math.PI + (t - 0.5) * (span * 2);
+          const ptForT = (t: number, rOff = 0): [number, number] => {
+            const a = angForT(t);
+            return [arcCx + Math.cos(a) * (arcR + rOff), arcCy + Math.sin(a) * (arcR + rOff)];
+          };
 
-          // 半透明深海竞技场玻璃竖舱底座
+          const aTop = angForT(1);
+          const aBot = angForT(0);
+
+          // 轻盈弧形半透明底托（不再是生硬矩形音量条）
+          ctx.save();
           ctx.beginPath();
-          ctx.roundRect(16, 8, 82, 420, 41);
-          const bg = ctx.createLinearGradient(16, 8, 98, 428);
-          bg.addColorStop(0, 'rgba(18, 58, 118, 0.68)');
-          bg.addColorStop(1, 'rgba(7, 22, 52, 0.82)');
+          ctx.arc(arcCx, arcCy, arcR + 24, aBot, aTop, false);
+          ctx.arc(arcCx, arcCy, arcR - 22, aTop, aBot, true);
+          ctx.closePath();
+          const bg = ctx.createLinearGradient(54, 48, 128, 340);
+          bg.addColorStop(0, 'rgba(14, 46, 98, 0.54)');
+          bg.addColorStop(0.5, 'rgba(8, 28, 66, 0.72)');
+          bg.addColorStop(1, 'rgba(14, 46, 98, 0.54)');
           ctx.fillStyle = bg;
           ctx.fill();
-          ctx.lineWidth = 3.8;
+          ctx.lineWidth = 3.2;
           ctx.strokeStyle = BS_INK;
           ctx.stroke();
 
           ctx.beginPath();
-          ctx.roundRect(19, 11, 76, 414, 38);
-          ctx.lineWidth = 2.0;
-          ctx.strokeStyle = draggingAim ? 'rgba(255, 236, 110, 0.88)' : 'rgba(104, 228, 255, 0.56)';
+          ctx.arc(arcCx, arcCy, arcR + 21, aBot + 0.03, aTop - 0.03, false);
+          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = draggingAim ? 'rgba(255, 234, 96, 0.85)' : 'rgba(104, 228, 255, 0.45)';
           ctx.stroke();
+          ctx.restore();
 
-          // 顶部【+1°】微调步进圆钮
-          drawArenaCircleBtn(ctx, cx, 40, 26, '#2b6ee8', '#123885', {
-            rimCol: 'rgba(160, 232, 255, 0.72)',
-            borderW: 3.4,
-          });
-          drawVectorChevron(ctx, cx, 39, 13, 'up', '#ffffff');
-
-          // 底部【-1°】微调步进圆钮
-          drawArenaCircleBtn(ctx, cx, 396, 26, '#2b6ee8', '#123885', {
-            rimCol: 'rgba(160, 232, 255, 0.72)',
-            borderW: 3.4,
-          });
-          drawVectorChevron(ctx, cx, 397, 13, 'down', '#ffffff');
-
-          // 中央垂直刻度槽（上 +85° -> 下 -70°）
-          const railH = AIM_TRACK_BOT - AIM_TRACK_TOP;
+          // 弧形精密刻度凹槽轨
+          ctx.save();
           ctx.beginPath();
-          ctx.roundRect(cx - 6, AIM_TRACK_TOP, 12, railH, 6);
-          ctx.fillStyle = 'rgba(4, 12, 28, 0.86)';
-          ctx.fill();
-          ctx.lineWidth = 2.2;
-          ctx.strokeStyle = 'rgba(106, 218, 255, 0.42)';
+          ctx.arc(arcCx, arcCy, arcR, aBot, aTop, false);
+          ctx.lineWidth = 10;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = 'rgba(4, 12, 28, 0.86)';
           ctx.stroke();
 
+          // 放射状角度刻度线（0° 亮金标尺，每 15° 精密刻度）
           for (let d = -60; d <= 75; d += 15) {
             const rad = (d * Math.PI) / 180;
             const tt = (rad - AIM_MIN_RAD) / (AIM_MAX_RAD - AIM_MIN_RAD);
-            const ty = AIM_TRACK_BOT - tt * railH;
             const isZero = d === 0;
             const isMajor = d % 30 === 0;
-            const tickLen = isZero ? 22 : isMajor ? 15 : 9;
+            const [x1, y1] = ptForT(tt, isZero ? 18 : isMajor ? 14 : 10);
+            const [x2, y2] = ptForT(tt, isZero ? -16 : isMajor ? -12 : -9);
             ctx.beginPath();
-            ctx.moveTo(cx - tickLen, ty);
-            ctx.lineTo(cx - 8, ty);
-            ctx.moveTo(cx + 8, ty);
-            ctx.lineTo(cx + tickLen, ty);
-            ctx.lineWidth = isZero ? 2.8 : 1.8;
-            ctx.strokeStyle = isZero ? '#fff699' : 'rgba(130, 228, 255, 0.56)';
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.lineWidth = isZero ? 3.0 : 1.7;
+            ctx.strokeStyle = isZero ? '#ffe866' : 'rgba(130, 228, 255, 0.56)';
             ctx.stroke();
           }
 
-          // 从 0° 水平线到当前仰角的亮青色光柱
+          // 从 0° 水平基准线扫向当前仰角的高亮光弧
           const zeroT = (0 - AIM_MIN_RAD) / (AIM_MAX_RAD - AIM_MIN_RAD);
-          const zeroY = AIM_TRACK_BOT - zeroT * railH;
-          const thumbY = AIM_TRACK_BOT - aimT * railH;
-          const yTop = Math.min(zeroY, thumbY);
-          const ySpan = Math.max(2, Math.abs(thumbY - zeroY));
+          const aZero = angForT(zeroT);
+          const aCur = angForT(aimT);
           ctx.beginPath();
-          ctx.roundRect(cx - 4, yTop, 8, ySpan, 4);
-          ctx.fillStyle = draggingAim ? '#ffe94a' : '#3bf0ff';
+          ctx.arc(arcCx, arcCy, arcR, aZero, aCur, aCur < aZero);
+          ctx.lineWidth = 6.5;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = draggingAim ? '#ffe94a' : '#3ef2ff';
+          ctx.stroke();
+          ctx.restore();
+
+          // 弧顶【▲ +1°】与弧底【▼ -1°】微调步进圆钮（沿弧线自然延伸，支持轻点步进 + 长按发光连调）
+          const [upX, upY] = [110, 36];
+          const [dnX, dnY] = [110, 352];
+          drawArenaCircleBtn(
+            ctx,
+            upX,
+            upY,
+            26,
+            holdDir === 1 ? BS_YELLOW_TOP : '#2a6ce8',
+            holdDir === 1 ? BS_ORANGE_BOT : '#11347d',
+            {
+              rimCol: holdDir === 1 ? '#fff799' : 'rgba(156, 232, 255, 0.78)',
+              glowCol: holdDir === 1 ? 'rgba(255, 224, 72, 0.6)' : undefined,
+              borderW: 3.4,
+            },
+          );
+          drawVectorChevron(ctx, upX, upY - 1, 13, 'up', '#ffffff');
+
+          drawArenaCircleBtn(
+            ctx,
+            dnX,
+            dnY,
+            26,
+            holdDir === -1 ? BS_YELLOW_TOP : '#2a6ce8',
+            holdDir === -1 ? BS_ORANGE_BOT : '#11347d',
+            {
+              rimCol: holdDir === -1 ? '#fff799' : 'rgba(156, 232, 255, 0.78)',
+              glowCol: holdDir === -1 ? 'rgba(255, 224, 72, 0.6)' : undefined,
+              borderW: 3.4,
+            },
+          );
+          drawVectorChevron(ctx, dnX, dnY + 1, 13, 'down', '#ffffff');
+
+          // 沿弧线游走的悬浮瞄准读数标（带准星圆点与高对比实时角度值）
+          const [tx, ty] = ptForT(aimT, 0);
+          const bx = tx - 14;
+          const bw = draggingAim ? 86 : 78;
+          const bh = draggingAim ? 38 : 34;
+
+          ctx.save();
+          // 弧轨定位准星珠
+          ctx.beginPath();
+          ctx.arc(tx, ty, draggingAim ? 8.5 : 7, 0, Math.PI * 2);
+          ctx.fillStyle = draggingAim ? '#fff48f' : '#74faff';
+          ctx.fill();
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = BS_INK;
+          ctx.stroke();
+
+          // 斜切胶囊角度牌（贴在弧线外侧不压刻度）
+          ctx.beginPath();
+          ctx.roundRect(bx - bw * 0.5, ty - bh * 0.5 + 2.5, bw, bh, bh * 0.5);
+          ctx.fillStyle = 'rgba(4, 10, 24, 0.58)';
           ctx.fill();
 
-          // 锁角滑块手柄（实时显示精确仰角数值）
-          const tw = 74;
-          const th = 36;
           ctx.beginPath();
-          ctx.roundRect(cx - tw * 0.5, thumbY - th * 0.5 + 2.5, tw, th, 18);
-          ctx.fillStyle = 'rgba(4, 10, 24, 0.52)';
-          ctx.fill();
-
-          ctx.beginPath();
-          ctx.roundRect(cx - tw * 0.5, thumbY - th * 0.5, tw, th, 18);
-          const tg = ctx.createLinearGradient(0, thumbY - th * 0.5, 0, thumbY + th * 0.5);
+          ctx.roundRect(bx - bw * 0.5, ty - bh * 0.5, bw, bh, bh * 0.5);
+          const tg = ctx.createLinearGradient(0, ty - bh * 0.5, 0, ty + bh * 0.5);
           tg.addColorStop(0, draggingAim ? BS_YELLOW_TOP : '#36dcff');
-          tg.addColorStop(1, draggingAim ? BS_ORANGE_BOT : '#0e7ae6');
+          tg.addColorStop(1, draggingAim ? BS_ORANGE_BOT : '#0d76e0');
           ctx.fillStyle = tg;
           ctx.fill();
           ctx.lineWidth = 3.4;
           ctx.strokeStyle = BS_INK;
           ctx.stroke();
 
-          drawBrawlText(ctx, `${aimDeg > 0 ? `+${aimDeg}` : aimDeg}°`, cx, thumbY + 1, {
-            size: 19,
+          ctx.beginPath();
+          ctx.roundRect(bx - bw * 0.5 + 3, ty - bh * 0.5 + 2.5, bw - 6, bh * 0.36, bh * 0.25);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
+          ctx.fill();
+
+          drawBrawlText(ctx, `${aimDeg > 0 ? `+${aimDeg}` : aimDeg}°`, bx, ty + 1, {
+            size: draggingAim ? 21 : 19,
             color: '#ffffff',
             strokeW: 5.2,
           });
+          ctx.restore();
         },
         { offsetY: -aimStepVal * 2.5 },
       );
@@ -2334,6 +2426,22 @@ export class WormHud {
           ctx.stroke();
 
           if (!jetpackOn) {
+            // 左右半区定速感应亮弧（按下哪一侧立即亮起电光青反馈，传达点按即走/定速干脆手感）
+            if (Math.abs(sx) > 0.08) {
+              ctx.save();
+              ctx.beginPath();
+              if (sx < 0) {
+                ctx.arc(cx, cy, outerR - 5, Math.PI * 0.62, Math.PI * 1.38);
+              } else {
+                ctx.arc(cx, cy, outerR - 5, -Math.PI * 0.38, Math.PI * 0.38);
+              }
+              ctx.lineWidth = 8;
+              ctx.lineCap = 'round';
+              ctx.strokeStyle = 'rgba(104, 248, 255, 0.78)';
+              ctx.stroke();
+              ctx.restore();
+            }
+
             // 水平微调走位导轨槽（明确传达纯左右走位语义）
             ctx.beginPath();
             ctx.roundRect(cx - 56, cy - 15, 112, 30, 15);
@@ -2616,9 +2724,11 @@ export class WormHud {
           ctx.fillRect(42, 80, 40, 10);
           drawBrawlEmoteIcon(ctx, spec.icon, 52, 49, 72);
           drawBrawlText(ctx, spec.bubbleText, 140, 49, {
-            size: 26,
-            color: '#18223d',
-            strokeW: 0,
+            size: 25,
+            color: '#ff9618',
+            botColor: '#ff3e1c',
+            strokeW: 4.4,
+            shadowY: 1.8,
             maxWidth: 108,
           });
           ctx.restore();

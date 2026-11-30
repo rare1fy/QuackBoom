@@ -331,12 +331,10 @@ export class WormShow {
   private labMove: MoveStyle = 'walk';
   private labRule: PlayRule = 'classic';
 
-  // 智能镜头状态、摇杆侦察视野偏置与拖拽巡看状态
+  // 智能镜头状态与拖拽巡看状态
   private camX = 0;
   private camY = 9;
   private camZ = TUNE.camZ;
-  private scoutOffX = 0;
-  private scoutOffY = 0;
   private kickVel = V3();
   private panActive = false;
   private panX = 0;
@@ -1600,10 +1598,12 @@ export class WormShow {
     const nowMs = performance.now();
     const preserveAim = nowMs - this.onlineMatch.lastAimTouchMs < 420 || !!this.pendingDirectAim;
     const preserveCharge = this.oscChargeActive || this.inp.fireDown;
+    const preserveMove = Math.abs(this.inp.stickX) > 0.02;
     this.sim.applySnapshot(snap, {
       localTeam: this.onlineMatch.info.myTeam,
       preserveLocalAim: preserveAim,
       preserveLocalCharge: preserveCharge,
+      preserveLocalMove: preserveMove,
       smoothAlpha: 0.68,
     });
 
@@ -1729,8 +1729,6 @@ export class WormShow {
     this.hud.toggleCrate(false);
     this.setOverview(false, true);
     this.customCamZ = 0;
-    this.scoutOffX = 0;
-    this.scoutOffY = 0;
     this.panActive = false;
     this.panPointerId = null;
     this.slingPointerId = null;
@@ -1803,7 +1801,7 @@ export class WormShow {
 
     if (!nearestFoe) {
       return {
-        x: clamp(aw.x + aw.facing * 1.5, -HALF_W + 2, HALF_W - 2),
+        x: clamp(aw.x, -HALF_W + 2, HALF_W - 2),
         y: clamp(aw.y + 1.4, sim.waterY + 2, 26),
         z: TUNE.camZ,
       };
@@ -2982,6 +2980,7 @@ export class WormShow {
 
       const focus = this.lobby.plazaFocus;
       const previewHero = focus === 'brawlers' ? this.lobby.inspectHeroId : this.save.captainId;
+      this.plaza.showGravePreview = focus === 'brawlers' && this.lobby.wardrobeTab === 'graves';
       this.plaza.syncRoster(this.save, previewHero);
       this.plaza.update(rdt, clock.rtime, focus);
 
@@ -3095,7 +3094,7 @@ export class WormShow {
         }
       }
       this.sendOnlineIntentIfNeeded(onlineIntent);
-      sim.stepClientSmoothing(dt);
+      sim.stepClientSmoothing(dt, onlineIntent, this.isHumanTurn());
     } else {
       const subSteps = dt > 1 / 32 ? 2 : 1;
       const subDt = dt / subSteps;
@@ -3506,20 +3505,18 @@ export class WormShow {
       ty = Math.max(sim.waterY + 6.5, 9.8);
       trackSpeed = 5.0;
     } else {
-      const canScout =
-        this.isHumanTurn() &&
-        (sim.phase === 'turn' || sim.phase === 'retreat') &&
-        !this.slingDragging &&
-        !sim.activeWorm?.jetpack;
-      const wantScoutX = canScout && Math.abs(this.inp.stickX) > 0.05 ? this.inp.stickX * 2.0 : 0;
-      const wantScoutY = 0;
-      this.scoutOffX = damp(this.scoutOffX, wantScoutX, 7.6, rdt);
-      this.scoutOffY = damp(this.scoutOffY, wantScoutY, 7.6, rdt);
-
       let flyingWorm = null;
       let bestSpd = 2.8;
       for (const w of sim.worms) {
         if (!w.alive) continue;
+        // 主动回合/撤离期正常跳跃或喷气包飞行不抢切镜头，避免走位起跳落地来回甩镜变焦；仅追踪被击飞打滑或非主动行动坠落角色
+        if (
+          w === sim.activeWorm &&
+          !w.sliding &&
+          (sim.phase === 'turn' || sim.phase === 'retreat')
+        ) {
+          continue;
+        }
         const spd = Math.hypot(w.vx, w.vy);
         if ((w.sliding || !w.grounded) && spd > bestSpd) {
           bestSpd = spd;
@@ -3528,7 +3525,7 @@ export class WormShow {
       }
 
       if (flyingWorm) {
-        tx = clamp(flyingWorm.x + flyingWorm.vx * 0.08, -HALF_W - 2, HALF_W + 2);
+        tx = clamp(flyingWorm.x, -HALF_W - 2, HALF_W + 2);
         ty = clamp(flyingWorm.y + 1.0, sim.waterY + 1.5, 29);
         trackSpeed = 8.2;
         this.panActive = false;
@@ -3538,25 +3535,24 @@ export class WormShow {
         trackSpeed = 12.0;
       } else if (sim.activeWorm && sim.activeWorm.alive) {
         const w = sim.activeWorm;
-        const scoutingNow = Math.hypot(wantScoutX, wantScoutY) > 0.25;
         if (sim.phase === 'turn' && sim.weapon === 'airstrike' && !w.jetpack && this.beaconFocusT > 0) {
-          tx = clamp(sim.targetX + this.scoutOffX, -HALF_W, HALF_W);
-          ty = clamp(Math.max(sim.waterY + 2.5, sim.terrain.surfaceY(sim.targetX) + 1.8) + this.scoutOffY, sim.waterY + 2, 27);
+          tx = clamp(sim.targetX, -HALF_W, HALF_W);
+          ty = clamp(Math.max(sim.waterY + 2.5, sim.terrain.surfaceY(sim.targetX) + 1.8), sim.waterY + 2, 27);
           trackSpeed = 7.5;
         } else if (sim.phase === 'turn' && this.isHumanTurn() && w.moveGoalX === null) {
-          // 人类回合待机/准备拉弓：敌我双框智能构图 + 叠加上下推摇杆的战场侦察视野偏向！
+          // 人类回合走位/待机：稳态敌我双框构图（无移动提前量，避免微调位置时镜头左右晃动）
           const dual = this.computeDualFrameTarget();
-          tx = clamp(dual.x + this.scoutOffX, -HALF_W + 1.8, HALF_W - 1.8);
-          ty = clamp(dual.y + this.scoutOffY, sim.waterY + 1.6, 27.5);
+          tx = clamp(dual.x, -HALF_W + 1.8, HALF_W - 1.8);
+          ty = clamp(dual.y, sim.waterY + 1.6, 27.5);
           if (this.customCamZ <= 0 && !this.overviewOn) {
             wantZ = dual.z * Math.max(1, 1.35 / Math.max(0.85, aspect));
           }
-          trackSpeed = scoutingNow ? 8.2 : 5.2;
+          trackSpeed = 5.2;
         } else {
-          const calmLead = Math.min(1.05, TUNE.camLead * 0.42);
-          tx = clamp(w.x + w.facing * calmLead + this.scoutOffX, -HALF_W + 1, HALF_W - 1);
-          ty = clamp(w.y + 1.25 + this.scoutOffY, sim.waterY + 1.8, 27.5);
-          trackSpeed = scoutingNow ? 8.2 : 5.6;
+          // 撤离/自动走位/喷气包/AI 回合：直接平滑居中跟随角色，不叠加朝向与移动提前量
+          tx = clamp(w.x, -HALF_W + 1, HALF_W - 1);
+          ty = clamp(w.y + 1.25, sim.waterY + 1.8, 27.5);
+          trackSpeed = 5.6;
         }
       }
     }
@@ -4091,8 +4087,6 @@ export class WormShow {
 
         case 'turn': {
           this.panActive = false;
-          this.scoutOffX = 0;
-          this.scoutOffY = 0;
           this.slingDragging = false;
           this.slingCancel = false;
           this.slingCamLocked = false;
@@ -4325,6 +4319,7 @@ export class WormShow {
         this.lobby.wardrobeBubbleTimer = 0;
         this.lobby.wardrobeBubbleEmote = null;
         if (tab === 'graves') this.plaza.syncGravePreview(this.save.equippedGrave);
+        this.plaza.showGravePreview = tab === 'graves';
         this.snapPlazaCameraNow();
         return this.lobby.wardrobeTab;
       },

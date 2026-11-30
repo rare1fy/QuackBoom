@@ -104,6 +104,11 @@ export interface Worm {
   /** 陆地血量归零待 settle 后在 damage 阶段执行经典自爆留墓碑 */
   pendingDeath?: boolean;
   pendingKillerId?: number;
+  /** 离地宽限（土狼时间）、跳跃输入缓冲与原地反身轻点保护（秒） */
+  coyoteT?: number;
+  jumpBufT?: number;
+  backflipBufT?: number;
+  turnHoldT?: number;
 }
 
 export type ProjKind =
@@ -763,13 +768,14 @@ export class Sim {
     };
   }
 
-  /** 客户端接收权威快照平滑对齐（保护本地正在拖动的锁角滑杆与往返蓄力手感） */
+  /** 客户端接收权威快照平滑对齐（保护本地正在拖动的锁角滑杆、走位预测与往返蓄力手感） */
   applySnapshot(
     snap: SimSnapshot,
     opts?: {
       localTeam?: 0 | 1;
       preserveLocalAim?: boolean;
       preserveLocalCharge?: boolean;
+      preserveLocalMove?: boolean;
       smoothAlpha?: number;
     },
   ): void {
@@ -781,6 +787,11 @@ export class Sim {
       opts?.localTeam !== undefined &&
       snap.activeTeam === opts.localTeam &&
       snap.phase === 'turn' &&
+      !turnChanged;
+    const isMyMovePhase =
+      opts?.localTeam !== undefined &&
+      snap.activeTeam === opts.localTeam &&
+      (snap.phase === 'turn' || snap.phase === 'retreat') &&
       !turnChanged;
 
     this.phase = snap.phase;
@@ -824,8 +835,19 @@ export class Sim {
         });
         continue;
       }
+      const isLocalMovingActive =
+        isMyMovePhase &&
+        !!opts?.preserveLocalMove &&
+        w.id === snap.activeId &&
+        !sw.sliding &&
+        !sw.skid;
       const dist = Math.hypot(sw.x - w.x, sw.y - w.y);
-      if (alpha < 0.99 && w.alive && sw.alive && dist < 1.85) {
+      if (isLocalMovingActive && w.alive && sw.alive && dist < 1.35) {
+        // 本地走位预测中：小误差温柔收敛，避免 50ms 快照反复回拽导致粘滞卡顿
+        const recAlpha = dist < 0.28 ? 0.18 : 0.34;
+        w.x += (sw.x - w.x) * recAlpha;
+        w.y += (sw.y - w.y) * recAlpha;
+      } else if (alpha < 0.99 && w.alive && sw.alive && dist < 1.85) {
         w.x += (sw.x - w.x) * alpha;
         w.y += (sw.y - w.y) * alpha;
       } else {
@@ -834,8 +856,11 @@ export class Sim {
       }
       w.vx = sw.vx;
       w.vy = sw.vy;
-      if (!(isMyTurn && opts?.preserveLocalAim && w.id === snap.activeId)) {
+      const keepAim = isMyTurn && opts?.preserveLocalAim && w.id === snap.activeId;
+      if (!keepAim && !isLocalMovingActive) {
         w.facing = sw.facing;
+      }
+      if (!keepAim) {
         w.aim = sw.aim;
       }
       w.hp = sw.hp;
@@ -892,8 +917,12 @@ export class Sim {
     this.graves = snap.graves.map((g) => ({ ...g }));
   }
 
-  /** 客户端在两次 20Hz 权威包之间做 60fps 视觉外推平滑（绝不自行触发爆炸或结算） */
-  stepClientSmoothing(dt: number): void {
+  /** 客户端在两次 20Hz 权威包之间做 60fps 视觉外推平滑 + 本地走位即时预测（绝不自行触发爆炸或结算） */
+  stepClientSmoothing(
+    dt: number,
+    localIntent?: TurnIntent | null,
+    isMyTurn = false
+  ): void {
     if (dt <= 0 || this.phase === 'over') return;
     const cdt = Math.min(dt, 0.05);
     if (this.waterY < this.waterTargetY) {
@@ -902,8 +931,45 @@ export class Sim {
     if (this.phase === 'turn' || this.phase === 'retreat') {
       this.turnTimer = Math.max(0, this.turnTimer - cdt);
     }
+
+    // 我方联机回合本地走位与调角即时预测（消除 50ms 权威包步进跳跃感与 RTT 黏滞延迟）
+    let predictedId = -1;
+    if (
+      isMyTurn &&
+      localIntent &&
+      (this.phase === 'turn' || this.phase === 'retreat') &&
+      this.activeWorm &&
+      this.activeWorm.alive &&
+      !this.activeWorm.sliding &&
+      !this.activeWorm.skid &&
+      !this.activeWorm.pendingDeath
+    ) {
+      const aw = this.activeWorm;
+      if (!this.charging && !aw.jetpack && this.weapon !== 'airstrike') {
+        if (Math.abs(localIntent.moveX) > 0.01) {
+          predictedId = aw.id;
+          const dir: 1 | -1 = localIntent.moveX > 0 ? 1 : -1;
+          if (aw.grounded && dir !== aw.facing) {
+            aw.facing = dir;
+            aw.turnHoldT = 0.055;
+          } else if ((aw.turnHoldT ?? 0) > 0) {
+            aw.turnHoldT = Math.max(0, (aw.turnHoldT ?? 0) - cdt);
+          } else if (aw.grounded) {
+            this.stepGroundWalk(aw, dir * Math.min(1, Math.abs(localIntent.moveX)), cdt);
+          } else {
+            aw.facing = dir;
+          }
+        } else {
+          aw.turnHoldT = 0;
+        }
+      }
+      if (this.phase === 'turn' && !localIntent.slingAim && Math.abs(localIntent.aimY) > 0.005) {
+        aw.aim = clamp(aw.aim + localIntent.aimY * 1.75 * cdt, AIM_MIN, AIM_MAX);
+      }
+    }
+
     for (const w of this.worms) {
-      if (!w.alive) continue;
+      if (!w.alive || w.id === predictedId) continue;
       if (w.hurtT > 0) w.hurtT = Math.max(0, w.hurtT - cdt);
       if (!w.grounded || Math.abs(w.vx) > 0.06 || Math.abs(w.vy) > 0.06) {
         const nx = clamp(w.x + w.vx * cdt, -HALF_W - 3, HALF_W + 3);
@@ -1920,6 +1986,68 @@ export class Sim {
     this.applyWalkAndJump(w, dt, intent, evs);
   }
 
+  /** 贴坡分段地面行走：自动越过弹坑细碎凸起、陡坡自然折减移速、杜绝贴壁卡死 */
+  private stepGroundWalk(w: Worm, moveInput: number, dt: number): number {
+    const sc = w.bodyScale || 1;
+    const baseDist = clamp(moveInput, -1, 1) * 3.55 * dt;
+    const segs = Math.abs(baseDist) > 0.045 ? 2 : 1;
+    const subDx = baseDist / segs;
+    let movedTotal = 0;
+
+    for (let s = 0; s < segs; s++) {
+      if (!w.grounded) break;
+      const prevX = w.x;
+      const stepX = clamp(w.x + subDx, -HALF_W + 0.4, HALF_W - 0.4);
+      if (!this.wormCollides(stepX, w.y, sc)) {
+        w.x = stepX;
+        // 顺滑贴合圆弧弹坑下坡与矮阶
+        let snapped = false;
+        for (let drop = 0.025; drop <= 0.72; drop += 0.025) {
+          if (this.wormCollides(w.x, w.y - drop, sc)) {
+            w.y = w.y - drop + 0.025;
+            snapped = true;
+            break;
+          }
+        }
+        if (!snapped && !this.wormHasGround(w.x, w.y, sc)) {
+          w.grounded = false;
+        }
+      } else {
+        // 顺滑攀爬圆弧弹坑斜壁与 <= 0.72m 的矮台阶，并按爬升坡度合理折减水平步幅
+        let climbed = false;
+        for (let climb = 0.025; climb <= 0.72; climb += 0.025) {
+          if (
+            !this.wormCollides(w.x, w.y + climb, sc) &&
+            !this.wormCollides(stepX, w.y + climb, sc)
+          ) {
+            const slopeRatio = climb / Math.max(0.015, Math.abs(subDx));
+            const slopeFactor = slopeRatio > 0.85 ? clamp(1 / Math.hypot(1, slopeRatio * 0.65), 0.62, 0.94) : 1;
+            const adjX = w.x + (stepX - w.x) * slopeFactor;
+            if (!this.wormCollides(adjX, w.y + climb, sc)) {
+              w.x = adjX;
+              w.y = w.y + climb;
+              // 贴回真实斜坡表面防止微悬空
+              for (let settle = 0.025; settle <= climb; settle += 0.025) {
+                if (this.wormCollides(w.x, w.y - settle, sc)) {
+                  w.y = w.y - settle + 0.025;
+                  break;
+                }
+              }
+            } else {
+              w.x = stepX;
+              w.y = w.y + climb;
+            }
+            climbed = true;
+            break;
+          }
+        }
+        if (!climbed) break;
+      }
+      movedTotal += Math.abs(w.x - prevX);
+    }
+    return movedTotal;
+  }
+
   private applyWalkAndJump(
     w: Worm,
     dt: number,
@@ -1927,58 +2055,59 @@ export class Sim {
     evs: WormEv[]
   ): void {
     if ((w.getupT ?? 0) > 0 || w.skid || w.pendingDeath) return;
-    const sc = w.bodyScale || 1;
+
+    // 跳跃输入缓冲（落地前 0.12s 内按下跳/后空翻，着地瞬间立即响应不吞键）
+    if (intent.backflip) {
+      w.backflipBufT = 0.12;
+      w.jumpBufT = 0;
+    } else if (intent.jump) {
+      w.jumpBufT = 0.12;
+    } else {
+      if ((w.jumpBufT ?? 0) > 0) w.jumpBufT = Math.max(0, (w.jumpBufT ?? 0) - dt);
+      if ((w.backflipBufT ?? 0) > 0) w.backflipBufT = Math.max(0, (w.backflipBufT ?? 0) - dt);
+    }
+
     if (Math.abs(intent.moveX) > 0.01) {
-      w.facing = intent.moveX > 0 ? 1 : -1;
+      const wantDir: 1 | -1 = intent.moveX > 0 ? 1 : -1;
       if (w.grounded) {
-        const prevX = w.x;
-        const stepX = w.x + clamp(intent.moveX, -1, 1) * 3.6 * dt;
-        if (!this.wormCollides(stepX, w.y, sc)) {
-          w.x = stepX;
-          // 顺滑贴合圆弧弹坑下坡与矮阶
-          let snapped = false;
-          for (let drop = 0.03; drop <= 0.72; drop += 0.03) {
-            if (this.wormCollides(w.x, w.y - drop, sc)) {
-              w.y = w.y - drop + 0.03;
-              snapped = true;
-              break;
-            }
-          }
-          if (!snapped && !this.wormHasGround(w.x, w.y, sc)) {
-            w.grounded = false;
-          }
+        if (wantDir !== w.facing) {
+          // 轻点反方向先原地干脆转身并微顿 0.055s，悬崖边调头不冲海；按住立即迈步！
+          w.facing = wantDir;
+          w.turnHoldT = 0.055;
+        } else if ((w.turnHoldT ?? 0) > 0) {
+          w.turnHoldT = Math.max(0, (w.turnHoldT ?? 0) - dt);
         } else {
-          // 顺滑攀爬圆弧弹坑斜壁与 <= 0.76m 的矮台阶
-          for (let climb = 0.03; climb <= 0.76; climb += 0.03) {
-            if (
-              !this.wormCollides(w.x, w.y + climb, sc) &&
-              !this.wormCollides(stepX, w.y + climb, sc)
-            ) {
-              w.x = stepX;
-              w.y = w.y + climb;
-              break;
-            }
-          }
+          const moved = this.stepGroundWalk(w, intent.moveX, dt);
+          this.recordFootstepsForEgg(w, moved, evs);
         }
-        this.recordFootstepsForEgg(w, Math.abs(w.x - prevX), evs);
       } else {
+        w.facing = wantDir;
+        w.turnHoldT = 0;
         // 收敛常规跳跃空中横移幅度（对标 Worms 精准跳台手感，与喷气包清晰区隔）
         w.vx = clamp(w.vx + intent.moveX * 2.4 * dt, -7.2, 7.2);
       }
+    } else {
+      w.turnHoldT = 0;
     }
 
     const moonBoost = this.mutators.has('moon') ? 1.16 : 1;
-    if (w.grounded) {
-      if (intent.backflip) {
+    const canGroundJump = w.grounded || ((w.coyoteT ?? 0) > 0 && !w.sliding && !w.jetpack);
+    if (canGroundJump) {
+      if ((w.backflipBufT ?? 0) > 0) {
         w.vx = -w.facing * 2.3;
         w.vy = 11.2 * moonBoost;
         w.grounded = false;
+        w.coyoteT = 0;
+        w.jumpBufT = 0;
+        w.backflipBufT = 0;
         w.jumpWindowT = 0;
         evs.push({ type: 'jump', wormId: w.id, backflip: true });
-      } else if (intent.jump) {
+      } else if ((w.jumpBufT ?? 0) > 0) {
         w.vx = w.facing * 5.2;
         w.vy = 8.4 * moonBoost;
         w.grounded = false;
+        w.coyoteT = 0;
+        w.jumpBufT = 0;
         w.jumpWindowT = 0.34;
         evs.push({ type: 'jump', wormId: w.id, backflip: false });
       }
@@ -1992,6 +2121,8 @@ export class Sim {
       w.vx = -w.facing * 2.45;
       w.vy = 11.4 * moonBoost;
       w.jumpWindowT = 0;
+      w.jumpBufT = 0;
+      w.backflipBufT = 0;
       evs.push({ type: 'jump', wormId: w.id, backflip: true });
     }
   }
@@ -3700,6 +3831,11 @@ export class Sim {
       if (w.getupT && w.getupT > 0) w.getupT = Math.max(0, w.getupT - dt);
       if (w.jumpWindowT && w.jumpWindowT > 0) {
         w.jumpWindowT = w.grounded ? 0 : Math.max(0, w.jumpWindowT - dt);
+      }
+      if (w.grounded && !w.sliding && !w.skid) {
+        w.coyoteT = 0.11;
+      } else if (w.coyoteT && w.coyoteT > 0) {
+        w.coyoteT = Math.max(0, w.coyoteT - dt);
       }
 
       this.depenetrateWorm(w);

@@ -7,7 +7,7 @@ export const TUNE = {
   camOverviewZ: 52,
   camLiftY: 1.75,
   camFov: 30,
-  camLead: 2.2,
+  camLead: 0,
   // 打击感权重
   hitstop: 1,
   shake: 1,
@@ -28,7 +28,6 @@ export const TUNE_UI: Array<[TuneKey, string, number, number, number]> = [
   ['camOverviewZ', '总览镜头距离', 38, 72, 1],
   ['camLiftY', '镜头微俯高度', 0, 6, 0.2],
   ['camFov', '镜头视角 FOV', 20, 48, 1],
-  ['camLead', '瞄准前引距离', 0, 6, 0.2],
   ['hitstop', '顿帧强度倍数', 0, 2.5, 0.05],
   ['shake', '震屏强度倍数', 0, 2.5, 0.05],
   ['turnSec', '单回合限时(秒)', 10, 60, 1],
