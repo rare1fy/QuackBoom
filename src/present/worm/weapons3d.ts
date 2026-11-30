@@ -73,9 +73,17 @@ const P = {
   tankBlue: 0x3685e2,
   tankBlueLight: 0x5cacff,
   lensCyan: 0x6ce2ff,
+  // 圣光纯金与翡翠玻璃
+  goldPure: 0xffe252,
+  goldRich: 0xf0b21a,
+  emeraldGlass: 0x2ca868,
+  emeraldBright: 0x58d88c,
+  woolWhite: 0xf7f5ee,
+  woolShadow: 0xd8d2c5,
   // 火花与指示灯
   flameOrange: 0xff8c24,
   flameYellow: 0xfff070,
+  flameCyan: 0x5ce8ff,
 };
 
 interface BuiltGeo {
@@ -340,13 +348,115 @@ function jetpackParts(): Part[] {
   ];
 }
 
+function clusterParts(): Part[] {
+  // 破片菠萝弹：精钢蓝灰多面破片罐 + 警示红腰环 + 顶部四颗露头子雷凸点 + 黄铜拉环
+  return [
+    [0.04, 0.04, 0, 0.25, 0.28, 0.25, P.iron],
+    [0.04, 0.04, 0, 0.29, 0.09, 0.29, P.red],
+    [-0.06, 0.12, 0.06, 0.09, 0.09, 0.09, P.steelBright],
+    [0.14, 0.12, 0.06, 0.09, 0.09, 0.09, P.steelBright],
+    [-0.06, -0.05, -0.06, 0.09, 0.09, 0.09, P.steel],
+    [0.14, -0.05, -0.06, 0.09, 0.09, 0.09, P.steel],
+    [0.04, 0.22, 0, 0.13, 0.08, 0.13, P.brass],
+    [0.15, 0.24, 0.05, 0.10, 0.03, 0.03, P.brassBright],
+    [0.15, 0.16, 0.05, 0.10, 0.03, 0.03, P.brassBright],
+    [0.19, 0.20, 0.05, 0.03, 0.10, 0.03, P.brassBright],
+  ];
+}
+
+function holyParts(): Part[] {
+  // 圣光金鸭蛋：24K 纯金球蛋 + 绯红天鹅绒腰带 + 顶戴发光纯金圣十字冠
+  return [
+    [0.02, 0.02, 0, 0.25, 0.30, 0.25, P.goldPure],
+    [0.02, 0.02, 0, 0.29, 0.22, 0.22, P.goldPure],
+    [0.02, 0.02, 0, 0.22, 0.22, 0.29, P.goldRich],
+    [0.02, 0.02, 0, 0.30, 0.055, 0.30, P.red],
+    [0.02, 0.02, 0.155, 0.07, 0.07, 0.03, P.flameYellow, true],
+    [0.02, 0.20, 0, 0.12, 0.06, 0.12, P.brass],
+    // 顶部神圣发光十字架
+    [0.02, 0.31, 0, 0.055, 0.19, 0.055, P.goldPure, true],
+    [0.02, 0.33, 0, 0.17, 0.055, 0.055, P.goldPure, true],
+  ];
+}
+
+function sheepParts(): Part[] {
+  // 暴走发条自爆鸡：圆滚滚白绒躯 + 橙红尖喙与红冠 + 背部黄金发条钥匙 + 冒火引信尾
+  return [
+    [0.0, 0.05, 0, 0.30, 0.24, 0.24, P.woolWhite],
+    [0.0, 0.05, 0, 0.24, 0.27, 0.27, P.woolShadow],
+    // 前探黑脸头与鲜橙小嘴、鸡冠
+    [0.18, 0.12, 0, 0.14, 0.15, 0.16, P.woolWhite],
+    [0.27, 0.11, 0, 0.09, 0.06, 0.08, P.flameOrange],
+    [0.18, 0.22, 0, 0.09, 0.07, 0.05, P.redBright],
+    [0.22, 0.15, 0.085, 0.04, 0.04, 0.02, P.ironDark],
+    [0.22, 0.15, -0.085, 0.04, 0.04, 0.02, P.ironDark],
+    // 四个小短脚
+    [-0.08, -0.10, 0.07, 0.06, 0.10, 0.06, P.flameOrange],
+    [0.08, -0.10, 0.07, 0.06, 0.10, 0.06, P.flameOrange],
+    [-0.08, -0.10, -0.07, 0.06, 0.10, 0.06, P.flameOrange],
+    [0.08, -0.10, -0.07, 0.06, 0.10, 0.06, P.flameOrange],
+    // 背部黄金发条与赤红爆炸腰带
+    [0.0, 0.05, 0, 0.10, 0.26, 0.28, P.red],
+    [-0.02, 0.24, 0, 0.04, 0.10, 0.04, P.brassBright],
+    [-0.02, 0.30, 0, 0.16, 0.05, 0.04, P.brassBright],
+    [-0.17, 0.14, 0, 0.07, 0.07, 0.07, P.flameYellow, true],
+  ];
+}
+
+function petrolParts(): Part[] {
+  // 汽油燃烧瓶：翠绿玻璃瓶身 + 内部琥珀汽油 + 瓶颈白布条 + 熊熊烈焰芯
+  return [
+    [0.02, -0.04, 0, 0.19, 0.24, 0.19, P.emeraldGlass],
+    [0.02, -0.08, 0, 0.16, 0.14, 0.21, P.flameOrange],
+    [0.02, 0.03, 0, 0.20, 0.07, 0.20, P.emeraldBright],
+    [0.02, 0.14, 0, 0.09, 0.14, 0.09, P.emeraldGlass],
+    [0.02, 0.22, 0, 0.11, 0.05, 0.11, P.ivory],
+    [0.06, 0.28, 0, 0.08, 0.06, 0.06, P.ivory],
+    [0.09, 0.34, 0, 0.12, 0.12, 0.12, P.flameOrange, true],
+    [0.09, 0.39, 0, 0.08, 0.09, 0.08, P.flameYellow, true],
+  ];
+}
+
+function firepunchParts(): Part[] {
+  // 火焰升龙拳套：大号赤红拳套 + 黄铜护腕 + 四周跃动烈焰尖角
+  return [
+    [-0.04, 0.0, 0, 0.14, 0.16, 0.16, P.brass],
+    [0.12, 0.02, 0, 0.26, 0.24, 0.24, P.red],
+    [0.16, 0.12, 0, 0.18, 0.08, 0.20, P.redBright],
+    [0.06, -0.08, 0.09, 0.12, 0.10, 0.10, P.redDark],
+    [0.24, 0.08, 0, 0.12, 0.14, 0.18, P.flameOrange, true],
+    [0.29, 0.14, 0, 0.09, 0.10, 0.10, P.flameYellow, true],
+    [0.14, 0.20, 0, 0.12, 0.09, 0.12, P.flameOrange, true],
+  ];
+}
+
+function blowtorchParts(): Part[] {
+  // 喷火钻地枪：钴蓝高压焊气罐 + 弯铜导管 + 长铁钻嘴 + 炽蓝火焰喷束
+  return [
+    [-0.08, -0.04, 0, 0.16, 0.32, 0.16, P.tankBlue],
+    [-0.08, 0.02, 0, 0.18, 0.06, 0.18, P.ivory],
+    [-0.08, 0.14, 0, 0.10, 0.07, 0.10, P.brass],
+    [0.06, 0.15, 0, 0.24, 0.07, 0.07, P.brassBright],
+    [0.24, 0.14, 0, 0.24, 0.10, 0.10, P.ironDark],
+    [0.38, 0.14, 0, 0.08, 0.14, 0.14, P.steel],
+    [0.50, 0.14, 0, 0.18, 0.11, 0.11, P.flameCyan, true],
+    [0.60, 0.14, 0, 0.12, 0.07, 0.07, P.flameYellow, true],
+  ];
+}
+
 const WEAPON_PARTS: Record<WeaponId, () => Part[]> = {
   bazooka: bazookaParts,
   grenade: grenadeParts,
+  cluster: clusterParts,
   banana: bananaParts,
+  holy: holyParts,
   dynamite: dynamiteParts,
+  sheep: sheepParts,
+  petrol: petrolParts,
   shotgun: shotgunParts,
   bat: batParts,
+  firepunch: firepunchParts,
+  blowtorch: blowtorchParts,
   airstrike: airstrikeParts,
   jetpack: jetpackParts,
 };
@@ -356,6 +466,7 @@ const UI_TILT: Partial<Record<WeaponId, number>> = {
   bazooka: 0.34,
   shotgun: 0.38,
   bat: 0.52,
+  blowtorch: 0.28,
 };
 
 const weaponCache = new Map<string, BuiltGeo>();
@@ -398,7 +509,7 @@ export function buildWeaponMesh(id: WeaponId, opts?: { ui?: boolean }): THREE.Gr
   return group;
 }
 
-// ================================================================ 6 种飞行炮弹 3D 模型
+// ================================================================ 12 种飞行炮弹 3D 模型
 
 function projParts(kind: ProjKind): Part[] {
   switch (kind) {
@@ -426,6 +537,20 @@ function projParts(kind: ProjKind): Part[] {
         [0, 0.17, 0, 0.12, 0.08, 0.12, P.brass],
         [0, 0.23, 0, 0.07, 0.06, 0.07, P.redBright, true],
       ];
+    case 'cluster':
+      return clusterParts();
+    case 'clusterFrag':
+      return [
+        [0, 0, 0, 0.16, 0.16, 0.16, P.ironDark],
+        [0, 0, 0, 0.19, 0.06, 0.19, P.redBright],
+        [0, 0.10, 0, 0.06, 0.06, 0.06, P.flameOrange, true],
+      ];
+    case 'holy':
+      return holyParts();
+    case 'sheep':
+      return sheepParts();
+    case 'petrol':
+      return petrolParts();
     case 'banana':
       return bananaParts();
     case 'miniBanana':
@@ -511,4 +636,24 @@ export function buildProjMesh(kind: ProjKind): THREE.Group {
     group.add(gMesh);
   }
   return group;
+}
+
+let fireGeoCache: THREE.BufferGeometry | null = null;
+/** 地面跳跃残火 3D 发光体素火苗（共享轻量几何体） */
+export function buildFireMesh(): THREE.Mesh {
+  if (!fireGeoCache) {
+    const built = compileParts(
+      [
+        [0, 0.14, 0, 0.22, 0.26, 0.22, P.flameOrange, true],
+        [0, 0.28, 0, 0.14, 0.22, 0.14, P.flameYellow, true],
+        [0.06, 0.18, 0.05, 0.10, 0.18, 0.10, P.redBright, true],
+      ],
+      { centerAndNormalize: false }
+    );
+    fireGeoCache = built.glow!;
+  }
+  const mesh = new THREE.Mesh(fireGeoCache, getGlowMat());
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
 }

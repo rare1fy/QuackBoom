@@ -13,9 +13,13 @@ export class WormSfx {
   private chargeTickT = 0;
   private jetTickT = 0;
   private fuseSparkT = 0;
+  private missileWhooshT = 0;
+  private fuseBeepT = 0;
   private lastBounceAt = -1;
   private lastMineAt = -1;
   private lastHurtAt = -1;
+  private lastSkidAt = -1;
+  private lastSteamAt = -1;
 
   unlock(): void {
     if (this.unlocked) {
@@ -193,6 +197,11 @@ export class WormSfx {
     jetActive: boolean,
     jetThrust: boolean,
     hasLitDynamite: boolean,
+    opts?: {
+      hasFlyingRocket?: boolean;
+      minTimedFuse?: number;
+      drilling?: boolean;
+    }
   ): void {
     if (!this.unlocked) return;
 
@@ -208,13 +217,23 @@ export class WormSfx {
       this.chargeTickT = 0;
     }
 
-    if (jetActive) {
+    if (jetActive || opts?.drilling) {
       this.jetTickT -= dt;
       if (this.jetTickT <= 0) {
-        this.jetTickT = 0.085;
-        const g = jetThrust ? 0.17 : 0.06;
-        audio.noise(0.12, { from: jetThrust ? 1650 : 950, to: 420, gain: g, type: 'bandpass', q: 1.3 });
-        audio.tone(jetThrust ? 145 : 105, 0.09, { to: jetThrust ? 185 : 115, gain: g * 0.42, type: 'sawtooth' });
+        this.jetTickT = opts?.drilling ? 0.075 : 0.085;
+        const g = opts?.drilling ? 0.16 : jetThrust ? 0.17 : 0.06;
+        audio.noise(0.12, {
+          from: opts?.drilling ? 2200 : jetThrust ? 1650 : 950,
+          to: opts?.drilling ? 680 : 420,
+          gain: g,
+          type: 'bandpass',
+          q: 1.3,
+        });
+        audio.tone(opts?.drilling ? 190 : jetThrust ? 145 : 105, 0.09, {
+          to: opts?.drilling ? 240 : jetThrust ? 185 : 115,
+          gain: g * 0.42,
+          type: 'sawtooth',
+        });
       }
     } else {
       this.jetTickT = 0;
@@ -228,6 +247,30 @@ export class WormSfx {
       }
     } else {
       this.fuseSparkT = 0;
+    }
+
+    // 火箭/航弹持续飞行呼啸尾焰音（对标 W.M.D. AirstrikeBombWhistle / Bazooka）
+    if (opts?.hasFlyingRocket) {
+      this.missileWhooshT -= dt;
+      if (this.missileWhooshT <= 0) {
+        this.missileWhooshT = 0.09;
+        audio.noise(0.11, { from: 1150, to: 480, gain: 0.075, type: 'bandpass', q: 2.1 });
+      }
+    } else {
+      this.missileWhooshT = 0;
+    }
+
+    // 手雷/破片/香蕉/雷管引信渐快滴答提示（剩余 < 2.2s 时节奏越跳越急）
+    const mf = opts?.minTimedFuse ?? 99;
+    if (mf > 0.05 && mf < 2.4) {
+      this.fuseBeepT -= dt;
+      if (this.fuseBeepT <= 0) {
+        this.fuseBeepT = mf < 0.85 ? 0.14 : mf < 1.5 ? 0.24 : 0.36;
+        const pitch = mf < 0.85 ? 1620 : 1240;
+        audio.tone(pitch, 0.032, { gain: 0.085, type: 'triangle' });
+      }
+    } else {
+      this.fuseBeepT = 0;
     }
   }
 
@@ -245,14 +288,33 @@ export class WormSfx {
         audio.noise(0.28, { from: 980, to: 210, gain: 0.22 * f, type: 'bandpass', q: 1.1 });
         break;
       case 'grenade':
+      case 'cluster':
       case 'banana':
-        audio.any('ub_dart_throw_', { gain: 0.5 * f, rate: weapon === 'banana' ? 1.18 : 1.02, pri: 2 });
-        audio.tone(1320, 0.045, { to: 1880, gain: 0.13 * f, type: 'triangle' });
+      case 'holy':
+        audio.any('ub_dart_throw_', {
+          gain: 0.5 * f,
+          rate: weapon === 'banana' ? 1.22 : weapon === 'holy' ? 0.86 : 1.04,
+          pri: 2,
+        });
+        audio.tone(weapon === 'holy' ? 1560 : 1320, 0.055, {
+          to: weapon === 'holy' ? 2080 : 1880,
+          gain: 0.14 * f,
+          type: 'triangle',
+        });
+        break;
+      case 'petrol':
+        audio.any('ub_dart_throw_', { gain: 0.48 * f, rate: 1.12, pri: 2 });
+        audio.noise(0.18, { from: 1800, to: 900, gain: 0.13 * f, type: 'bandpass', q: 2.2 });
         break;
       case 'dynamite':
         audio.any('ub_dash_', { gain: 0.42 * f, rate: 1.32, pri: 2 });
         audio.noise(0.35, { from: 3200, to: 5200, gain: 0.16 * f, type: 'bandpass', q: 3.2 });
         audio.tone(540, 0.12, { to: 320, gain: 0.14 * f, type: 'triangle' });
+        break;
+      case 'sheep':
+        audio.any('ub_jump_', { gain: 0.45 * f, rate: 1.45, pri: 2 });
+        audio.tone(520, 0.12, { to: 680, gain: 0.18 * f, type: 'sawtooth' });
+        audio.tone(660, 0.14, { to: 460, gain: 0.16 * f, type: 'sawtooth', delay: 0.11 });
         break;
       case 'shotgun':
         audio.any('ub_boom_', { gain: 0.68 * f, rate: 1.68, jitter: 0.04, pri: 3 });
@@ -261,6 +323,15 @@ export class WormSfx {
         break;
       case 'bat':
         audio.any('ub_sw_spin_', { gain: 0.58 * f, rate: 1.15, pri: 2 });
+        break;
+      case 'firepunch':
+        audio.any('ub_dash_', { gain: 0.62 * f, rate: 1.25, pri: 3 });
+        audio.noise(0.28, { from: 2200, to: 420, gain: 0.22 * f, type: 'bandpass', q: 1.2 });
+        audio.tone(240, 0.24, { to: 820, gain: 0.2 * f, type: 'sawtooth' });
+        break;
+      case 'blowtorch':
+        audio.noise(0.3, { from: 2800, to: 900, gain: 0.2 * f, type: 'bandpass', q: 1.5 });
+        audio.tone(180, 0.2, { to: 260, gain: 0.14 * f, type: 'sawtooth' });
         break;
       case 'airstrike':
         audio.tone(1020, 0.065, { gain: 0.2, type: 'sine' });
@@ -273,6 +344,75 @@ export class WormSfx {
         audio.tone(240, 0.14, { to: 520, gain: 0.14 * f, type: 'triangle' });
         break;
     }
+  }
+
+  /** 圣光金鸭蛋经典「哈利路亚！」四声部程序化合唱圣歌 */
+  hallelujah(x: number, y: number): void {
+    const f = Math.max(0.55, this.falloff(x, y));
+    if (!this.unlocked) return;
+    audio.duckMusic(0.25, 1.35, 0.5);
+    // "Ha - lle - lu - jah!" 经典 G 大调上行至 C 大调神圣合唱和弦
+    const chord = (freqs: number[], dur: number, delay: number, gain: number) => {
+      for (const hz of freqs) {
+        audio.tone(hz, dur, { to: hz * 1.006, gain: gain * f, type: 'triangle', delay });
+        audio.tone(hz * 2, dur * 0.85, { gain: gain * 0.28 * f, type: 'sine', delay });
+      }
+    };
+    chord([392.0, 493.88, 587.33], 0.22, 0.0, 0.15);   // Ha-
+    chord([440.0, 523.25, 659.25], 0.16, 0.23, 0.15);  // lle-
+    chord([493.88, 587.33, 783.99], 0.24, 0.40, 0.17); // lu-
+    chord([523.25, 659.25, 783.99, 1046.5], 0.62, 0.66, 0.18); // jah!!
+  }
+
+  /** 火焰升龙翅命中重击 */
+  firepunchHit(x: number, y: number, hit: boolean): void {
+    const f = this.falloff(x, y);
+    if (f <= 0.02 || !hit) return;
+    audio.any('ub_hit_heavy_', { gain: 0.85 * f, rate: 1.15, pri: 3 });
+    audio.any('ub_boom_', { gain: 0.55 * f, rate: 1.4, pri: 2 });
+    audio.hitDuck(0.82);
+  }
+
+  /** 贴坡滑行摩擦碎石声（PFX_Skid） */
+  skid(x: number, y: number, speed: number): void {
+    const now = performance.now() / 1000;
+    if (now - this.lastSkidAt < 0.12) return;
+    this.lastSkidAt = now;
+    const f = this.falloff(x, y);
+    if (f <= 0.02) return;
+    const k = clamp(speed / 12, 0.25, 1);
+    audio.noise(0.09, { from: 1400, to: 520, gain: 0.12 * k * f, type: 'bandpass', q: 2.0 });
+  }
+
+  /** 水面高速打水漂弹性水声（Skimming） */
+  skim(x: number, y: number): void {
+    const f = this.falloff(x, y);
+    if (f <= 0.02) return;
+    audio.tone(360, 0.14, { to: 880, gain: 0.22 * f, type: 'sine' });
+    audio.noise(0.18, { from: 2200, to: 650, gain: 0.22 * f, type: 'bandpass', q: 1.6 });
+  }
+
+  /** 火焰落水滋滋蒸汽声 */
+  steam(x: number, y: number): void {
+    const now = performance.now() / 1000;
+    if (now - this.lastSteamAt < 0.11) return;
+    this.lastSteamAt = now;
+    const f = this.falloff(x, y);
+    if (f <= 0.02) return;
+    audio.noise(0.22, { from: 4600, to: 1800, gain: 0.14 * f, type: 'bandpass', q: 2.4 });
+  }
+
+  /** 高光时刻（狙杀 / 巨伤 / 连杀）短号角提示 */
+  highlightFanfare(): void {
+    if (!this.unlocked) return;
+    const notes = [587.33, 739.99, 880, 1174.66];
+    notes.forEach((hz, i) => {
+      audio.tone(hz, i === 3 ? 0.3 : 0.08, {
+        gain: 0.14,
+        type: 'triangle',
+        delay: i * 0.055,
+      });
+    });
   }
 
   boom(x: number, y: number, power = 1): void {

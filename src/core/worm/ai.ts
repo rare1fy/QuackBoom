@@ -1,5 +1,6 @@
 // 智能虫兵 AI：网格真弹道试射评估（计入风偏/重力/弹跳/击飞落水/友伤规避）+ 节奏化演出与撤离逃生
 import {
+  FUSE_WEAPONS,
   HALF_W,
   SIM_CFG,
   WEAPONS,
@@ -179,8 +180,8 @@ export class WormAi {
       return out;
     }
 
-    // 6. 调整副选项（手雷引信秒数 / 空袭方向与信标）
-    if (plan.weapon === 'grenade' && plan.grenadeFuse && sim.grenadeFuse !== plan.grenadeFuse) {
+    // 6. 调整副选项（手雷/破片/香蕉引信秒数 / 空袭方向与信标）
+    if (FUSE_WEAPONS.has(plan.weapon) && plan.grenadeFuse && sim.grenadeFuse !== plan.grenadeFuse) {
       out.cycleOption = true;
       return out;
     }
@@ -195,7 +196,12 @@ export class WormAi {
     }
 
     // 7. 平滑旋转仰角
-    if (plan.weapon !== 'dynamite' && plan.weapon !== 'airstrike') {
+    if (
+      plan.weapon !== 'dynamite' &&
+      plan.weapon !== 'airstrike' &&
+      plan.weapon !== 'sheep' &&
+      plan.weapon !== 'firepunch'
+    ) {
       const diff = plan.aim - actor.aim;
       if (Math.abs(diff) > 0.032 && !sim.charging) {
         out.aimY = clamp(diff * 4.5, -1, 1);
@@ -226,9 +232,32 @@ export class WormAi {
     }
   }
 
-  /** 撤离阶段：主动远离身边的嗤火雷管、延时手雷与触发地雷 */
+  /** 撤离阶段：主动远离身边的雷管/延时雷/地雷；若放出暴走自爆鸡，抵近敌人时智能手动引爆！ */
   private thinkRetreat(sim: Sim, actor: Worm, dt: number): TurnIntent {
     const out = blankIntent();
+
+    // 若己方有正在奔跑的暴走自爆鸡，评估此刻手动引爆得分是否足够高且不误伤自己
+    const mySheep = sim.projs.find((p) => p.kind === 'sheep' && p.ownerId === actor.id);
+    if (mySheep && mySheep.maxFuse - mySheep.fuse > 0.35) {
+      const sp = WEAPONS.sheep;
+      const blastScore = this.scoreBlastAt(
+        sim,
+        actor,
+        mySheep.x,
+        mySheep.y + 0.18,
+        sp.radius * SIM_CFG.blastScale,
+        sp.dmg,
+        sp.knock,
+        actor.x,
+        actor.y
+      );
+      if (blastScore >= 38) {
+        out.fireRelease = true;
+        out.firePower = 1;
+        return out;
+      }
+    }
+
     let threatX: number | null = null;
     let minD = 7.5;
 
@@ -375,8 +404,13 @@ export class WormAi {
       };
     }
 
-    // 1. 贴脸近战评估：全垒棒球棒 & 嗤火大雷管
-    if (sim.canUse(actor.team, 'bat') || sim.canUse(actor.team, 'dynamite')) {
+    // 1. 贴脸近战与自走宠物评估：全垒棒、火焰升龙翅、嗤火大雷管、暴走自爆鸡
+    if (
+      sim.canUse(actor.team, 'bat') ||
+      sim.canUse(actor.team, 'firepunch') ||
+      sim.canUse(actor.team, 'dynamite') ||
+      sim.canUse(actor.team, 'sheep')
+    ) {
       this.evalBatAndDynamite(sim, actor, enemies, candidates);
     }
 
@@ -390,12 +424,15 @@ export class WormAi {
       this.evalShotgun(sim, actor, enemies, standPositions, candidates, false);
     }
 
-    // 4. 网格真弹道试射：迎风火箭筒、散花香蕉弹、跳跳延时雷
+    // 4. 网格真弹道试射：火箭筒、破片菠萝弹、散花香蕉弹、跳跳延时雷、圣光金鸭蛋、汽油燃烧瓶
     let fallbackBreakWall: AiPlan | null = null;
     if (
       sim.canUse(actor.team, 'bazooka') ||
+      sim.canUse(actor.team, 'cluster') ||
       sim.canUse(actor.team, 'banana') ||
-      sim.canUse(actor.team, 'grenade')
+      sim.canUse(actor.team, 'grenade') ||
+      sim.canUse(actor.team, 'holy') ||
+      sim.canUse(actor.team, 'petrol')
     ) {
       for (const sx of standPositions) {
         const sy = offSurfaceY(sim, actor, sx);
@@ -492,6 +529,20 @@ export class WormAi {
           }
         }
 
+        // 评估火焰升龙翅（近身或头顶薄顶棚挑飞！）
+        if (sim.canUse(actor.team, 'firepunch') && dist <= 2.35) {
+          const drowns = this.willKnockIntoWater(sim, e.x, e.y + 0.2, dirToEnemy * 7.4, 16.5);
+          const score = 38 + (e.hp <= 34 ? 44 : 0) + (drowns ? 98 : 20);
+          out.push({
+            weapon: 'firepunch',
+            facing: dirToEnemy,
+            aim: 0.9,
+            power: 1,
+            standX,
+            score,
+          });
+        }
+
         // 评估脚底放雷管并反向撤离
         const escapeDir: 1 | -1 = dirToEnemy === 1 ? -1 : 1;
         if (
@@ -519,6 +570,41 @@ export class WormAi {
               standX,
               score,
             });
+          }
+        }
+      }
+    }
+
+    // 评估暴走自爆鸡：中近距离同一水平带存在连续地形时放出自走冲锋！
+    if (sim.canUse(actor.team, 'sheep')) {
+      for (const e of enemies) {
+        const dx = e.x - actor.x;
+        const absDx = Math.abs(dx);
+        if (absDx >= 3.0 && absDx <= 11.5 && Math.abs(e.y - actor.y) <= 2.4) {
+          const dir: 1 | -1 = dx >= 0 ? 1 : -1;
+          if (this.hasEscapeRunway(sim, actor.x, actor.y, dir)) {
+            const sp = WEAPONS.sheep;
+            const sc = this.scoreBlastAt(
+              sim,
+              actor,
+              e.x,
+              e.y + 0.3,
+              sp.radius * SIM_CFG.blastScale,
+              sp.dmg,
+              sp.knock,
+              actor.x,
+              actor.y
+            );
+            if (sc > 40) {
+              out.push({
+                weapon: 'sheep',
+                facing: dir,
+                aim: 0,
+                power: 1,
+                standX: actor.x,
+                score: sc - 4,
+              });
+            }
           }
         }
       }
@@ -662,8 +748,11 @@ export class WormAi {
     const angles = [-0.45, -0.15, 0.12, 0.34, 0.55, 0.76, 0.98, 1.18, 1.35];
     const powers = [0.32, 0.48, 0.64, 0.8, 0.96];
     const canBazooka = sim.canUse(actor.team, 'bazooka');
+    const canCluster = sim.canUse(actor.team, 'cluster');
     const canBanana = sim.canUse(actor.team, 'banana');
     const canGrenade = sim.canUse(actor.team, 'grenade');
+    const canHoly = sim.canUse(actor.team, 'holy');
+    const canPetrol = sim.canUse(actor.team, 'petrol');
 
     for (const facing of [-1, 1] as const) {
       for (const aim of angles) {
@@ -731,81 +820,145 @@ export class WormAi {
             }
           }
 
-          // 2) 香蕉弹试射（高抛削台/多敌密集加权）
-          if (canBanana && aim > 0.3) {
-            const hitB = this.traceProj(
-              sim,
-              actor.id,
-              ox,
-              oy,
-              ux,
-              uy,
-              power,
-              WEAPONS.banana,
-              0
-            );
-            if (hitB && Math.hypot(hitB.x - sx, hitB.y - sy) > 5.2) {
+          // 2) 汽油燃烧瓶试射（直击封区灼烧+引燃油桶）
+          if (canPetrol && aim > -0.1) {
+            const hitP = this.traceProj(sim, actor.id, ox, oy, ux, uy, power, WEAPONS.petrol, 0);
+            if (hitP && Math.hypot(hitP.x - sx, hitP.y - sy) > 4.2) {
               const sc = this.scoreBlastAt(
                 sim,
                 actor,
-                hitB.x,
-                hitB.y,
-                WEAPONS.banana.radius * SIM_CFG.blastScale * 1.65,
-                WEAPONS.banana.dmg * 1.6,
-                WEAPONS.banana.knock,
+                hitP.x,
+                hitP.y,
+                WEAPONS.petrol.radius * SIM_CFG.blastScale * 1.65,
+                WEAPONS.petrol.dmg + 26,
+                WEAPONS.petrol.knock,
                 sx,
                 sy
               );
-              if (sc > 28) {
+              if (sc > 18) {
                 out.push({
-                  weapon: 'banana',
+                  weapon: 'petrol',
                   facing,
                   aim,
                   power,
                   standX: sx,
-                  score: sc,
+                  score: sc - 2,
                 });
               }
             }
           }
         }
 
-        // 3) 延时弹跳手雷试射（适合弹进掩体坑洞）
-        if (canGrenade) {
+        // 3) 延时弹跳手雷 / 破片菠萝弹 / 正宗高弹跳香蕉弹 / 圣光金鸭蛋试射（采用真实弧面法线反射）
+        if (canGrenade || canCluster || canBanana || canHoly) {
           for (const power of [0.42, 0.68, 0.9]) {
-            for (const fuse of [2, 3, 4]) {
-              const hitG = this.traceProj(
-                sim,
-                actor.id,
-                ox,
-                oy,
-                ux,
-                uy,
-                power,
-                WEAPONS.grenade,
-                fuse
-              );
-              if (hitG) {
+            if (canGrenade) {
+              for (const fuse of [2, 3, 4]) {
+                const hitG = this.traceProj(sim, actor.id, ox, oy, ux, uy, power, WEAPONS.grenade, fuse);
+                if (hitG) {
+                  const sc = this.scoreBlastAt(
+                    sim,
+                    actor,
+                    hitG.x,
+                    hitG.y,
+                    WEAPONS.grenade.radius * SIM_CFG.blastScale,
+                    WEAPONS.grenade.dmg,
+                    WEAPONS.grenade.knock,
+                    sx,
+                    sy
+                  );
+                  if (sc > 12) {
+                    out.push({
+                      weapon: 'grenade',
+                      facing,
+                      aim,
+                      power,
+                      standX: sx,
+                      grenadeFuse: fuse,
+                      score: sc - 2,
+                    });
+                  }
+                }
+              }
+            }
+            if (canCluster && aim > 0.1) {
+              for (const fuse of [2, 3]) {
+                const hitC = this.traceProj(sim, actor.id, ox, oy, ux, uy, power, WEAPONS.cluster, fuse);
+                if (hitC && Math.hypot(hitC.x - sx, hitC.y - sy) > 4.8) {
+                  const sc = this.scoreBlastAt(
+                    sim,
+                    actor,
+                    hitC.x,
+                    hitC.y,
+                    WEAPONS.cluster.radius * SIM_CFG.blastScale * 1.55,
+                    WEAPONS.cluster.dmg * 1.65,
+                    WEAPONS.cluster.knock,
+                    sx,
+                    sy
+                  );
+                  if (sc > 24) {
+                    out.push({
+                      weapon: 'cluster',
+                      facing,
+                      aim,
+                      power,
+                      standX: sx,
+                      grenadeFuse: fuse,
+                      score: sc,
+                    });
+                  }
+                }
+              }
+            }
+            if (canBanana && aim > 0.25) {
+              const hitB = this.traceProj(sim, actor.id, ox, oy, ux, uy, power, WEAPONS.banana, 3);
+              if (hitB && Math.hypot(hitB.x - sx, hitB.y - sy) > 5.8) {
                 const sc = this.scoreBlastAt(
                   sim,
                   actor,
-                  hitG.x,
-                  hitG.y,
-                  WEAPONS.grenade.radius * SIM_CFG.blastScale,
-                  WEAPONS.grenade.dmg,
-                  WEAPONS.grenade.knock,
+                  hitB.x,
+                  hitB.y,
+                  WEAPONS.banana.radius * SIM_CFG.blastScale * 1.7,
+                  WEAPONS.banana.dmg * 1.7,
+                  WEAPONS.banana.knock,
                   sx,
                   sy
                 );
-                if (sc > 12) {
+                if (sc > 32) {
                   out.push({
-                    weapon: 'grenade',
+                    weapon: 'banana',
                     facing,
                     aim,
                     power,
                     standX: sx,
-                    grenadeFuse: fuse,
-                    score: sc - 2, // 同等收益略微优先直观火箭筒，弹进死角时手雷胜出
+                    grenadeFuse: 3,
+                    score: sc,
+                  });
+                }
+              }
+            }
+            if (canHoly && aim > 0.25) {
+              const hitH = this.traceProj(sim, actor.id, ox, oy, ux, uy, power, WEAPONS.holy, 3.8);
+              if (hitH && Math.hypot(hitH.x - sx, hitH.y - sy) > 6.8) {
+                const sc = this.scoreBlastAt(
+                  sim,
+                  actor,
+                  hitH.x,
+                  hitH.y,
+                  WEAPONS.holy.radius * SIM_CFG.blastScale,
+                  WEAPONS.holy.dmg,
+                  WEAPONS.holy.knock,
+                  sx,
+                  sy
+                );
+                if (sc > 48) {
+                  out.push({
+                    weapon: 'holy',
+                    facing,
+                    aim,
+                    power,
+                    standX: sx,
+                    score: sc + 6,
                   });
                 }
               }
@@ -818,7 +971,7 @@ export class WormAi {
     return bestFallback;
   }
 
-  /** 快速在地形网格上步进模拟抛射弹道（含风力、重力与手雷弹跳） */
+  /** 快速在地形网格上步进模拟抛射弹道（含风力、重力与真实 normalWorld 弧面法线弹跳） */
   private traceProj(
     sim: Sim,
     ownerId: number,
@@ -835,11 +988,13 @@ export class WormAi {
     let y = oy;
     let vx = ux * spd;
     let vy = uy * spd;
-    const stepDt = 0.05;
+    const stepDt = bounceFuse > 0 ? 1 / 30 : 0.05;
     const maxT = bounceFuse > 0 ? bounceFuse : 4.2;
 
     const grav = sim.effectiveGravity(spec.grav);
     const windAcc = sim.effectiveWindAccel();
+    const bounceRest = spec.bounce ?? 0.6;
+    const tangKeep = spec.id === 'banana' ? 0.9 : spec.id === 'holy' ? 0.72 : 0.82;
     for (let t = 0; t < maxT; t += stepDt) {
       vy -= grav * stepDt;
       vx += sim.wind * windAcc * spec.windK * stepDt;
@@ -851,14 +1006,30 @@ export class WormAi {
       }
 
       if (bounceFuse > 0) {
-        if (sim.terrain.solidWorld(nx, y)) {
-          vx = -vx * 0.62;
-          nx = x;
-        }
         if (sim.terrain.solidWorld(nx, ny)) {
-          vy = -vy * 0.55;
-          vx *= 0.78;
+          const { nx: gx, ny: gy } = sim.terrain.normalWorld((x + nx) * 0.5, (y + ny) * 0.5);
+          const vn = vx * gx + vy * gy;
+          if (vn < 0) {
+            const tx = -gy;
+            const ty = gx;
+            const vt = vx * tx + vy * ty;
+            const b = Math.abs(vn) > 1.3 ? bounceRest : 0.15;
+            vx = -vn * b * gx + vt * tangKeep * tx;
+            vy = -vn * b * gy + vt * tangKeep * ty;
+          } else {
+            vx = -vx * 0.5;
+            vy = -vy * 0.5;
+          }
+          nx = x;
           ny = y;
+          for (let k = 0; k < 8 && sim.terrain.solidWorld(nx, ny); k++) {
+            nx += gx * 0.04;
+            ny += gy * 0.04;
+          }
+        } else if (Math.abs(vy) < 0.7 && sim.terrain.solidWorld(nx, ny - 0.07)) {
+          const { nx: gx, ny: gy } = sim.terrain.normalWorld(nx, ny - 0.04);
+          vx += gx * 3.5 * stepDt;
+          vx *= Math.max(0, 1 - (gy > 0.92 ? 6.5 : 2.5) * stepDt);
         }
         x = nx;
         y = ny;
@@ -910,7 +1081,8 @@ export class WormAi {
       const d = Math.hypot(wx - bx, wy - by);
       if (d >= hitR) continue;
 
-      const t = Math.pow(Math.max(0, 1 - d / hitR), 0.78);
+      const rawT = Math.max(0, 1 - d / hitR);
+      const t = Math.pow(rawT, 1.12);
       const dmg = Math.max(1, Math.round(maxDmg * t));
 
       if (w.team !== actor.team) {
@@ -996,7 +1168,14 @@ export class WormAi {
   private applySkillNoise(sim: Sim, plan: AiPlan): AiPlan {
     const err = Math.max(0, 1 - clamp(sim.aiSkill, 0, 1));
     if (err <= 0.001) return plan;
-    if (plan.weapon === 'bazooka' || plan.weapon === 'grenade' || plan.weapon === 'banana') {
+    if (
+      plan.weapon === 'bazooka' ||
+      plan.weapon === 'grenade' ||
+      plan.weapon === 'cluster' ||
+      plan.weapon === 'banana' ||
+      plan.weapon === 'holy' ||
+      plan.weapon === 'petrol'
+    ) {
       plan.aim = clamp(plan.aim + sim.rng.range(-0.14, 0.14) * err, -1.18, 1.45);
       plan.power = clamp(plan.power + sim.rng.range(-0.16, 0.16) * err, 0.15, 1.0);
     } else if (plan.weapon === 'airstrike' && plan.targetX !== undefined) {

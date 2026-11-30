@@ -16,13 +16,20 @@ export const FX = {
   speed: 1,
   /** screen-shake multiplier (settings: off / weak / normal) */
   shakeScale: 1,
+  /** W.M.D. 分级双轴震屏频率（Hz）：小爆高频清脆、大爆低频沉厚 */
+  shakeFreqX: 29,
+  shakeFreqY: 23,
 };
 /** the pause menu: while on, the frame loop hands every game updater a zero step (the world stands still); real-time UI keeps going */
 export const PAUSE = { on: false, /** the pause / settings menu is up (paused, or over the start screen): the screens under it ignore input */ menu: false };
 export const HITSTOP_SCALE = 0.04;
 export const TRAUMA_DECAY = 2.2;
 
-export const shake = (a: number) => { FX.trauma = Math.min(1, FX.trauma + a * FX.shakeScale); };
+export const shake = (a: number, freqX?: number, freqY?: number) => {
+  FX.trauma = Math.min(1, FX.trauma + a * FX.shakeScale);
+  if (freqX !== undefined) FX.shakeFreqX = freqX;
+  if (freqY !== undefined) FX.shakeFreqY = freqY;
+};
 export const hitstop = (s: number) => { FX.hitstop = Math.max(FX.hitstop, s); };
 export const slowmo = (s: number, scale = 0.35) => { FX.slowmo = Math.max(FX.slowmo, s); FX.slowmoScale = scale; };
 

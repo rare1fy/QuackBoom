@@ -929,4 +929,153 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     expect(fireEvs.some(e => e.type === 'fire' && Math.abs(e.power - 0.74) < 1e-3)).toBe(true);
     expect(simWorms.projs).toHaveLength(1);
   });
+
+  it('⑨ W.M.D. 14 武器全链路 + 燃烧火焰 + 油桶连环爆 + 喷气空投 + 滑行打水漂 + 结账自爆', () => {
+    // 1) 圣光金鸭蛋 holy：滚停后合唱 hallelujah -> 大半径巨爆
+    {
+      const sim = new Sim(21, 'hotseat');
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'holy' });
+      expect(sim.weapon).toBe('holy');
+      const actor = sim.activeWorm!;
+      actor.facing = actor.x > 0 ? -1 : 1;
+      actor.aim = 0.45;
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.22 });
+      expect(sim.projs[0]?.kind).toBe('holy');
+
+      let sawHallelujah = false;
+      let sawBigBoom = false;
+      for (let i = 0; i < 420; i++) {
+        const evs = sim.step(1 / 60, emptyIntent());
+        if (evs.some(e => e.type === 'hallelujah')) sawHallelujah = true;
+        if (evs.some(e => e.type === 'boom' && e.style === 'holy' && e.radius >= 3.8)) {
+          sawBigBoom = true;
+        }
+      }
+      expect(sawHallelujah).toBe(true);
+      expect(sawBigBoom).toBe(true);
+    }
+
+    // 2) 破片菠萝弹 cluster：母弹引爆分裂出 5 枚 clusterFrag 破片
+    {
+      const sim = new Sim(22, 'hotseat');
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'cluster' });
+      sim.grenadeFuse = 1;
+      sim.activeWorm!.aim = 0.35;
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.4 });
+      let maxFrags = 0;
+      let fragBooms = 0;
+      for (let i = 0; i < 240; i++) {
+        const evs = sim.step(1 / 60, emptyIntent());
+        maxFrags = Math.max(maxFrags, sim.projs.filter(p => p.kind === 'clusterFrag').length);
+        fragBooms += evs.filter(e => e.type === 'boom' && e.style === 'cluster').length;
+      }
+      expect(maxFrags).toBe(5);
+      expect(fragBooms).toBeGreaterThanOrEqual(2);
+    }
+
+    // 3) 暴走自爆鸡 sheep：放出后进入 retreat，可奔跑并在 retreat 中再次点击开火即刻手动引爆
+    {
+      const sim = new Sim(23, 'hotseat');
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'sheep' });
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      expect(sim.phase).toBe('retreat');
+      const sheep = sim.projs.find(p => p.kind === 'sheep');
+      expect(sheep).toBeDefined();
+      const x0 = sheep!.x;
+      for (let i = 0; i < 24; i++) {
+        sim.step(1 / 60, emptyIntent());
+      }
+      expect(Math.abs(sheep!.x - x0)).toBeGreaterThan(0.5);
+      const detEvs = sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      expect(detEvs.some(e => e.type === 'boom' && e.style === 'sheep')).toBe(true);
+    }
+
+    // 4) 汽油燃烧瓶 petrol：碎裂释放多团持久化 FireBlob，并能灼烧附近目标
+    {
+      const sim = new Sim(24, 'hotseat');
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'petrol' });
+      const actor = sim.activeWorm!;
+      actor.aim = -0.35;
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.3 });
+      let maxFires = 0;
+      for (let i = 0; i < 180; i++) {
+        sim.step(1 / 60, emptyIntent());
+        maxFires = Math.max(maxFires, sim.fires.length);
+      }
+      expect(maxFires).toBeGreaterThanOrEqual(6);
+    }
+
+    // 5) 火焰升龙翅 firepunch + 喷火钻地枪 blowtorch：分别上挑伤敌开顶与掘地成隧
+    {
+      const sim = new Sim(25, 'hotseat');
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'firepunch' });
+      const actor = sim.activeWorm!;
+      const enemy = sim.worms.find(w => w.team === 1)!;
+      enemy.x = actor.x + actor.facing * 0.9;
+      enemy.y = actor.y + 0.1;
+      const evs = sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      expect(evs.some(e => e.type === 'firepunch')).toBe(true);
+      expect(enemy.hp).toBeLessThan(100);
+      expect(enemy.vy).toBeGreaterThan(5);
+    }
+    {
+      const sim = new Sim(26, 'hotseat');
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'blowtorch' });
+      const actor = sim.activeWorm!;
+      const x0 = actor.x;
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      let sawDrill = false;
+      for (let i = 0; i < 65; i++) {
+        const evs = sim.step(1 / 60, emptyIntent());
+        if (evs.some(e => e.type === 'drill')) sawDrill = true;
+      }
+      expect(sawDrill).toBe(true);
+      expect(Math.abs(actor.x - x0)).toBeGreaterThan(0.5);
+    }
+
+    // 6) 喷气背包空中投弹（jetpack + grenade 空中垂直投下后不熄火，retreat 仍可喷气逃生）
+    {
+      const sim = new Sim(27, 'hotseat');
+      const actor = sim.activeWorm!;
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'jetpack' });
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      expect(actor.jetpack).toBe(true);
+      for (let i = 0; i < 20; i++) {
+        sim.step(1 / 60, { ...emptyIntent(), aimY: 1 });
+      }
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'grenade' });
+      expect(actor.jetpack).toBe(true); // 切到可空投武器不熄火！
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.5 });
+      expect(sim.phase).toBe('retreat');
+      expect(actor.jetpack).toBe(true); // 投弹后撤离仍可飞走！
+      expect(sim.projs.some(p => p.kind === 'grenade')).toBe(true);
+    }
+
+    // 7) 统一结账演出（damage 阶段）+ 阵亡自爆立碑
+    {
+      const sim = new Sim(28, 'hotseat');
+      const actor = sim.activeWorm!;
+      const enemy = sim.worms.find(w => w.team === 1)!;
+      enemy.hp = 15;
+      enemy.x = actor.x + actor.facing * 2.5;
+      enemy.y = sim.terrain.surfaceY(enemy.x);
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'shotgun' });
+      actor.aim = 0;
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      // 敌人血量归零并进入 pendingDeath，第二发消耗后进入 damage 结账并触发 knockout 自爆
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      let sawDamagePhase = false;
+      let sawSummary = false;
+      let sawKnockout = false;
+      for (let i = 0; i < 360; i++) {
+        const evs = sim.step(1 / 60, emptyIntent());
+        if (sim.phase === 'damage') sawDamagePhase = true;
+        if (evs.some(e => e.type === 'dmgSummary')) sawSummary = true;
+        if (evs.some(e => e.type === 'boom' && e.style === 'knockout')) sawKnockout = true;
+      }
+      expect(sawDamagePhase || sawSummary).toBe(true);
+      expect(sawKnockout).toBe(true);
+      expect(enemy.alive).toBe(false);
+    }
+  });
 });

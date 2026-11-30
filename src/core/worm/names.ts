@@ -1,4 +1,4 @@
-// 《嘎嘎乱炸》游戏命名、肥鸭帮 vs 大鹅帮名册、十词条说明与局内播报（源自 docs/agy/嘎嘎乱炸_成品.txt 核对版）
+// 《嘎嘎乱炸》游戏命名、肥鸭帮 vs 大鹅帮名册、精锐14武说明、十词条与鹅鸭战场喊话
 import type { BiomeId, MoveStyle, MutatorId, PlayRule, SpeciesId, WeaponId } from './data';
 
 export const TITLE = '嘎嘎乱炸';
@@ -63,15 +63,21 @@ export const RULE_TEXT: Record<PlayRule, { name: string; desc: string }> = {
   cards: { name: '火药抽牌', desc: '3点火药费连打多张武器卡' },
 };
 
-export const WEAPON_TEXT: Record<WeaponId, { name: string; desc: string }> = {
-  bazooka: { name: '迎风火箭筒', desc: '往后拉弓重炮，风往哪吹弹往哪偏' },
-  grenade: { name: '跳跳延时雷', desc: '撞弧壁滚进坑底，读秒到了轰然开花' },
-  banana: { name: '散花香蕉弹', desc: '触地蹦出五颗黄皮炸弹，削平整片高台' },
-  dynamite: { name: '嗤火大雷管', desc: '搁在脚底冒火星，趁四秒没到赶紧溜开' },
-  shotgun: { name: '双响破墙铳', desc: '指哪打哪不受风吹，一回合连轰两发' },
-  bat: { name: '送海全垒棒', desc: '贴脸一棒抡圆了，把死对头直接抽进大海' },
-  airstrike: { name: '呼啸空投雨', desc: '点亮信标招来四枚飞弹，露天罚站必挨炸' },
-  jetpack: { name: '喷火小背囊', desc: '喷气飞越深海断崖，落地还能再掏家伙' },
+export const WEAPON_TEXT: Record<WeaponId, { name: string; short: string; desc: string }> = {
+  bazooka: { name: '迎风火箭筒', short: '强风抛射', desc: '按住蓄力发射重炮，顺逆风偏转弧线精准打击' },
+  grenade: { name: '跳跳延时雷', short: '零风弹跳', desc: '不受风力影响，沿弹坑弧壁反弹滚底，1~5秒起爆' },
+  cluster: { name: '破片菠萝弹', short: '可控五裂', desc: '延时起爆喷出五枚破片，清扫掩体与坑底集群' },
+  banana: { name: '散花香蕉弹', short: '疯弹清屏', desc: '超高弹性乱蹦到点分裂五颗疯跳子香蕉，喜剧清场' },
+  holy: { name: '圣光金鸭蛋', short: '圣歌核爆', desc: '沉重低滚停稳响起圣歌，轰出巨型圣光大坑' },
+  dynamite: { name: '嗤火大雷管', short: '巨爆快撤', desc: '搁脚底或喷气空投，4.2秒巨爆并给予充裕撤离期' },
+  sheep: { name: '暴走自爆鸡', short: '自走手爆', desc: '沿地狂奔遇坎跳跃，再按开火键可随时手动引爆' },
+  petrol: { name: '汽油燃烧瓶', short: '流火封区', desc: '触地碎裂撒出跳跃火海，顺坡燃烧灼伤并点燃油桶' },
+  shotgun: { name: '双响破墙铳', short: '微孔二连', desc: '不受风偏一回合连轰两发，微孔精准点杀与引爆油桶' },
+  bat: { name: '送海全垒棒', short: '贴脸抽飞', desc: '贴脸一棒抡圆抽飞死对头，送海神技附带漫画星爆' },
+  firepunch: { name: '火焰升龙翅', short: '穿顶挑飞', desc: '炽焰腾空穿薄顶棚，把上方或贴脸恶鹅直接挑飞上天' },
+  blowtorch: { name: '喷火钻地枪', short: '挖洞穿墙', desc: '沿准星角度钻开掩体隧道，钻进掩体或挖穿敌脚下' },
+  airstrike: { name: '呼啸空投雨', short: '天降四弹', desc: '锁定信标呼啸投下四枚航弹，露天目标无处躲藏' },
+  jetpack: { name: '喷火小背囊', short: '空降投弹', desc: '喷气飞越深海高台，悬空切出雷管手雷即可空降投弹' },
 };
 
 export const BIOME_NAME: Record<BiomeId, string> = {
@@ -84,6 +90,14 @@ export const CALLOUTS: Record<string, string> = {
   retreat: '快闪开！',
   dud: '哑雷！白吓一跳',
   homerun: '全垒打！抽飞十丈远！',
+  firepunch: '火焰升龙翅！直冲云霄！',
+  hallelujah: '哈利路亚！圣光降临！',
+  sheep_go: '暴走鸡出击！再按开火手动爆！',
+  skim: '水上漂！奇迹弹跳！',
+  sniper: '神仙长射！万里穿杨！',
+  megablast: '毁天灭地！巨额暴击！',
+  multikill: '一炮双响！连杀清场！',
+  airdrop: '空降投弹！快飞走！',
   clash: '半空亲嘴 · 双弹殉爆！',
   wego_lock: '弹道上膛 · 同频对轰！',
   swap: '移形换位 · 当场换房！',
@@ -96,4 +110,20 @@ export const CALLOUTS: Record<string, string> = {
   win_red: '肥鸭吃席 · 今晚烤鹅宴！',
   win_blue: '村霸清场 · 肥鸭去喂鱼！',
   draw: '全员喂鱼 · 两帮泡海澡！',
+};
+
+/** 鹅鸭战场喜剧语音短气泡（对标 Worms W.M.D. 场景情绪反馈） */
+export const BARK_QUOTES: Record<
+  'fire' | 'retreat' | 'hurt' | 'bigHurt' | 'miss' | 'nearWater' | 'kill' | 'holy' | 'skim',
+  string[]
+> = {
+  fire: ['看招嘎！', '吃我一炮！', '瞄准了哦！', '给你加点料！'],
+  retreat: ['溜了溜了！', '快闪开呀！', '撤退撤退！'],
+  hurt: ['嘎呀好痛！', '毛炸掉了！', '谁偷袭我！'],
+  bigHurt: ['要变烤鸭啦！', '哎哟救命！', '这下真熟了！'],
+  miss: ['风太大啦！', '手滑不算！', '打偏了一寸！'],
+  nearWater: ['差点变落汤鸭！', '好险没下海！'],
+  kill: ['拜拜啦大鹅！', '送你去喂鱼！', '漂亮清场！'],
+  holy: ['哈利路亚！'],
+  skim: ['轻功水上漂！', '哇竟然弹起来了！'],
 };

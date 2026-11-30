@@ -7,6 +7,8 @@
 import type { HeroId } from '../../core/worm/campaign';
 import {
   CARD_COSTS,
+  FUSE_WEAPONS,
+  JETPACK_DROP_WEAPONS,
   SIM_CFG,
   WEAPON_IDS,
   WEAPONS,
@@ -55,6 +57,7 @@ import {
   drawSkewPanel,
   drawVectorChevron,
   drawVectorPauseBars,
+  drawWeaponIcon,
   getBrawlAssetVer,
   makeUiViewport,
   mapDesignRect,
@@ -115,29 +118,41 @@ const DUCK_PORTRAIT_FALLBACK: HeroId[] = [
 const SHORT_WEAPON_NAME: Record<WeaponId, string> = {
   bazooka: '火箭筒',
   grenade: '延时雷',
+  cluster: '菠萝弹',
   banana: '香蕉弹',
-  shotgun: '破墙铳',
-  jetpack: '喷气包',
+  holy: '圣光蛋',
   dynamite: '大雷管',
+  sheep: '自爆鸡',
+  petrol: '燃烧瓶',
+  shotgun: '破墙铳',
   bat: '全垒棒',
+  firepunch: '升龙翅',
+  blowtorch: '钻地枪',
   airstrike: '空投雨',
+  jetpack: '喷气包',
 };
 
 const WEAPON_ROLE_TAG: Record<WeaponId, string> = {
-  bazooka: '蓄力抛射 · 受风',
-  grenade: '蓄力弹跳 · 引信',
-  banana: '高抛分裂 · 毁天灭地',
-  shotgun: '直线双发 · 破掩体',
-  jetpack: '飞越鸿沟 · 抢高台',
-  dynamite: '贴身安放 · 巨坑秒杀',
+  bazooka: '蓄力抛射 · 强风偏',
+  grenade: '零风弹跳 · 1~5秒',
+  cluster: '延时五裂 · 清掩体',
+  banana: '超高弹跳 · 疯弹清屏',
+  holy: '停稳圣歌 · 巨坑核爆',
+  dynamite: '贴身/空投 · 4.6秒撤',
+  sheep: '沿地狂奔 · 再按手爆',
+  petrol: '碎裂流火 · 烧坡封区',
+  shotgun: '微孔二连 · 精准补刀',
   bat: '定角挥击 · 全垒落海',
+  firepunch: '穿薄顶棚 · 挑飞上天',
+  blowtorch: '按角开凿 · 穿墙挖洞',
   airstrike: '点地锁定 · 航弹洗地',
+  jetpack: '飞越鸿沟 · 悬空投弹',
 };
 
 /** 判断当前武器是否需要仰角微调滑杆与角色全息量角器 */
 function weaponUsesElevation(w: WeaponId, jetpackActive: boolean): boolean {
   if (jetpackActive) return false;
-  return w !== 'dynamite' && w !== 'airstrike' && w !== 'jetpack';
+  return w !== 'dynamite' && w !== 'airstrike' && w !== 'jetpack' && w !== 'sheep' && w !== 'firepunch';
 }
 
 /** 局内战斗 HUD 专属宽屏视口：在 16:9 / 20:9 手机全面屏上利用横向余量将摇杆与三大圆钮整体放大 ~20% */
@@ -682,26 +697,29 @@ export class WormHud {
 
     const sim = this.lastSim;
 
-    // 军火库大弹窗打开时：点击卡片切枪、点击右上叉或外部暗幕收起弹窗，拦截拖拽防误平移战场
+    // 军火库大弹窗打开时：点击卡片切枪、点击右上叉或外部暗幕收起弹窗，拦截拖拽防误平移战场（5×3 14武排版）
     if (this.crateOpen && sim?.playRule !== 'cards') {
       if (type !== 'down') return true;
       if (this.qRackModal.hit(x, y)) {
         const mu = Math.max(0.01, baseVp.u);
         const lx = (x - (this.qRackModal.cx - this.qRackModal.w * 0.5)) / mu;
         const ly = (y - (this.qRackModal.cy - this.qRackModal.h * 0.5)) / mu;
-        if (Math.hypot(lx - 900, ly - 56) <= 44) {
+        if (Math.hypot(lx - 1022, ly - 52) <= 44) {
           this.toggleCrate(false);
           return true;
         }
-        if (lx >= 40 && lx <= 920 && ly >= 108 && ly <= 538) {
-          const col = Math.max(0, Math.min(3, Math.floor((lx - 45) / (204 + 18))));
-          const row = ly < 323 ? 0 : 1;
-          const picked = WEAPON_IDS[row * 4 + col];
-          const left = sim ? sim.ammoLeft(sim.activeTeam, picked) : -1;
-          const inf = WEAPONS[picked].ammo < 0 || left < 0;
-          if (!sim || (sim.canUse(sim.activeTeam, picked) && (inf || left > 0))) {
-            this.actions.onSelectWeapon?.(picked);
-            this.toggleCrate(false);
+        if (lx >= 36 && lx <= 1044 && ly >= 98 && ly <= 630) {
+          const col = Math.max(0, Math.min(4, Math.floor((lx - 38) / (190 + 13))));
+          const row = Math.max(0, Math.min(2, Math.floor((ly - 100) / (166 + 13))));
+          const idx = row * 5 + col;
+          const picked = WEAPON_IDS[idx];
+          if (picked) {
+            const left = sim ? sim.ammoLeft(sim.activeTeam, picked) : -1;
+            const inf = WEAPONS[picked].ammo < 0 || left < 0;
+            if (!sim || (sim.canUse(sim.activeTeam, picked) && (inf || left > 0))) {
+              this.actions.onSelectWeapon?.(picked);
+              this.toggleCrate(false);
+            }
           }
         }
       } else {
@@ -1091,9 +1109,13 @@ export class WormHud {
     const ducks = sim.worms.filter(w => w.team === myTeam);
     const geese = sim.worms.filter(w => w.team !== myTeam);
     const timerSec = Math.max(0, Math.ceil(sim.turnTimer));
-    const maxTurnSec = sim.phase === 'retreat' ? 4 : Math.max(10, sim.turnSecOverride ?? SIM_CFG.turnSec);
+    const maxTurnSec =
+      sim.phase === 'retreat'
+        ? Math.max(1.5, sim.retreatMax)
+        : Math.max(10, sim.turnSecOverride ?? SIM_CFG.turnSec);
     const timerStep = Math.round(Math.max(0, Math.min(1, sim.turnTimer / maxTurnSec)) * 24);
     const urgent = (sim.phase === 'turn' || sim.phase === 'retreat') && timerSec <= 5;
+    const phaseTag = sim.phase === 'retreat' ? '撤离' : sim.phase === 'damage' ? '结账' : '';
     const windVal = Math.round(Math.abs(sim.wind) * 10) / 10;
     const actFacing = aw?.facing ?? 1;
     const relWind = sim.wind * actFacing;
@@ -1189,20 +1211,35 @@ export class WormHud {
         ctx.lineWidth = 7.5;
         ctx.lineCap = 'round';
         ctx.strokeStyle =
-          sim.phase === 'retreat'
-            ? '#ff9838'
-            : urgent
-              ? '#ff4742'
-              : frac > 0.45
-                ? '#36f3ff'
-                : '#ffd633';
+          sim.phase === 'damage'
+            ? '#ffe047'
+            : sim.phase === 'retreat'
+              ? '#ff9838'
+              : urgent
+                ? '#ff4742'
+                : frac > 0.45
+                  ? '#36f3ff'
+                  : '#ffd633';
         ctx.stroke();
 
-        drawBrawlText(ctx, `${timerSec}`, cx, cy + 2, {
-          size: 36,
-          color: urgent ? '#ffef7a' : '#ffffff',
-          strokeW: 7.5,
-        });
+        if (phaseTag) {
+          drawBrawlText(ctx, `${timerSec}`, cx, cy - 3, {
+            size: 31,
+            color: sim.phase === 'damage' ? '#ffe94a' : '#ffcf6e',
+            strokeW: 6.8,
+          });
+          drawBrawlText(ctx, phaseTag, cx, cy + 21, {
+            size: 13,
+            color: sim.phase === 'damage' ? '#fff7a8' : '#ffd8a8',
+            strokeW: 3.8,
+          });
+        } else {
+          drawBrawlText(ctx, `${timerSec}`, cx, cy + 2, {
+            size: 36,
+            color: urgent ? '#ffef7a' : '#ffffff',
+            strokeW: 7.5,
+          });
+        }
 
         const pw = 204;
         const ph = 34;
@@ -1479,8 +1516,7 @@ export class WormHud {
                   borderW: 4.6,
                 },
               );
-              if (usable) drawBrawlIcon(ctx, WEAPON_ICON_MAP[wid], cx, cy - 6, 80);
-              else drawDimmedBrawlIcon(ctx, WEAPON_ICON_MAP[wid], cx, cy - 6, 80);
+              drawWeaponIcon(ctx, wid, cx, cy - 6, 80, !usable);
               drawBrawlText(ctx, `${cost}费`, cx, cy + 44, {
                 size: 18,
                 color: '#fff68f',
@@ -1506,7 +1542,7 @@ export class WormHud {
           178,
           1,
           1,
-          `c1CurWepV18|${assetVer}|${curW}|${ammoTxt}|${this.crateOpen}`,
+          `c1CurWepV20|${assetVer}|${curW}|${ammoTxt}|${this.crateOpen}`,
           ctx => {
             const cx = 89;
             const cy = 88;
@@ -1526,7 +1562,7 @@ export class WormHud {
               },
             );
 
-            drawBrawlIcon(ctx, WEAPON_ICON_MAP[curW], cx, cy - 10, 98);
+            drawWeaponIcon(ctx, curW, cx, cy - 10, 98, false);
             drawArmoryGridBadge(ctx, cx + 49, cy - 48);
 
             drawBrawlText(ctx, SHORT_WEAPON_NAME[curW], cx, cy + 31, {
@@ -1554,15 +1590,25 @@ export class WormHud {
           { scale: 1 - crPress * 0.05, offsetY: crPress * 2 },
         );
 
-        // 手雷引信秒数 / 空袭方向切换胶囊（悬浮在【当前武器】球正上方）
-        if ((curW === 'grenade' || curW === 'airstrike') && !this.crateOpen && sim.phase === 'turn') {
+        // 引信秒数 / 空袭方向 / 喷气空降投弹胶囊（悬浮在【当前武器】球正上方）
+        const isJetDropReady = jetpackOn && JETPACK_DROP_WEAPONS.has(curW);
+        const showOpt =
+          (FUSE_WEAPONS.has(curW) || curW === 'airstrike' || isJetDropReady) &&
+          !this.crateOpen &&
+          sim.phase === 'turn';
+        if (showOpt) {
           const optPress = this.optSp.step(0, dt);
           const optTxt =
-            curW === 'grenade'
-              ? `引信 ${Math.round(sim.grenadeFuse)}秒`
-              : sim.strikeDir >= 0
-                ? '向右轰炸'
-                : '向左轰炸';
+            FUSE_WEAPONS.has(curW)
+              ? isJetDropReady
+                ? `空投 ${Math.round(sim.grenadeFuse)}秒`
+                : `引信 ${Math.round(sim.grenadeFuse)}秒`
+              : curW === 'airstrike'
+                ? sim.strikeDir >= 0
+                  ? '向右轰炸'
+                  : '向左轰炸'
+                : '空降投弹!';
+          const clickableOpt = FUSE_WEAPONS.has(curW) || curW === 'airstrike';
           this.qOptBtn.place(
             L,
             vp,
@@ -1572,24 +1618,26 @@ export class WormHud {
             54,
             1,
             1,
-            `c1OptV18|${optTxt}`,
+            `c1OptV20|${optTxt}|${isJetDropReady}|${clickableOpt}`,
             ctx => {
               ctx.beginPath();
               ctx.roundRect(6, 5, 158, 42, 21);
               const og = ctx.createLinearGradient(0, 5, 0, 47);
-              og.addColorStop(0, BS_ORANGE_TOP);
-              og.addColorStop(1, BS_ORANGE_BOT);
+              og.addColorStop(0, isJetDropReady ? BS_YELLOW_TOP : BS_ORANGE_TOP);
+              og.addColorStop(1, isJetDropReady ? '#d97706' : BS_ORANGE_BOT);
               ctx.fillStyle = og;
               ctx.fill();
               ctx.lineWidth = 3.6;
               ctx.strokeStyle = BS_INK;
               ctx.stroke();
-              drawBrawlText(ctx, optTxt, 76, 27, {
+              drawBrawlText(ctx, optTxt, clickableOpt ? 76 : 85, 27, {
                 size: 19,
                 color: '#ffffff',
                 strokeW: 5.2,
               });
-              drawVectorChevron(ctx, 142, 26, 13, 'right', '#fff5a8');
+              if (clickableOpt) {
+                drawVectorChevron(ctx, 142, 26, 13, 'right', '#fff5a8');
+              }
             },
             { scale: 1 - optPress * 0.05 },
           );
@@ -1664,15 +1712,21 @@ export class WormHud {
         { scale: (isFlipFlash ? 1.06 : 1) * (1 - jPress * 0.06), offsetY: jPress * 3 },
       );
 
-      // 4c. 超大琥珀金【按住蓄力 / 开火】主按钮（带环形蓄力槽 + 上次力度记忆刻度 + 滑出取消态）
+      // 4c. 超大琥珀金【按住蓄力 / 开火】主按钮（带环形蓄力槽 + 上次力度记忆刻度 + 滑出取消态 + 暴走鸡引爆 + 喷气空投）
       if (sim.moveStyle !== 'sling') {
         const fPress = this.fireSp.step(ctrl.fireDown ? 0.12 : 0, dt);
-        const isChargeWep = WEAPONS[curW].charge;
-        const chargingNow = !!ctrl.chargeActive;
+        const jetAirDrop = jetpackOn && JETPACK_DROP_WEAPONS.has(curW);
+        const isChargeWep = WEAPONS[curW].charge && !jetAirDrop;
+        const chargingNow = !!ctrl.chargeActive && !jetAirDrop;
         const cancelHover = !!ctrl.chargeCancel;
         const pct = Math.max(0, Math.min(100, Math.round(ctrl.chargePct ?? 0)));
         const lastPct = Math.max(0, Math.min(100, Math.round(ctrl.lastShotPct ?? 0)));
-        const disabled = !humanTurn || sim.phase !== 'turn';
+        const hasOwnedSheep =
+          humanTurn &&
+          sim.phase === 'retreat' &&
+          !!aw &&
+          sim.projs.some(p => p.kind === 'sheep' && p.ownerId === aw.id);
+        const disabled = !humanTurn || (sim.phase !== 'turn' && !hasOwnedSheep);
 
         this.qFireBtn.place(
           L,
@@ -1683,14 +1737,14 @@ export class WormHud {
           210,
           1,
           1,
-          `c1FireBtnV18|${curW}|${isChargeWep}|${chargingNow}|${cancelHover}|${pct}|${lastPct}|${jetpackOn}|${disabled}`,
+          `c1FireBtnV20|${curW}|${isChargeWep}|${chargingNow}|${cancelHover}|${pct}|${lastPct}|${jetpackOn}|${jetAirDrop}|${hasOwnedSheep}|${disabled}`,
           ctx => {
             const cx = 105;
             const cy = 105;
             const r = 84;
 
             // 外圈环形蓄力刻度槽与「上一发力度记忆线」
-            if (isChargeWep) {
+            if (isChargeWep && !hasOwnedSheep) {
               const ringR = r + 10;
               const startA = Math.PI * 0.72;
               const spanA = Math.PI * 1.56;
@@ -1732,14 +1786,14 @@ export class WormHud {
               r,
               disabled
                 ? '#4c5870'
-                : cancelHover
+                : hasOwnedSheep || cancelHover
                   ? BS_RED_TOP
                   : chargingNow
                     ? '#ffea42'
                     : BS_YELLOW_TOP,
               disabled
                 ? '#283042'
-                : cancelHover
+                : hasOwnedSheep || cancelHover
                   ? BS_RED_BOT
                   : chargingNow
                     ? '#f06400'
@@ -1747,16 +1801,28 @@ export class WormHud {
               {
                 rimCol: disabled
                   ? 'rgba(180,195,220,0.32)'
-                  : cancelHover
+                  : hasOwnedSheep || cancelHover
                     ? '#ffd2cf'
                     : '#fff9b8',
-                glowCol: chargingNow && !cancelHover ? '#ffe938' : undefined,
+                glowCol:
+                  hasOwnedSheep
+                    ? '#ff5a52'
+                    : chargingNow && !cancelHover
+                      ? '#ffe938'
+                      : undefined,
                 borderW: 5.8,
                 alpha: disabled ? 0.68 : 1,
               },
             );
 
-            if (cancelHover) {
+            if (hasOwnedSheep) {
+              drawFireReticleGlyph(ctx, cx, cy - 16, 1.06);
+              drawBrawlText(ctx, '点击引爆!', cx, cy + 31, {
+                size: 26,
+                color: '#fff699',
+                strokeW: 7.0,
+              });
+            } else if (cancelHover) {
               drawVectorCross(ctx, cx, cy - 14, 22, '#ffffff', 6.8);
               drawBrawlText(ctx, '松手取消', cx, cy + 32, {
                 size: 24,
@@ -1781,9 +1847,11 @@ export class WormHud {
                   ? jetpackOn
                     ? '关闭喷气'
                     : '开启喷气'
-                  : isChargeWep
-                    ? '按住蓄力'
-                    : '点按开火';
+                  : jetAirDrop
+                    ? '空投炸弹'
+                    : isChargeWep
+                      ? '按住蓄力'
+                      : '点按开火';
               drawBrawlText(ctx, label, cx, cy + 31, {
                 size: 25,
                 color: '#ffffff',
@@ -1806,7 +1874,12 @@ export class WormHud {
               }
             }
           },
-          { scale: (chargingNow ? 1.04 : 1) * (1 - fPress * 0.05), offsetY: fPress * 2 },
+          {
+            scale:
+              (hasOwnedSheep ? 1.04 + Math.sin(time * 12) * 0.035 : chargingNow ? 1.04 : 1) *
+              (1 - fPress * 0.05),
+            offsetY: fPress * 2,
+          },
         );
 
         // 按住开火键期间：左上方浮现醒目红靶胶囊【滑出此处取消 / 松手取消发射!】
@@ -1865,7 +1938,7 @@ export class WormHud {
       }
     }
 
-    // 5. 居中全尺寸 8 格大图标战术军火库弹窗（使用标准视口确保 20:9 全面屏上下绝不裁切）
+    // 5. 居中全尺寸 14 格（5×3）大图标战术军火库弹窗（使用标准视口确保 20:9 全面屏上下绝不裁切）
     const rackV = this.rackSp.step(this.crateOpen && !this.paused ? 1 : 0, dt);
     if (rackV > 0.04 && sim.playRule !== 'cards' && !this.paused) {
       const baseVp = makeUiViewport(vp.w, vp.h);
@@ -1886,16 +1959,16 @@ export class WormHud {
       this.qRackModal.place(
         L,
         baseVp,
-        288,
-        222,
-        960,
-        580,
+        228,
+        182,
+        1080,
+        660,
         0.5,
         0.5,
-        `c1RackV18|${assetVer}|${curW}|${WEAPON_IDS.map(w => `${sim.canUse(sim.activeTeam, w) ? 1 : 0}:${sim.ammoLeft(sim.activeTeam, w)}`).join(',')}`,
+        `c1RackV20|${assetVer}|${curW}|${jetpackOn}|${WEAPON_IDS.map(w => `${sim.canUse(sim.activeTeam, w) ? 1 : 0}:${sim.ammoLeft(sim.activeTeam, w)}`).join(',')}`,
         ctx => {
-          drawSkewPanel(ctx, 16, 26, 928, 536, {
-            skew: -0.03,
+          drawSkewPanel(ctx, 16, 22, 1048, 624, {
+            skew: -0.025,
             topCol: BS_NAVY_TOP,
             botCol: BS_NAVY_BOT,
             lipCol: BS_NAVY_LIP,
@@ -1905,7 +1978,7 @@ export class WormHud {
             bevel: 10,
           });
 
-          drawSkewPanel(ctx, 240, 4, 480, 72, {
+          drawSkewPanel(ctx, 270, 2, 540, 70, {
             skew: -0.14,
             topCol: BS_BLUE_TOP,
             botCol: BS_BLUE_BOT,
@@ -1914,82 +1987,131 @@ export class WormHud {
             borderW: 4.8,
             bevel: 7,
           });
-          drawBrawlText(ctx, `战术军火库 · 当前：${WEAPON_TEXT[curW].name}`, 480, 40, {
-            size: 28,
+          drawBrawlText(ctx, `战术军火库 · 当前：${WEAPON_TEXT[curW].name}`, 540, 38, {
+            size: 27,
             color: '#ffe94a',
-            strokeW: 7.2,
+            strokeW: 7.0,
+            maxWidth: 496,
           });
 
           // 右上红叉关闭钮
-          drawArenaCircleBtn(ctx, 900, 56, 28, BS_RED_TOP, BS_RED_BOT, {
+          drawArenaCircleBtn(ctx, 1022, 52, 28, BS_RED_TOP, BS_RED_BOT, {
             rimCol: 'rgba(255, 200, 200, 0.65)',
             borderW: 4.0,
           });
-          drawVectorCross(ctx, 900, 56, 11, '#ffffff', 4.6);
+          drawVectorCross(ctx, 1022, 52, 11, '#ffffff', 4.6);
 
-          const cellW = 204;
-          const cellH = 204;
-          const gapX = 18;
-          const gapY = 18;
+          const cellW = 190;
+          const cellH = 166;
+          const gapX = 13;
+          const gapY = 13;
           for (let idx = 0; idx < WEAPON_IDS.length; idx++) {
             const wid = WEAPON_IDS[idx];
-            const c = idx % 4;
-            const r = Math.floor(idx / 4);
-            const x0 = 45 + c * (cellW + gapX);
-            const y0 = 112 + r * (cellH + gapY);
+            const c = idx % 5;
+            const r = Math.floor(idx / 5);
+            const x0 = 38 + c * (cellW + gapX);
+            const y0 = 100 + r * (cellH + gapY);
             const sel = wid === curW;
             const left = sim.ammoLeft(sim.activeTeam, wid);
             const inf = WEAPONS[wid].ammo < 0 || left < 0;
             const unlocked = sim.canUse(sim.activeTeam, wid);
             const ok = unlocked && (inf || left > 0);
+            const canAirDrop = jetpackOn && JETPACK_DROP_WEAPONS.has(wid);
 
             drawSkewPanel(ctx, x0, y0, cellW, cellH, {
-              skew: -0.05,
+              skew: -0.045,
               topCol: !ok ? '#3d465c' : sel ? '#ffca28' : '#244d9c',
               botCol: !ok ? '#232938' : sel ? '#cc6e06' : '#132a5c',
               lipCol: '#091430',
               lipH: 6,
-              borderW: sel ? 4.8 : 3.8,
-              radius: 14,
-              glowCol: sel ? '#ffe938' : undefined,
+              borderW: sel ? 4.8 : 3.6,
+              radius: 13,
+              glowCol: sel ? '#ffe938' : canAirDrop && ok ? '#6ef7ff' : undefined,
             });
 
-            if (ok) {
-              drawBrawlIcon(ctx, WEAPON_ICON_MAP[wid], x0 + cellW * 0.5, y0 + 78, 108);
-            } else {
-              drawDimmedBrawlIcon(ctx, WEAPON_ICON_MAP[wid], x0 + cellW * 0.5, y0 + 78, 108);
-            }
+            drawWeaponIcon(ctx, wid, x0 + cellW * 0.5, y0 + 58, 84, !ok);
 
-            drawBrawlText(ctx, WEAPON_TEXT[wid].name, x0 + cellW * 0.5, y0 + 146, {
-              size: 23,
+            drawBrawlText(ctx, WEAPON_TEXT[wid].name, x0 + cellW * 0.5, y0 + 118, {
+              size: 20,
               color: '#ffffff',
-              strokeW: 6.2,
-              maxWidth: cellW - 18,
-            });
-
-            drawBrawlText(ctx, WEAPON_ROLE_TAG[wid], x0 + cellW * 0.5, y0 + 178, {
-              size: 15,
-              color: sel ? '#fff8c4' : '#b8dcff',
-              strokeW: 4.2,
+              strokeW: 5.6,
               maxWidth: cellW - 16,
             });
 
+            drawBrawlText(ctx, WEAPON_ROLE_TAG[wid], x0 + cellW * 0.5, y0 + 145, {
+              size: 13.5,
+              color: sel ? '#fff8c4' : '#b8dcff',
+              strokeW: 3.8,
+              maxWidth: cellW - 14,
+            });
+
+            if (canAirDrop && ok) {
+              ctx.beginPath();
+              ctx.roundRect(x0 + 9, y0 + 9, 52, 22, 11);
+              ctx.fillStyle = '#0c3c6e';
+              ctx.fill();
+              ctx.lineWidth = 2.0;
+              ctx.strokeStyle = '#6ef7ff';
+              ctx.stroke();
+              drawBrawlText(ctx, '空投', x0 + 35, y0 + 20.5, {
+                size: 13,
+                color: '#9ef9ff',
+                strokeW: 3.4,
+              });
+            }
+
             const badgeTxt = !unlocked ? '未解锁' : inf ? '∞' : `×${Math.max(0, left)}`;
-            const bw = badgeTxt.length >= 3 ? 66 : 50;
+            const bw = badgeTxt.length >= 3 ? 62 : 46;
             ctx.beginPath();
-            ctx.roundRect(x0 + cellW - bw - 10, y0 + 10, bw, 26, 13);
+            ctx.roundRect(x0 + cellW - bw - 9, y0 + 9, bw, 24, 12);
             ctx.fillStyle = sel ? '#542600' : 'rgba(7, 18, 42, 0.88)';
             ctx.fill();
-            ctx.lineWidth = 2.4;
+            ctx.lineWidth = 2.2;
             ctx.strokeStyle = sel ? '#ffe94a' : BS_INK;
             ctx.stroke();
 
-            drawBrawlText(ctx, badgeTxt, x0 + cellW - bw * 0.5 - 10, y0 + 23.5, {
-              size: badgeTxt === '∞' ? 22 : 16,
+            drawBrawlText(ctx, badgeTxt, x0 + cellW - bw * 0.5 - 9, y0 + 21.5, {
+              size: badgeTxt === '∞' ? 20 : 15,
               color: !ok ? '#a8b5cc' : '#ffe94a',
-              strokeW: 4.5,
+              strokeW: 4.2,
             });
           }
+
+          // 第 15 格：百战战术速览卡（补齐 5×3 网格，不留黑洞）
+          const tx0 = 38 + 4 * (cellW + gapX);
+          const ty0 = 100 + 2 * (cellH + gapY);
+          drawSkewPanel(ctx, tx0, ty0, cellW, cellH, {
+            skew: -0.045,
+            topCol: '#17346b',
+            botCol: '#0d1e42',
+            lipCol: '#071026',
+            lipH: 6,
+            borderW: 3.4,
+            radius: 13,
+          });
+          drawBrawlText(ctx, '战术秘籍', tx0 + cellW * 0.5, ty0 + 30, {
+            size: 18,
+            color: '#ffe94a',
+            strokeW: 4.8,
+          });
+          drawBrawlText(ctx, '喷气中可空降投弹', tx0 + cellW * 0.5, ty0 + 66, {
+            size: 14,
+            color: '#9ef9ff',
+            strokeW: 3.8,
+            maxWidth: cellW - 18,
+          });
+          drawBrawlText(ctx, '暴走鸡再按即引爆', tx0 + cellW * 0.5, ty0 + 98, {
+            size: 14,
+            color: '#ffd1a8',
+            strokeW: 3.8,
+            maxWidth: cellW - 18,
+          });
+          drawBrawlText(ctx, '钻地枪与升龙开道', tx0 + cellW * 0.5, ty0 + 130, {
+            size: 14,
+            color: '#b8f5c4',
+            strokeW: 3.8,
+            maxWidth: cellW - 18,
+          });
         },
         { scale: Math.max(0.1, rackV) },
       );

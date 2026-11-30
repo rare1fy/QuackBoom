@@ -107,6 +107,10 @@ export interface WormSnap {
   bodyScale: number;
   isBoss: boolean;
   heroId?: HeroId;
+  skid?: boolean;
+  drilling?: boolean;
+  pendingDeath?: boolean;
+  turnDmg?: number;
 }
 
 export interface ProjSnap {
@@ -121,6 +125,7 @@ export interface ProjSnap {
   spin: number;
   ownerId: number;
   team?: 0 | 1;
+  dir?: 1 | -1;
 }
 
 export interface BarrelSnap {
@@ -161,6 +166,16 @@ export interface GraveSnap {
   hat: number;
 }
 
+export interface FireSnap {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+}
+
 export interface SimSnapshot {
   phase: Phase;
   activeId: number;
@@ -174,6 +189,7 @@ export interface SimSnapshot {
   charging: boolean;
   shotsLeft: number;
   turnTimer: number;
+  retreatMax: number;
   round: number;
   totalTurns: number;
   wind: number;
@@ -186,6 +202,7 @@ export interface SimSnapshot {
   ammo: [Record<WeaponId, number>, Record<WeaponId, number>];
   worms: WormSnap[];
   projs: ProjSnap[];
+  fires?: FireSnap[];
   barrels: BarrelSnap[];
   mines: MineSnap[];
   crates: CrateSnap[];

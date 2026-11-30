@@ -84,6 +84,7 @@ import {
   drawSweepSheen,
   drawVectorCheck,
   drawVectorChevron,
+  drawWeaponIcon,
   makeUiViewport,
   traceSkewRoundedRect,
   type BrawlIconId,
@@ -1854,7 +1855,7 @@ export class WormLobby {
           borderW: 4.2,
           radius: 12,
         });
-        drawBrawlIcon(ctx, WEAPON_ICON_MAP[sp.favWeapon], 567, 77, 74);
+        drawWeaponIcon(ctx, sp.favWeapon, 567, 77, 74, false);
 
         drawBrawlText(ctx, `【${sp.perkName}】`, 626, 56, {
           size: 29,

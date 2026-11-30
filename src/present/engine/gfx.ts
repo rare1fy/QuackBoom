@@ -50,7 +50,8 @@ export function createGfx(platform: Platform, canvas: any, o: { preserve?: boole
         updateParticles(dt); updatePrims(dt);
         // (11-18: the rumble runs on real time — on game time it stood still through every hit-stop, a frozen offset instead of a shake)
         const s = FX.trauma * FX.trauma * CAM.shakeAmt, T = clock.rtime;
-        shk.set(Math.sin(T * 61.3) * s, Math.sin(T * 67.9 + 0.4) * s, Math.sin(T * 53.1 + 1.1) * s * 0.5);
+        const wx = FX.shakeFreqX * 2.1, wy = FX.shakeFreqY * 2.4;
+        shk.set(Math.sin(T * wx) * s, Math.sin(T * wy + 0.4) * s, Math.sin(T * (wx * 0.82) + 1.1) * s * 0.45);
         camera.fov = CAM.fov; camera.aspect = view.w / Math.max(1, view.h);
         camera.position.copy(CAM.base).sub(CAM.look).multiplyScalar(1 - CAM.zoom).add(CAM.look).add(CAM.off).add(CAM.kick).add(shk);
         camera.lookAt(lk.copy(CAM.look).add(CAM.kick));

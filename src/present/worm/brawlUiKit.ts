@@ -107,13 +107,297 @@ export function mapDesignRect(
 export const WEAPON_ICON_MAP: Record<WeaponId, BrawlIconId> = {
   bazooka: 'w_bazooka',
   grenade: 'w_grenade',
+  cluster: 'w_grenade',
   banana: 'w_banana',
-  shotgun: 'w_shotgun',
-  jetpack: 'w_jetpack',
+  holy: 'w_grenade',
   dynamite: 'w_dynamite',
+  sheep: 'w_dynamite',
+  petrol: 'w_grenade',
+  shotgun: 'w_shotgun',
   bat: 'w_bat',
+  firepunch: 'w_bat',
+  blowtorch: 'w_jetpack',
   airstrike: 'w_airstrike',
+  jetpack: 'w_jetpack',
 };
+
+const CUSTOM_VECTOR_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>([
+  'cluster',
+  'holy',
+  'sheep',
+  'petrol',
+  'firepunch',
+  'blowtorch',
+]);
+
+/** 统一绘制 14 把武器图标：原 8 武走高精体素图集，新增 6 武走粗描边 Supercell 定制矢量图标（0 Emoji） */
+export function drawWeaponIcon(
+  ctx: CanvasRenderingContext2D,
+  wid: WeaponId,
+  cx: number,
+  cy: number,
+  size: number,
+  dimmed = false,
+): void {
+  if (!CUSTOM_VECTOR_WEAPONS.has(wid)) {
+    if (dimmed) drawDimmedBrawlIcon(ctx, WEAPON_ICON_MAP[wid], cx, cy, size);
+    else drawBrawlIcon(ctx, WEAPON_ICON_MAP[wid], cx, cy, size);
+    return;
+  }
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  const s = size / 100;
+  ctx.scale(s, s);
+  if (dimmed) ctx.globalAlpha *= 0.45;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (wid === 'holy') {
+    // 圣光金鸭蛋：光晕 + 纯金蛋身 + 绯红腰带 + 顶戴纯金圣十字
+    const halo = ctx.createRadialGradient(0, -4, 6, 0, -4, 44);
+    halo.addColorStop(0, 'rgba(255, 246, 150, 0.75)');
+    halo.addColorStop(1, 'rgba(255, 210, 40, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, -4, 44, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 圣十字冠
+    ctx.fillStyle = '#fff066';
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.roundRect(-5, -42, 10, 26, 3);
+    ctx.roundRect(-14, -34, 28, 9, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // 24K 金蛋躯干
+    const eg = ctx.createLinearGradient(-22, -16, 22, 34);
+    eg.addColorStop(0, '#fff699');
+    eg.addColorStop(0.5, '#ffc824');
+    eg.addColorStop(1, '#c97208');
+    ctx.fillStyle = eg;
+    ctx.beginPath();
+    ctx.ellipse(0, 10, 24, 28, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 绯红腰带 + 宝石
+    ctx.fillStyle = '#e62e2d';
+    ctx.beginPath();
+    ctx.roundRect(-24, 5, 48, 10, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fff9c4';
+    ctx.beginPath();
+    ctx.arc(0, 10, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (wid === 'cluster') {
+    // 破片菠萝弹：钢蓝六角罐 + 赤红腰带 + 四颗高光破片子雷
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.6;
+    const bg = ctx.createLinearGradient(-20, -18, 22, 32);
+    bg.addColorStop(0, '#6a82a8');
+    bg.addColorStop(1, '#26344d');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.roundRect(-24, -14, 48, 48, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // 顶部黄铜拉环
+    ctx.fillStyle = '#f2c138';
+    ctx.beginPath();
+    ctx.roundRect(-10, -28, 20, 14, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(16, -22, 9, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffe052';
+    ctx.lineWidth = 4.2;
+    ctx.stroke();
+
+    // 赤红危险条与子雷凸珠
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.0;
+    ctx.fillStyle = '#ff4030';
+    ctx.beginPath();
+    ctx.roundRect(-25, 4, 50, 11, 3);
+    ctx.fill();
+    ctx.stroke();
+    for (const [px, py] of [[-12, -4], [12, -4], [-12, 24], [12, 24]]) {
+      ctx.fillStyle = '#a8c8f0';
+      ctx.beginPath();
+      ctx.arc(px, py, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (wid === 'sheep') {
+    // 暴走自爆鸡/羊：圆白蓬松躯 + 红炸药腰带 + 黄金发条 + 橙喙红冠
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.4;
+    // 顶部发条钥匙
+    ctx.fillStyle = '#ffd633';
+    ctx.beginPath();
+    ctx.roundRect(-4, -36, 8, 14, 2);
+    ctx.roundRect(-15, -40, 30, 8, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // 胖白身躯
+    ctx.fillStyle = '#faf8f2';
+    ctx.beginPath();
+    ctx.ellipse(-4, 8, 28, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 红炸药腰带
+    ctx.fillStyle = '#e83428';
+    ctx.beginPath();
+    ctx.roundRect(-12, -13, 14, 42, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // 右侧小头 + 红鸡冠 + 鲜橙尖嘴 + 眼睛
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(21, -2, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ff3b30';
+    ctx.beginPath();
+    ctx.arc(20, -16, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ff9420';
+    ctx.beginPath();
+    ctx.moveTo(31, -6);
+    ctx.lineTo(42, -1);
+    ctx.lineTo(31, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = BS_INK;
+    ctx.beginPath();
+    ctx.arc(24, -4, 3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (wid === 'petrol') {
+    // 汽油燃烧瓶：翠绿斜瓶 + 琥珀油液 + 熊熊橙黄火焰
+    ctx.rotate(-0.28);
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.5;
+    // 顶部烈焰
+    ctx.fillStyle = '#ff7218';
+    ctx.beginPath();
+    ctx.moveTo(-12, -24);
+    ctx.quadraticCurveTo(0, -48, 12, -24);
+    ctx.quadraticCurveTo(0, -14, -12, -24);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fff068';
+    ctx.beginPath();
+    ctx.arc(0, -28, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 瓶身与瓶颈
+    ctx.fillStyle = '#2cb86e';
+    ctx.beginPath();
+    ctx.roundRect(-8, -22, 16, 18, 4);
+    ctx.roundRect(-20, -6, 40, 42, 11);
+    ctx.fill();
+    ctx.stroke();
+
+    // 琥珀汽油液面
+    ctx.fillStyle = '#ff9a24';
+    ctx.beginPath();
+    ctx.roundRect(-16, 10, 32, 22, 7);
+    ctx.fill();
+    ctx.stroke();
+  } else if (wid === 'firepunch') {
+    // 火焰升龙翅/拳套：熊熊外焰 + 赤红重拳 + 黄铜护腕
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.6;
+    ctx.fillStyle = '#ff8818';
+    ctx.beginPath();
+    ctx.moveTo(-34, 18);
+    ctx.lineTo(-26, -34);
+    ctx.lineTo(-6, -20);
+    ctx.lineTo(8, -42);
+    ctx.lineTo(24, -18);
+    ctx.lineTo(36, -26);
+    ctx.lineTo(30, 22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 赤红拳套主体
+    const fg = ctx.createLinearGradient(-16, -16, 18, 22);
+    fg.addColorStop(0, '#ff5242');
+    fg.addColorStop(1, '#b81a14');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.roundRect(-18, -14, 38, 32, 12);
+    ctx.fill();
+    ctx.stroke();
+    // 拇指块 + 黄铜护腕
+    ctx.beginPath();
+    ctx.roundRect(-24, -2, 14, 18, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffd238';
+    ctx.beginPath();
+    ctx.roundRect(-14, 18, 30, 14, 5);
+    ctx.fill();
+    ctx.stroke();
+  } else if (wid === 'blowtorch') {
+    // 喷火钻地枪：钴蓝高压焊气罐 + 弯管 + 炽青蓝钻火焰
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.5;
+    // 蓝色高压气罐
+    const tg = ctx.createLinearGradient(-34, -10, -8, 32);
+    tg.addColorStop(0, '#4caeff');
+    tg.addColorStop(1, '#1c58b8');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.roundRect(-34, -6, 24, 42, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // 黄铜导管 + 黑铁喷嘴
+    ctx.fillStyle = '#f2c138';
+    ctx.beginPath();
+    ctx.roundRect(-26, -20, 36, 11, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#404a5a';
+    ctx.beginPath();
+    ctx.roundRect(2, -23, 16, 16, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // 炽蓝白等离子钻焰
+    ctx.fillStyle = '#42e8ff';
+    ctx.beginPath();
+    ctx.moveTo(18, -22);
+    ctx.lineTo(44, -15);
+    ctx.lineTo(18, -8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(18, -19);
+    ctx.lineTo(34, -15);
+    ctx.lineTo(18, -11);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
 
 // 直接取样自 A1_主界面_荒野乱斗斜切街机风.png 原画的高饱和街机色值
 export const BS_INK = '#080c18';

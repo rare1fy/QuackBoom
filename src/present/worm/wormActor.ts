@@ -256,14 +256,14 @@ export class WormActor {
     this.wasGrounded = worm.grounded;
     this.lastVy = worm.vy;
 
-    // 检测身边是否有危险炸药/触发地雷（触发鸭子吓得大张嘴 / 海豹啪啪拍肚皮）
+    // 检测身边是否有危险炸药/触发地雷（触发鸭子吓得大张嘴）
     const nearDanger =
       this.slapTimer > 0 ||
       sim.mines.some(m => m.alive && m.triggered && Math.hypot(m.x - worm.x, m.y - worm.y) < 3.4) ||
       sim.projs.some(
         p =>
-          (p.kind === 'dynamite' || p.kind === 'grenade') &&
-          Math.hypot(p.x - worm.x, p.y - worm.y) < 3.5
+          (p.kind === 'dynamite' || p.kind === 'grenade' || p.kind === 'holy' || p.kind === 'sheep' || p.kind === 'banana') &&
+          Math.hypot(p.x - worm.x, p.y - worm.y) < 3.8
       );
 
     // ---------------------------------------------------------------- 4. 重置基础骨骼姿态并叠加物种特色动作
@@ -286,8 +286,40 @@ export class WormActor {
     const isActive = sim.activeWorm?.id === worm.id;
     const lowState = worm.hp <= 35 || worm.smashPct >= 120;
 
+    // a0) 陆地归零待自爆谢幕（pendingDeath）：发晕颤抖屈膝摇晃
+    if (worm.pendingDeath && worm.grounded) {
+      pitchBody = 0.24 + Math.sin(time * 26) * 0.14;
+      rollZ = Math.cos(time * 22) * 0.22;
+      sy *= 0.84;
+      sx *= 1.14;
+      sz = sx;
+      this.rig.browL.rotation.z = 0.45;
+      this.rig.browR.rotation.z = -0.45;
+      if (B.jaw) rot(B.jaw, 0.72, 0, 0);
+    }
+    // a1) 贴坡滑行 Skid：后仰急刹脚底生烟！
+    else if (worm.skid && worm.grounded) {
+      const skidSign = worm.vx >= 0 ? -1 : 1;
+      rollZ = skidSign * (0.48 + Math.sin(time * 28) * 0.1);
+      sy *= 0.88;
+      sx *= 1.12;
+      sz = sx;
+      this.rig.browL.rotation.z = 0.36;
+      this.rig.browR.rotation.z = -0.36;
+      if (B.wings) {
+        B.wings.scale.set(1.36, 1.1, 1);
+        rot(B.wings, Math.sin(time * 38) * 0.5, 0, 0);
+      }
+      if (B.jaw) rot(B.jaw, 0.55, 0, 0);
+    }
+    // a2) 喷火钻地枪激活中：前倾剧烈抖动推进！
+    else if ((worm.drillT ?? 0) > 0) {
+      pitchBody = 0.3 + Math.sin(time * 48) * 0.06;
+      rollZ = Math.cos(time * 44) * 0.08;
+      if (B.wings) rot(B.wings, Math.sin(time * 32) * 0.3, 0, 0);
+    }
     // a) 被炸飞 sliding 或高速击飞：空中连续翻滚 + 各物种受惊神态
-    if (
+    else if (
       (worm.sliding && !worm.grounded) ||
       (!worm.grounded && !worm.jetpack && !worm.leapFlight && Math.hypot(worm.vx, worm.vy) > 10.5)
     ) {
@@ -539,17 +571,30 @@ export class WormActor {
           ]);
           recoilBack = Math.sin(k * Math.PI) * 0.08;
         }
-      } else if (ch > 0.02 && (holdWeapon === 'grenade' || holdWeapon === 'banana')) {
+      } else if (
+        ch > 0.02 &&
+        (holdWeapon === 'grenade' ||
+          holdWeapon === 'cluster' ||
+          holdWeapon === 'banana' ||
+          holdWeapon === 'holy' ||
+          holdWeapon === 'petrol')
+      ) {
         extraPitch = 0.38 * ch;
         recoilBack = -0.06 * ch;
       }
 
       const aimTrack =
-        holdWeapon === 'dynamite' || holdWeapon === 'airstrike'
+        holdWeapon === 'dynamite' || holdWeapon === 'airstrike' || holdWeapon === 'sheep'
           ? worm.aim * 0.22
-          : holdWeapon === 'grenade' || holdWeapon === 'banana'
+          : holdWeapon === 'grenade' ||
+              holdWeapon === 'cluster' ||
+              holdWeapon === 'banana' ||
+              holdWeapon === 'holy' ||
+              holdWeapon === 'petrol'
             ? worm.aim * 0.55
-            : worm.aim;
+            : holdWeapon === 'blowtorch'
+              ? Math.max(-0.55, Math.min(0.65, worm.aim))
+              : worm.aim;
 
       const totalPitch = aimTrack + extraPitch;
       const jitter = ch > 0.78 ? Math.sin(time * 58) * 0.012 : 0;
@@ -834,6 +879,8 @@ export class AimGuide {
   private hideAll(): void {
     this.beadsMesh.visible = false;
     this.beadsMesh.count = 0;
+    this.beadOutlineMesh.visible = false;
+    this.beadOutlineMesh.count = 0;
     this.protractorMesh.visible = false;
     this.protractorMesh.count = 0;
     this.tapRingMesh.visible = false;
@@ -1201,12 +1248,70 @@ export class AimGuide {
       return;
     }
 
-    // 5. 雷管：在脚前放置点显示小巧醒目的地面定位准星框
-    if (weapon === 'dynamite') {
+    // 5. 火焰升龙翅：向前上方弧线导引珠，展示穿顶挑飞轨迹
+    if (weapon === 'firepunch') {
+      const pts = sim.previewArc(1, 6, 0.05);
+      this._quat.identity();
+      let idx = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const pt = pts[i];
+        const sz = (0.145 - i * 0.014) * camScale;
+        this._pos.set(pt.x, pt.y, 0.32);
+        this._scl.setScalar(sz);
+        this._m4.compose(this._pos, this._quat, this._scl);
+        this.beadsMesh.setMatrixAt(idx, this._m4);
+        this._scl.setScalar(sz * 1.18);
+        this._m4.compose(this._pos, this._quat, this._scl);
+        this.beadOutlineMesh.setMatrixAt(idx, this._m4);
+        idx++;
+      }
+      this.beadsMesh.count = idx;
+      this.beadsMesh.visible = idx > 0;
+      this.beadsMesh.instanceMatrix.needsUpdate = true;
+      this.beadOutlineMesh.count = idx;
+      this.beadOutlineMesh.visible = idx > 0;
+      this.beadOutlineMesh.instanceMatrix.needsUpdate = true;
+      this.beadMat.color.setHex(0xff7c24);
+      return;
+    }
+
+    // 6. 喷火钻地枪：青蓝色钻探方向珠链
+    if (weapon === 'blowtorch') {
+      const pts = sim.previewArc(1, 6, 0.05);
+      this._quat.identity();
+      let idx = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const pt = pts[i];
+        const sz = (0.135 - i * 0.012) * camScale;
+        this._pos.set(pt.x, pt.y, 0.32);
+        this._scl.setScalar(sz);
+        this._m4.compose(this._pos, this._quat, this._scl);
+        this.beadsMesh.setMatrixAt(idx, this._m4);
+        this._scl.setScalar(sz * 1.18);
+        this._m4.compose(this._pos, this._quat, this._scl);
+        this.beadOutlineMesh.setMatrixAt(idx, this._m4);
+        idx++;
+      }
+      this.beadsMesh.count = idx;
+      this.beadsMesh.visible = idx > 0;
+      this.beadsMesh.instanceMatrix.needsUpdate = true;
+      this.beadOutlineMesh.count = idx;
+      this.beadOutlineMesh.visible = idx > 0;
+      this.beadOutlineMesh.instanceMatrix.needsUpdate = true;
+      this.beadMat.color.setHex(0x52e4ff);
+      return;
+    }
+
+    // 7. 雷管 / 暴走自爆鸡：在脚前放置点显示醒目定位准星框
+    if (weapon === 'dynamite' || weapon === 'sheep') {
       this.reticleMesh.visible = true;
-      this.reticleMesh.position.set(w.x + w.facing * 0.45, w.y + 0.28, 0.26);
-      this.reticleMesh.rotation.z = Math.PI / 4;
-      this.reticleMesh.scale.setScalar(0.76 + 0.1 * Math.sin(time * 7));
+      this.reticleMesh.position.set(
+        w.x + w.facing * (weapon === 'sheep' ? 0.72 : 0.45),
+        w.y + 0.28,
+        0.26
+      );
+      this.reticleMesh.rotation.z = weapon === 'sheep' ? 0 : Math.PI / 4;
+      this.reticleMesh.scale.setScalar((0.76 + 0.1 * Math.sin(time * 7)) * camScale);
     }
   }
 

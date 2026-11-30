@@ -17,7 +17,23 @@ import {
   type ActorRoundMode,
 } from '../look/pbr';
 import { UiLayer } from '../ui3d/layer';
-import { fxImpact, fxFlare, fxSparks, fxRing, fxSmoke, fxGlow, fxHeal, trailSeg } from '../fx/fx';
+import {
+  fxImpact,
+  fxWmdExplosion,
+  fxBazookaRing,
+  fxComicStars,
+  fxSkidDust,
+  fxSteam,
+  fxCraterSmoke,
+  fxFallingDust,
+  fxFlare,
+  fxSparks,
+  fxRing,
+  fxSmoke,
+  fxGlow,
+  fxHeal,
+  trailSeg,
+} from '../fx/fx';
 import { popPix } from '../v2/pix';
 import type { Platform } from '../../platform/index';
 import { dh } from '../../debug/dh';
@@ -59,6 +75,7 @@ import type {
 } from '../../core/net/protocol';
 import {
   HALF_W,
+  JETPACK_DROP_WEAPONS,
   MOVE_STYLES,
   MUTATOR_IDS,
   PLAY_RULES,
@@ -73,6 +90,7 @@ import {
   type WeaponId,
 } from '../../core/worm/data';
 import {
+  BARK_QUOTES,
   BIOME_NAME,
   CALLOUTS,
   MOVE_TEXT,
@@ -95,7 +113,7 @@ import {
 } from '../../core/worm/sim';
 import { NetClient, detectInitialRoomCode } from '../../platform/net';
 
-import { buildProjMesh } from './weapons3d';
+import { buildFireMesh, buildProjMesh } from './weapons3d';
 import { buildArenaView, type ArenaView } from './arenaView';
 import { WormActor, AimGuide, type SlingPullVisual } from './wormActor';
 import { WormHud } from './hud';
@@ -247,6 +265,13 @@ export class WormShow {
   windMotes!: WindMotes;
   actors = new Map<number, WormActor>();
   private projViews = new Map<number, ProjVisual>();
+  private fireViews = new Map<number, THREE.Mesh>();
+  private craterSmokes: Array<{ x: number; y: number; r: number; life: number; acc: number }> = [];
+  private introCamT = 0;
+  private camZoomPunch = 0;
+  private highlightZoomT = 0;
+  private highlightX = 0;
+  private highlightY = 9;
 
   private seed = 101;
   private humanMode: 'ai' | 'hotseat' = 'ai';
@@ -895,6 +920,7 @@ export class WormShow {
     if (this.windMotes) this.windMotes.mesh.visible = vis;
     for (const a of this.actors.values()) a.root.visible = vis;
     for (const pv of this.projViews.values()) pv.root.visible = vis;
+    for (const fm of this.fireViews.values()) fm.visible = vis;
   }
 
   // ---------------------------------------------------------------- Supercell 广场大厅 / 图鉴陈列台 / 三大赛事生命周期
@@ -1322,11 +1348,20 @@ export class WormShow {
     if (!this.onlineMatch || !this.sim || this.appScreen !== 'play') return;
     if (this.endT >= 0 && snap.phase !== 'over') return;
 
-    // 先在本地精确开凿本帧所有爆炸弹坑并还原碎石粒子，保证双端 0 浮点漂移
+    // 先在本地精确开凿本帧所有爆炸弹坑与钻地/升龙隧道，保证双端 0 浮点漂移
     for (const ev of events) {
       if (ev.type === 'boom') {
         const cut = this.sim.terrain.carve(ev.x, ev.y, ev.radius);
         ev.chips = cut.chips;
+      } else if (ev.type === 'drill') {
+        this.sim.terrain.carve(ev.x, ev.y, WEAPONS.blowtorch.radius);
+      } else if (ev.type === 'firepunch') {
+        const facing = ev.dx >= 0 ? 1 : -1;
+        const bx = ev.x - facing * 0.45;
+        const by = ev.y - 0.8;
+        for (let k = 0; k < 3; k++) {
+          this.sim.terrain.carve(bx + facing * (0.28 + k * 0.18), by + 0.75 + k * 0.72, 0.78);
+        }
       }
     }
 
@@ -1411,6 +1446,11 @@ export class WormShow {
     this.actors.clear();
     for (const pv of this.projViews.values()) disposeProjGroup(pv.root);
     this.projViews.clear();
+    for (const fm of this.fireViews.values()) fm.removeFromParent();
+    this.fireViews.clear();
+    this.craterSmokes.length = 0;
+    this.camZoomPunch = 0;
+    this.highlightZoomT = 0;
     if (this.aimGuide) {
       this.aimGuide.dispose();
       this.aimGuide.root.removeFromParent();
@@ -1483,11 +1523,19 @@ export class WormShow {
     GRADE.flash = 0;
     GRADE.desat = 0;
 
-    // 初始对局镜头采用敌我同框智能构图，让玩家开局一眼同时看清我方肥鸭与右侧守关恶鹅！
+    // 初始对局镜头：开场 1.15s 全岛远景平滑推焦至敌我双框站位（对标 W.M.D. InitialCameraAnimation）
     const dual = this.computeDualFrameTarget();
-    this.camX = dual.x;
-    this.camY = dual.y;
-    this.camZ = dual.z;
+    if (this.appScreen === 'play') {
+      this.introCamT = 1.15;
+      this.camX = 0;
+      this.camY = Math.max(this.sim.waterY + 6.5, 10.2);
+      this.camZ = Math.min(46, TUNE.camOverviewZ * 0.88);
+    } else {
+      this.introCamT = 0;
+      this.camX = dual.x;
+      this.camY = dual.y;
+      this.camZ = dual.z;
+    }
     this.applyCameraImmediate();
     this.syncCameraMatrixNow();
     this.arenaView.sync(this.sim, clock.time, this.camX, this.camY);
@@ -1595,17 +1643,18 @@ export class WormShow {
   }
 
   private applyLookGrade(): void {
-    GRADE.vig = 0.02;
-    PX.vig = 0.02;
-    GRADE.ink = 0.05;
-    GRADE.exposure = 1.04;
-    GRADE.sat = 1.16;
-    GRADE.curve = 0.13;
+    // 对齐《逃离鸭科夫》DuckovGlobalVolumeProfile：关脏黑描边、克制高级饱和度、柔和 ACES 对比度
+    GRADE.vig = 0.08;
+    PX.vig = 0.04;
+    GRADE.ink = 0.0;
+    GRADE.exposure = 1.03;
+    GRADE.sat = 1.06;
+    GRADE.curve = 0.09;
     GRADE.lift.setRGB(0, 0, 0);
-    GRADE.gain.setRGB(1.02, 1.01, 1.0);
-    GRADE.bloomStrength = 0.28;
-    GRADE.bloomRadius = 0.36;
-    GRADE.bloomThreshold = 1.54;
+    GRADE.gain.setRGB(1.01, 1.005, 0.99);
+    GRADE.bloomStrength = 0.22;
+    GRADE.bloomRadius = 0.42;
+    GRADE.bloomThreshold = 1.25;
 
     UI_LOOK.bandStrength = 0;
     UI_LOOK.bandDesaturation = 0;
@@ -2104,8 +2153,20 @@ export class WormShow {
         else this.retreatGoalX = null;
       }
       it.moveX = mx;
+      it.aimY = w.jetpack ? (this.inp.stickY || this.inp.aimKeyY) : 0;
       it.jump = this.inp.jumpPressed;
       it.backflip = this.inp.backflipPressed;
+      if (this.pendingEndTurn || this.inp.endTurnPressed) {
+        this.pendingEndTurn = false;
+        it.endTurn = true;
+      }
+      // 暴走自爆鸡跑动期间：按开火键立即手动引爆！
+      if (sim.projs.some(p => p.kind === 'sheep' && p.ownerId === w.id)) {
+        if (this.inp.firePressed || this.inp.fireReleased) {
+          it.fireRelease = true;
+          it.firePower = 1;
+        }
+      }
       return it;
     }
 
@@ -2242,8 +2303,9 @@ export class WormShow {
       sim.moveStyle === 'sling' && sim.slingLeapArmed && sim.slingLeapsLeft > 0;
     const spec = WEAPONS[activeWeapon];
     const cancelHover = !!this.inp.stick.fireCancel;
+    const jetAirDrop = w.jetpack && JETPACK_DROP_WEAPONS.has(activeWeapon);
 
-    if (spec.charge || isLeapMode) {
+    if ((spec.charge && !jetAirDrop) || isLeapMode) {
       if (this.inp.fireDown) {
         if (!this.oscChargeActive) {
           this.oscChargeActive = true;
@@ -2646,11 +2708,31 @@ export class WormShow {
     const aw = sim.activeWorm;
     const jetOn = !!(aw && aw.alive && aw.jetpack);
     const jetThrust = jetOn && (Math.abs(this.inp.stickX) > 0.1 || this.inp.stickY > 0.1 || !this.isHumanTurn());
-    const hasLitDynamite = sim.projs.some(p => p.kind === 'dynamite');
-    this.sfx.tickContinuous(rdt, sim.charging, sim.charge, jetOn, jetThrust, hasLitDynamite);
+    const hasLitDynamite = sim.projs.some(p => p.kind === 'dynamite' || p.kind === 'sheep');
+    const hasFlyingRocket = sim.projs.some(p => p.kind === 'rocket' || p.kind === 'missile');
+    let minTimedFuse = 99;
+    for (const p of sim.projs) {
+      if (
+        p.kind === 'grenade' ||
+        p.kind === 'cluster' ||
+        p.kind === 'banana' ||
+        p.kind === 'dynamite' ||
+        p.kind === 'goldEgg'
+      ) {
+        if (p.fuse < minTimedFuse) minTimedFuse = p.fuse;
+      }
+    }
+    const drillingNow = !!(aw && aw.alive && (aw.drillT ?? 0) > 0);
+    this.sfx.tickContinuous(rdt, sim.charging, sim.charge, jetOn, jetThrust, hasLitDynamite, {
+      hasFlyingRocket,
+      minTimedFuse,
+      drilling: drillingNow,
+    });
 
     this.syncActors(dt);
     this.syncProjectiles(dt);
+    this.syncFires(dt);
+    this.stepCraterSmokes(dt);
     this.updateCamera(rdt);
     this.sfx.setListener(this.camX, this.camY, this.overviewOn);
     this.arenaView.sync(sim, clock.time, this.camX, this.camY);
@@ -2758,7 +2840,9 @@ export class WormShow {
         });
         pv.smokeT -= dt;
         if (pv.smokeT <= 0) {
-          pv.smokeT = 0.035;
+          pv.smokeT = 0.042;
+          // W.M.D. BazookaTrail_Rings 扩张烟环 + 尾烟！
+          fxBazookaRing(cur.clone().add(V3(0, 0, -0.05)), p.vx, p.vy);
           fxSmoke(cur.clone().add(V3(0, 0, -0.08)), 0xd8cfc2, 1, {
             s: 0.22,
             r: 0.06,
@@ -2775,6 +2859,32 @@ export class WormShow {
           bright: 2.1,
           spark: 0.2,
         });
+      } else if (p.kind === 'cluster' || p.kind === 'clusterFrag') {
+        pv.root.rotation.set(p.spin * 0.3, p.spin * 0.2, p.spin);
+        trailSeg(pv.prev, cur, p.kind === 'clusterFrag' ? 0xff7838 : 0x9cd8ff, p.kind === 'clusterFrag' ? 0.09 : 0.08, {
+          life: 0.14,
+          bright: 2.0,
+          spark: 0.35,
+        });
+      } else if (p.kind === 'holy') {
+        pv.root.rotation.set(p.spin * 0.2, clock.time * 3.8, p.spin * 0.5);
+        trailSeg(pv.prev, cur, 0xfff088, 0.12, { life: 0.2, bright: 2.8, spark: 0.45 });
+        pv.smokeT -= dt;
+        if (pv.smokeT <= 0) {
+          pv.smokeT = p.chanted ? 0.07 : 0.14;
+          fxGlow(cur.clone().add(V3(0, 0.16, 0.18)), 0xffe46b, p.chanted ? 1.45 : 0.72, 0.14, p.chanted ? 3.2 : 2.0);
+        }
+      } else if (p.kind === 'sheep') {
+        const dir = p.dir ?? 1;
+        pv.root.rotation.set(0, dir > 0 ? 0 : Math.PI, Math.sin(clock.time * 22) * 0.14);
+        pv.smokeT -= dt;
+        if (pv.smokeT <= 0) {
+          pv.smokeT = 0.06;
+          fxSparks(cur.clone().add(V3(-dir * 0.2, 0.18, 0.08)), 0xffe066, 2, 2.2, { life: 0.18, hot: true });
+        }
+      } else if (p.kind === 'petrol') {
+        pv.root.rotation.set(p.spin * 0.2, 0, p.spin);
+        trailSeg(pv.prev, cur, 0xff6e24, 0.12, { life: 0.2, bright: 2.6, spark: 0.7 });
       } else if (p.kind === 'grenade' || p.kind === 'goldEgg') {
         pv.root.rotation.set(p.spin * 0.25, p.kind === 'goldEgg' ? clock.time * 4.5 : 0, p.spin);
         if (p.kind === 'goldEgg') {
@@ -2804,11 +2914,65 @@ export class WormShow {
     }
   }
 
-  // ---------------------------------------------------------------- 2.5D 横版敌我同框智能镜头调度
+  /** 同步地面跳跃残火 3D 体素火苗与上升烟缕 */
+  private syncFires(dt: number): void {
+    const aliveIds = new Set<number>();
+    const t = clock.time;
+    for (const f of this.sim.fires) {
+      aliveIds.add(f.id);
+      let mesh = this.fireViews.get(f.id);
+      if (!mesh) {
+        mesh = buildFireMesh();
+        scene.add(mesh);
+        this.fireViews.set(f.id, mesh);
+      }
+      const lifeK = clamp(f.life / Math.max(0.2, f.maxLife), 0.15, 1);
+      const pulse = 0.8 + 0.34 * Math.sin(t * 24 + f.id * 1.7);
+      mesh.position.set(f.x, f.y, 0.14);
+      mesh.scale.set(lifeK * pulse, lifeK * (0.9 + 0.4 * Math.cos(t * 28 + f.id)), lifeK * pulse);
+      mesh.rotation.y = t * 5 + f.id;
+      if (Math.random() < dt * 7.5) {
+        fxSmoke(V3(f.x, f.y + 0.28, 0.1), 0x363030, 1, { s: 0.2, r: 0.1, up: 0.9, life: 0.55, alpha: 0.28 });
+      }
+    }
+    for (const [id, mesh] of this.fireViews) {
+      if (!aliveIds.has(id)) {
+        mesh.removeFromParent();
+        this.fireViews.delete(id);
+      }
+    }
+  }
+
+  /** 弹坑内持续升腾余烟与火星（对标 W.M.D. PFX_LargeSmoke） */
+  private stepCraterSmokes(dt: number): void {
+    for (let i = this.craterSmokes.length - 1; i >= 0; i--) {
+      const cs = this.craterSmokes[i];
+      cs.life -= dt;
+      if (cs.life <= 0) {
+        this.craterSmokes.splice(i, 1);
+        continue;
+      }
+      cs.acc += dt;
+      if (cs.acc >= 0.24) {
+        cs.acc = 0;
+        fxCraterSmoke(V3(cs.x, cs.y, 0.18), cs.r);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- 2.5D 横版 W.M.D. 多弹体包围框 + 敌我双框智能镜头调度
   private updateCamera(rdt: number): void {
     const sim = this.sim;
     if (this.beaconFocusT > 0) this.beaconFocusT = Math.max(0, this.beaconFocusT - rdt);
     if (this.boomHoldT > 0) this.boomHoldT = Math.max(0, this.boomHoldT - rdt);
+    if (this.highlightZoomT > 0) this.highlightZoomT = Math.max(0, this.highlightZoomT - rdt);
+    if (this.introCamT > 0) {
+      this.introCamT = Math.max(0, this.introCamT - rdt);
+      if (this.inp.hasActiveControl() || this.panActive || this.slingDragging || sim.projs.length > 0) {
+        this.introCamT = 0;
+      }
+    }
+    this.camZoomPunch = damp(this.camZoomPunch, 0, 8.5, rdt);
 
     let tx = this.camX;
     let ty = this.camY;
@@ -2829,17 +2993,65 @@ export class WormShow {
       tx = 0;
       ty = Math.max(sim.waterY + 6.5, 9.8);
       trackSpeed = 5.0;
+    } else if (this.highlightZoomT > 0) {
+      // 高光特写（超远狙杀 / 巨伤 / 连杀 / 全垒打）：瞬间微推镜聚焦爽点！
+      tx = clamp(this.highlightX, -HALF_W + 2, HALF_W - 2);
+      ty = clamp(this.highlightY + 0.6, sim.waterY + 1.8, 28);
+      if (this.customCamZ <= 0 && !this.overviewOn) {
+        wantZ = Math.max(16.5, TUNE.camZ * 0.78) * Math.max(1, 1.35 / Math.max(0.85, aspect));
+      }
+      trackSpeed = 9.0;
     } else if (sim.projs.length > 0) {
-      const p: Proj = sim.projs[0];
-      tx = clamp(p.x + p.vx * 0.07, -HALF_W - 2, HALF_W + 2);
-      ty = clamp(p.y + p.vy * 0.05 + 0.6, sim.waterY + 1.5, 30);
-      trackSpeed = 9.5;
+      // W.M.D. 多弹体加权质心 + 动态景深包围框（香蕉 5 分裂/空袭/双弹再也不硬切跳镜！）
+      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+      let sumX = 0, sumY = 0, sumVx = 0, sumVy = 0;
+      for (const p of sim.projs) {
+        const px = clamp(p.x, -HALF_W - 4, HALF_W + 4);
+        const py = clamp(p.y, sim.waterY + 0.8, 32);
+        minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+        minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+        sumX += px; sumY += py;
+        sumVx += p.vx; sumVy += p.vy;
+      }
+      const n = sim.projs.length;
+      const cx = sumX / n;
+      const cy = sumY / n;
+      const leadK = n === 1 ? 0.08 : 0.04;
+      tx = clamp(cx + (sumVx / n) * leadK, -HALF_W - 2, HALF_W + 2);
+      ty = clamp(cy + (sumVy / n) * (leadK * 0.7) + 0.7, sim.waterY + 1.5, 30);
+      if (this.customCamZ <= 0 && !this.overviewOn) {
+        const spanX = maxX - minX;
+        const spanY = maxY - minY;
+        const spd = Math.hypot(sumVx / n, sumVy / n);
+        const needZ = Math.max(
+          TUNE.camZ + Math.min(4.2, spd * 0.14),
+          14.5 + Math.max(spanX * 1.15, spanY * 1.85)
+        );
+        wantZ = clamp(needZ, TUNE.camZ, 38) * Math.max(1, 1.35 / Math.max(0.85, aspect));
+      }
+      trackSpeed = n > 1 ? 6.8 : 9.2;
       this.panActive = false;
       this.slingCamLocked = false;
     } else if (this.boomHoldT > 0) {
       tx = this.boomHoldX;
       ty = clamp(this.boomHoldY + 0.6, sim.waterY + 1.6, 28);
       trackSpeed = 7.0;
+    } else if (sim.phase === 'damage') {
+      // 伤害结账与自爆墓碑谢幕期：平稳聚焦受伤或即将自爆的角色
+      const dying = sim.worms.find(w => w.alive && w.pendingDeath) ?? sim.worms.find(w => w.alive && (w.turnDmg ?? 0) > 0);
+      if (dying) {
+        tx = clamp(dying.x, -HALF_W + 2, HALF_W - 2);
+        ty = clamp(dying.y + 1.0, sim.waterY + 1.8, 28);
+        trackSpeed = 6.5;
+      }
+    } else if (this.introCamT > 0 && !this.overviewOn) {
+      // 开场 1.15s 全岛俯瞰推镜过渡至实战双框构图
+      const dual = this.computeDualFrameTarget();
+      const k = 1 - Math.pow(this.introCamT / 1.15, 2);
+      tx = dual.x * k;
+      ty = (Math.max(sim.waterY + 6.5, 10.2)) * (1 - k) + dual.y * k;
+      wantZ = (Math.min(46, TUNE.camOverviewZ * 0.88)) * (1 - k) + (dual.z * Math.max(1, 1.35 / Math.max(0.85, aspect))) * k;
+      trackSpeed = 7.5;
     } else if (this.slingCamLocked && (this.slingDragging || this.slingPointerId !== null)) {
       tx = this.slingCamLockX;
       ty = this.slingCamLockY;
@@ -2922,6 +3134,7 @@ export class WormShow {
 
   private applyCameraImmediate(): void {
     CAM.fov = TUNE.camFov;
+    CAM.zoom = this.camZoomPunch;
     const lift = this.overviewOn ? TUNE.camLiftY * 1.35 : TUNE.camLiftY;
     CAM.look.set(this.camX, this.camY, 0);
     CAM.base.set(this.camX, this.camY + lift, this.camZ);
@@ -2946,17 +3159,20 @@ export class WormShow {
           this.arenaView.rebuildTerrain(sim.terrain);
           this.lastTerrainVer = sim.terrain.version;
 
-          const pw = clamp(e.radius / 2.2, 0.5, 2.2);
+          const pw = clamp(e.radius / 2.2, 0.45, 2.35);
           const p = V3(e.x, e.y, 0.35);
-          fxImpact(p, 0xff8436, pw, { ground: false, stop: false, chips: chipPalette });
-          fxSmoke(V3(e.x, e.y + 0.25, 0.42), 0x45403c, Math.round(5 + 5 * pw), {
-            r: e.radius * 0.5,
-            s: 0.42 + 0.16 * pw,
-            spd: 1.1,
-            up: 1.35,
-            life: 1.55,
-            alpha: 0.48,
-          });
+          // W.M.D. 8 层爆炸配方 + 武器专属彩蛋层（单源震屏不叠加）
+          fxWmdExplosion(p, e.radius, pw, e.style ?? 'default');
+
+          // 弹坑余烟发射器（大/中型弹坑持续冒烟与火星 3.5s）
+          if (e.radius >= 1.75) {
+            this.craterSmokes.push({ x: e.x, y: e.y, r: e.radius, life: 3.5, acc: 0.1 });
+            if (this.craterSmokes.length > 8) this.craterSmokes.shift();
+          }
+          // 大爆炸震落周边岩洞/悬崖细沙浮尘
+          if (e.radius >= 2.25) {
+            fxFallingDust(V3(e.x, e.y + e.radius * 0.9, 0.2), e.radius * 1.35);
+          }
 
           if (e.chips.length > 0) {
             const stride = Math.max(1, Math.ceil(e.chips.length / 24));
@@ -2977,18 +3193,25 @@ export class WormShow {
             }
           }
 
-          hitstop((0.038 + 0.032 * pw) * TUNE.hitstop);
-          shake((0.22 + 0.22 * pw) * TUNE.shake);
+          // 单源分级双轴震屏：小爆清脆高频、大爆（圣雷/雷管/油桶）低频沉厚 + 镜头瞬间推拉冲量
+          const isBig = pw >= 1.35 || e.style === 'holy' || e.style === 'dynamite';
+          hitstop((0.032 + 0.03 * pw) * TUNE.hitstop);
+          shake(
+            Math.min(0.68, (0.18 + 0.21 * pw) * TUNE.shake),
+            isBig ? 17 : 33,
+            isBig ? 14 : 27
+          );
+          this.camZoomPunch = Math.min(0.085, 0.025 + 0.026 * pw);
           this.kickVel.set(R(-1.6, 1.6) * pw, (1.4 + pw) * 0.9, 0);
-          GRADE.flashCol.setHex(0xffe2b0);
-          GRADE.flash = Math.min(0.14, GRADE.flash + 0.065 * pw);
+          GRADE.flashCol.setHex(e.style === 'holy' ? 0xfff6c0 : 0xffe2b0);
+          GRADE.flash = Math.min(0.16, GRADE.flash + (e.style === 'holy' ? 0.14 : 0.06 * pw));
           this.platform.vibrate(pw >= 1.1 ? 'heavy' : 'medium');
 
           this.boomHoldX = e.x;
           this.boomHoldY = e.y;
-          this.boomHoldT = 0.52;
+          this.boomHoldT = isBig ? 0.65 : 0.48;
           this.panActive = false;
-          this.sfx.boom(e.x, e.y, pw);
+          this.sfx.boom(e.x, e.y, e.style === 'holy' ? 2.1 : pw);
           break;
         }
 
@@ -3015,8 +3238,8 @@ export class WormShow {
             this.say(WEAPON_TEXT.airstrike.name, '四枚航弹呼啸俯冲！', 1.7, '#ff9d5c', true);
           } else if (e.weapon === 'dynamite') {
             fxSparks(V3(e.x, e.y + 0.4, 0.35), 0xffe066, 10, 3.8, { life: 0.32, hot: true });
-            this.say(CALLOUTS.retreat, '四秒引信嗤火倒数！', 1.8, '#ff785a', true);
-          } else if (e.weapon !== 'bat' && e.weapon !== 'jetpack') {
+            this.say(CALLOUTS.retreat, '4.2 秒引信嗤火倒数！', 1.8, '#ff785a', true);
+          } else if (e.weapon !== 'bat' && e.weapon !== 'jetpack' && e.weapon !== 'firepunch' && e.weapon !== 'blowtorch') {
             fxFlare(muzzle, 0xffd27a, 0.95, 0.14);
             fxSparks(muzzle, 0xffb84d, 8, 5.2, { dir: V3(e.dx, e.dy, 0.15), life: 0.25, hot: true });
             fxSmoke(muzzle, 0xd8cfc2, 3, { s: 0.26, r: 0.15, up: 0.5, life: 0.65, alpha: 0.34 });
@@ -3031,13 +3254,23 @@ export class WormShow {
           const p1 = V3(e.x1, e.y1, 0.34);
           const dir = p1.clone().sub(p0).normalize();
           fxFlare(p0, 0xffe898, 1.15, 0.14);
-          fxSparks(p0, 0xffd468, 10, 6.5, { dir, dirK: 1.4, life: 0.24, hot: true });
-          trailSeg(p0, p1, 0xfff0a6, 0.16, { life: 0.24, bright: 3.2, spark: 1 });
+          fxSparks(p0, 0xffd468, 12, 7.2, { dir, dirK: 1.5, life: 0.24, hot: true });
+          // 抛出一枚闪烁黄铜弹壳
+          addDebris(
+            p0.clone().add(V3(-dir.x * 0.2, 0.12, 0.18)),
+            V3(-dir.x * 2.4 + R(-0.6, 0.6), R(3.2, 4.8), R(0.6, 1.4)),
+            0.09,
+            0xf0c240,
+            0.9,
+            1.1,
+            0.4
+          );
+          trailSeg(p0, p1, 0xfff0a6, 0.15, { life: 0.22, bright: 3.2, spark: 1 });
           fxFlare(p1, 0xffb85c, 0.85, 0.16);
-          fxRing(p1, 0xffe08a, 1.1, { billboard: true, life: 0.22, width: 0.2, bright: 2.0 });
+          fxRing(p1, 0xffe08a, 1.0, { billboard: true, life: 0.22, width: 0.18, bright: 2.0 });
           fxSparks(p1, 0xffc864, 10, 4.8, { life: 0.3, hot: true });
           hitstop(0.025 * TUNE.hitstop);
-          shake(0.16 * TUNE.shake);
+          shake(0.15 * TUNE.shake, 38, 32);
           this.platform.vibrate('light');
           break;
         }
@@ -3047,11 +3280,13 @@ export class WormShow {
           const hitPos = V3(e.x + e.dx * 0.45, e.y + e.dy * 0.45 + 0.25, 0.42);
           if (e.homerun) {
             hitstop(0.095 * TUNE.hitstop);
-            shake(0.45 * TUNE.shake);
+            shake(0.42 * TUNE.shake, 26, 22);
+            this.camZoomPunch = 0.065;
             this.kickVel.set(e.dx * 3.2, e.dy * 2.4 + 1.2, 0);
             fxFlare(hitPos, 0xfff480, 2.25, 0.28);
             fxRing(hitPos, 0xffda58, 2.6, { billboard: true, life: 0.34, width: 0.24, bright: 2.6 });
-            fxSparks(hitPos, 0xffe868, 24, 11.5, {
+            fxComicStars(hitPos, 16, 0xffe858);
+            fxSparks(hitPos, 0xffe868, 20, 11.5, {
               dir: V3(e.dx, e.dy, 0),
               dirK: 1.3,
               life: 0.48,
@@ -3064,6 +3299,115 @@ export class WormShow {
             fxSparks(hitPos, 0xfff0c8, 6, 3.5, { dir: V3(e.dx, e.dy, 0), life: 0.18 });
           }
           this.sfx.bat(e.x, e.y, e.homerun);
+          break;
+        }
+
+        case 'firepunch': {
+          this.arenaView.rebuildTerrain(sim.terrain);
+          this.lastTerrainVer = sim.terrain.version;
+          const fp = V3(e.x, e.y, 0.38);
+          fxFlare(fp, 0xff7c24, 1.9, 0.26);
+          fxRing(fp, 0xff9438, 2.1, { billboard: true, life: 0.32, width: 0.22, bright: 2.5 });
+          fxSparks(fp, 0xff8024, 24, 9.5, { dir: V3(e.dx, 1.4, 0), dirK: 1.4, life: 0.46, hot: true });
+          if (e.hit) {
+            fxComicStars(fp.clone().add(V3(0, 0.4, 0)), 14, 0xffa838);
+            hitstop(0.08 * TUNE.hitstop);
+            shake(0.38 * TUNE.shake, 24, 20);
+            this.camZoomPunch = 0.06;
+            this.platform.vibrate('heavy');
+          } else {
+            shake(0.16 * TUNE.shake, 30, 26);
+          }
+          this.sfx.firepunchHit(e.x, e.y, e.hit);
+          break;
+        }
+
+        case 'drill': {
+          this.arenaView.rebuildTerrain(sim.terrain);
+          this.lastTerrainVer = sim.terrain.version;
+          const dp = V3(e.x, e.y, 0.32);
+          fxSparks(dp, 0x62e8ff, 8, 5.2, { dir: V3(-e.dx, -e.dy + 0.4, 0.2), life: 0.24, hot: true });
+          fxSmoke(dp, 0x7e766c, 2, { s: 0.28, r: 0.2, up: 0.8, life: 0.55, alpha: 0.36 });
+          for (let i = 0; i < 3; i++) {
+            addDebris(
+              dp.clone(),
+              V3(-e.dx * R(2, 5) + R(-1.2, 1.2), R(1.8, 4.5), R(-0.6, 0.8)),
+              0.11,
+              chipPalette[i % chipPalette.length],
+              0.7,
+              1.0,
+              0.2
+            );
+          }
+          shake(0.08 * TUNE.shake, 42, 36);
+          break;
+        }
+
+        case 'hallelujah': {
+          const hp = V3(e.x, e.y + 0.35, 0.38);
+          fxRing(hp, 0xfff088, 2.2, { billboard: true, life: 0.85, width: 0.22, fill: 0.06, bright: 2.8 });
+          fxComicStars(hp, 12, 0xfff088);
+          this.sfx.hallelujah(e.x, e.y);
+          break;
+        }
+
+        case 'skid': {
+          const w = sim.worms[e.wormId];
+          fxSkidDust(V3(e.x, e.y, 0.26), w ? w.vx : 2);
+          this.sfx.skid(e.x, e.y, e.speed);
+          break;
+        }
+
+        case 'skim': {
+          const sp = V3(e.x, sim.waterY + 0.12, 0.36);
+          fxRing(sp, 0x9cf0ff, 2.2, { billboard: true, life: 0.42, width: 0.22, bright: 2.4 });
+          fxComicStars(sp.clone().add(V3(0, 0.2, 0)), 8, 0x7ef2ff);
+          this.sfx.skim(e.x, e.y);
+          break;
+        }
+
+        case 'steam': {
+          fxSteam(V3(e.x, e.y, 0.28));
+          this.sfx.steam(e.x, e.y);
+          break;
+        }
+
+        case 'dmgSummary': {
+          const sp = popPix(`总计 -${Math.round(e.totalDmg)}`, V3(e.x, e.y + 0.85, 0.62), {
+            color: e.lethal ? '#ff5242' : '#ffe458',
+            outline: '#160908',
+            h: 0.62,
+            life: 1.35,
+            rise: 0.95,
+            big: e.totalDmg >= 45 || e.lethal,
+          });
+          sp.renderOrder = 48;
+          break;
+        }
+
+        case 'highlight': {
+          this.highlightX = e.x;
+          this.highlightY = e.y;
+          this.highlightZoomT = 0.58;
+          slowmo(0.36, 0.36);
+          this.sfx.highlightFanfare();
+          break;
+        }
+
+        case 'bark': {
+          const w = sim.worms[e.wormId];
+          const quotes = BARK_QUOTES[e.kind];
+          if (w && quotes && quotes.length > 0) {
+            const line = quotes[Math.floor(Math.random() * quotes.length)];
+            const sp = popPix(line, V3(w.x, w.y + 2.25 * (w.bodyScale || 1), 0.6), {
+              color: e.kind === 'holy' ? '#fff48c' : e.kind === 'bigHurt' ? '#ff9470' : '#ffffff',
+              outline: '#121828',
+              h: 0.38,
+              life: 1.18,
+              rise: 0.55,
+            });
+            sp.renderOrder = 47;
+          }
           break;
         }
 

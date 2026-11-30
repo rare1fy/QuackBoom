@@ -10,6 +10,7 @@ import {
 import {
   BIOME_IDS,
   MUTATOR_IDS,
+  WEAPONS,
   type BiomeId,
   type MutatorId,
   type PlayRule,
@@ -605,6 +606,21 @@ export class GameRoom {
           this.carveLog.push({ x: ev.x, y: ev.y, r: ev.radius });
           // 网络包剥离冗余碎块数组（客户端通过本地确定性 carve 重建完全一致的碎石粒子）
           allEvs.push({ ...ev, chips: [] });
+        } else if (ev.type === 'drill') {
+          this.carveLog.push({ x: ev.x, y: ev.y, r: WEAPONS.blowtorch.radius });
+          allEvs.push(ev);
+        } else if (ev.type === 'firepunch') {
+          const facing = ev.dx >= 0 ? 1 : -1;
+          const bx = ev.x - facing * 0.45;
+          const by = ev.y - 0.8;
+          for (let k = 0; k < 3; k++) {
+            this.carveLog.push({
+              x: bx + facing * (0.28 + k * 0.18),
+              y: by + 0.75 + k * 0.72,
+              r: 0.78,
+            });
+          }
+          allEvs.push(ev);
         } else {
           allEvs.push(ev);
         }

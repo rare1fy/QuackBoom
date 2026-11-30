@@ -1,5 +1,56 @@
 # 每一轮的设计取舍、实现细节与改动记录
 
+## 第十七轮（worm-21，2026-11-30）：《逃离鸭科夫》级 3D 角色建模、硬表面倒角配件与哑光软陶 PBR 光影渲染全管线升级
+
+### 用户诉求与拆解实证结论
+- **诉求**：将《嘎嘎乱炸》中 4 只战术鸭、村霸/投诚大鹅与 2 大守关 Boss 的建模水准、配件造型与整体光影渲染质感，全面升级到《逃离鸭科夫》（Escape from Duckov）的资产级别。
+- **基于参考工程真实数据的三大核心发现**：
+  1. **拓扑反差律**：`DuckBody` / `Duck_Beak` / `Wings.L` / `DuckFoot` 的硬法线分裂占比全部为 **`0.0%`**（极致干净平滑的软胶曲面），而 `Helmet01` / `Hair_Hat_LV4` / `Goggle` / `Sunglass01` / `Clothes_LV3_3` / `Clothes_LV5_2` 的硬法线占比高达 **`45.9% ~ 94.6%`** —— 高级感源于「软胶有机主体」与「真实结构大倒角硬表面配件」的强烈对比，而非球体硬拉或低分体素平滑。
+  2. **哑光软陶材质分层律**：实测 `Skin.mat` 与 `*_MMOR.png` 贴图有效粗糙度：`Skin` **`R = 0.90, M = 0.00`**（极哑软陶）、`Beak/Foot` **`R = 0.50`**（温润缎面）、`Clothes_LV1~5` 战术背心 **`R = 0.65~0.85, M = 0.00~0.05`**（哑光考杜拉尼龙）、`Helmet` **`R = 0.55~0.72`**（磨砂防弹壳）、`Crown` **`R = 0.41, M = 0.88`**（拉丝哑金）、`Glass` **`R = 0.03~0.25`**（镜面镜片）。旧版 QuackBoom 粗糙度普遍偏低（`0.24~0.42`）是“廉价塑料感”的根因。
+  3. **三色暖地反弹 + HBAO 接缝 + 定向 EdgeLight + ACES 冷暗暖亮调色**：Unity Trilight 环境光带极暖赤陶地反弹 `(0.68, 0.39, 0.27)`、`SodaCraft/EdgeLight` 左上定向柔边光、`HBAO` 接缝遮蔽与 `ShadowsMidtonesHighlights`（冷蓝暗部 + 暖奶油高光），无黑色深度描边。
+
+### 核心架构重构方案
+1. **全新程序化几何内核（`src/present/worm/duckGeo.ts`）**：
+   - **有机软胶系列**：`buildSoftBodyLathe`（精确复刻微梨形软胶胶囊剖面）、`buildGooseNeckLoft`（无缝球窝衔接修长鹅颈）、`buildSculptedDuckBeak` / `buildSculptedGooseBeak`（上下唇立体剖面放样 + 闭合唇沟 + 嘴角微翘 + 粉红软舌，兼容 `jaw` 骨骼张合）、`buildContouredWing`（贴合体侧曲率翼型放样）、`buildWebbedFoot`（窄踝→三趾扇形鸭蹼）、`buildTuftHair`（立体弯曲呆毛）。
+   - **硬表面大倒角系列（0 球体硬凑）**：`buildBeveledBox`（真 2 段圆角切棱 + 面权法线，用于三联弹匣包/拉环/魔术贴/插扣/导轨/腹包）、`buildCurvedShell`（厚壁双面曲面壳 + 领口/袖口/护耳切角曲线，用于 V 领插板背心/FAST 切耳战术盔/重装铁锅盔/军官大檐帽/红头巾/叛逆白霸钴蓝护颈甲）、`buildBeveledExtrude + bendAroundCylinder`（6 子件双梁水滴飞行员墨镜、贴盔曲面风镜与弹力带、8 齿镶嵌宝石拉丝金皇冠）。
+   - **顶点烘焙接缝接触 AO（Crevice AO）**：每个部件合批前按与主体/邻件的贴合面烘焙 `0.62~1.0` 接触遮蔽至顶点色，零额外屏幕空间 Pass 实现微缩手办 HBAO 立体感。
+2. **柱面极坐标模块化角色体系（`src/present/worm/wormBody.ts`）**：
+   - 建立 `BirdAppearanceSpec` 与 `CustomFacePart` 同款柱面极坐标五官投影（`R=0.24`、双眼 `±48°` 宽眼距、眼镜自动跟踪眼高、头饰与呆毛互斥），全量升级 4 战术肥鸭 + 5 村霸/投诚大鹅 + 2 Boss，同时 100% 保持 `WormRig` 骨骼动画与 `uRoast` 脆皮烤鸭兼容。
+3. **PBR Shader、光照与后处理全面对齐（`pbr.ts`、`post.ts`、`plaza3d.ts`、`gallery3d.ts`、`show.ts`）**：
+   - `ActorPbrMaterial` 新增暖赤陶三色地反弹、非金属软陶 Wrap 与 Duckov 左上定向 `EdgeLight`，剔除体素棱线硬高光，兼容受创焦糖釉面；
+   - `post.ts` 在 ACES 后接入冷暗暖亮 `ShadowsMidtonesHighlights` 调色、`show.ts` 关闭黑描边（`GRADE.ink = 0`）并校准克制饱和度（`sat = 1.06`）；
+   - `plaza3d.ts` 与 `gallery3d.ts` 升级为暖奶油太阳光 + 冷天暖地半球光 + 角色全身柔和投影与双层接触阴影（图鉴彻底淘汰平涂 `MeshBasicMaterial` 展柜，改为摄影棚三点软光展台）。
+
+---
+
+## 第十六轮（worm-20，2026-11-30）：对标 `WormsWMD` 还原工程的全面战斗深度升级（精锐 14 武、W.M.D. 物理与回合节奏、包围框电影镜头、8 层粒子与声效闭环）
+
+### 依据与拍板结论
+- **依据**：深度分析本机逆向工程 `E:\tangping-fayu-study\REA\WormsWMD` 的原生状态机（`kMainState_*` / `WormState_*`）、载荷与道具架构（`kPayload_*` / `Gadget`）、`166` 套多图层粒子配方（`commondata/particles/pfx_*.txt`）及 `fev-events.csv` 音效分类。
+- **四项拍板确认**：
+  1. **精锐 14 武军火库**：重塑原 8 武（正宗高弹跳母子香蕉弹、精准微孔双响猎枪、零风偏手雷、长撤离雷管），新增 **圣光金鸭蛋 (`holy`)、破片菠萝弹 (`cluster`)、暴走自爆鸡 (`sheep`)、汽油燃烧瓶 (`petrol`)、火焰升龙翅 (`firepunch`)、喷火钻地枪 (`blowtorch`)** 共 6 把高辨识度经典武器。
+  2. **快节奏 W.M.D. 混合制回合节奏**：按武器区分 `2.5s~4.8s` 完整撤离期（不强行截断至 `0.35s`），物理静止后执行 `0.6s` 紧凑统一总伤结账与倒地自爆留墓碑演出。
+  3. **全部 W.M.D. 核心战斗机制与视听细节**：喷气包悬空快捷投弹、油桶 `0.14s` 错峰多米诺链爆+地面跳跃残火、补给箱殉爆、高速斜坡滑行翻滚/水面打水漂/二次摔伤、8 层爆炸配方+专属彩蛋特效+弹坑余烟/落灰/滑行尘/落水蒸汽+哈利路亚圣歌/飞行呼啸/鹅鸭反应气泡。
+  4. **全链路闭环**：10 关单人闯关武器解锁与 Boss 体验同步升级、AI 适配 14 武与 `normalWorld` 法线弹跳、军火库 14 格大图标面板、联机快照兼容、单测/字库烘焙与桌面实机截图验收。
+
+### 关键架构设计
+1. **核心模拟层（`data.ts` + `sim.ts` + `names.ts`）**：
+   - `WeaponId` 扩展至 14 种；`WEAPONS` 新增 `retreatSec`、`bounciness`、`windK` 重校准（手雷/破片/香蕉/圣雷 `windK=0`）与爆炸近心爆发曲线 `t^1.15`。
+   - 角色物理：`WORM_R` 与高度检测按 `bodyScale` 缩放；新增 `skid` 斜坡切向滑行、`getupT` 爬起顿挫、`skimmed` 单次水面打水漂、`FallingDamageOnBlasted` 受炸后二次摔伤；收紧普通跳跃空中横移系数（`6.5 → 2.4`），凸显前跳/后空翻精度与喷气包价值。
+   - 新增 **延迟爆炸队列 `pendingExplosions`**（油桶 `0.14s` 阶梯链爆）与 **持久地面火焰实体 `fires: FireBlob[]`**（油桶/汽油瓶抛洒，重力+法线弹跳滚坡+持续灼烧角色+入水蒸发 `steam` 事件）。
+   - 喷气包飞行中按开火/切出可投掷武器（`grenade`/`dynamite`/`banana`/`cluster`/`holy`/`petrol`）直接从脚下空投而不立即断油，落地或油尽结束。
+   - 回合状态机扩展：`turn` → `retreat`（完整计时，可随时移动/跳跃躲掩体）→ `settle`（等待弹体/火焰/滚落静止）→ `damage`（`0.6s` 紧凑统一总伤弹出与血条滑落 → 归零角色倒地自爆留墓碑）→ 下一回合。
+2. **AI、关卡与联机同步（`ai.ts` + `campaign.ts` + `protocol.ts`）**：
+   - `ai.ts` 修复 `traceProj()` 改用 `terrain.normalWorld` 真实法线反弹，并扩展对 `holy`/`cluster`/`petrol`/`sheep`/`firepunch` 的选枪与轨迹评分。
+   - `campaign.ts` 将 14 把武器平滑分布在 10 关主线解锁曲线与补给箱池中。
+   - `protocol.ts` 的 `SimSnapshot` 同步 `fires`、`pendingDmg`、`skid`、`retreatMax` 及新 `ProjKind` / `WeaponId`，保证联机端零分叉一致。
+3. **镜头、3D 武器、特效、音效与 HUD（`show.ts` + `weapons3d.ts` + `fx.ts` + `sfx.ts` + `hud.ts` + `wormActor.ts`）**：
+   - 镜头：多弹体加权质心 + 包围框动态景深 `camZ`；开场 `1.2s` 扫岛推镜；单源双轴独立频率分级震屏；超远狙杀/巨伤/多杀/全垒打自动高光慢放。
+   - 3D 武器与特效：`weapons3d.ts` 新增 6 套体素手持武器与弹体模型（含圣光金鸭蛋光环、发条自爆鸡动态奔跑、汽油燃烧瓶、火焰拳套、喷火钻头）；`fx.ts` 按 W.M.D. 8 层配方重构爆炸，叠加武器专属特效与弹坑余烟/滑行尘/悬崖落灰/落水蒸汽。
+   - 音效与 HUD：`sfx.ts` 新增哈利路亚程序化圣歌和弦、导弹呼啸、引信渐快滴答、滑行摩擦、水漂、钻地火焰声；`hud.ts` 将军火库升级为紧凑美观的 14 格（`5×3`）定制矢量图标大面板（0 Emoji），补齐喷气空投提示、撤离脉冲倒计时与鹅鸭战场喊话气泡。
+
+---
+
 ## 第十五轮（worm-19，2026-11-30）：同仓 Node.js + `ws` 权威联机服务器、1v1 快速匹配（10s 拟真补位）与 4 位房号好友开黑系统
 
 ### 用户诉求与拍板结论

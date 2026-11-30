@@ -135,10 +135,16 @@ export class WormInput {
         this.keyPulses.endTurn = true;
       } else if (k === ' ') {
         this.keyPulses.restart = true;
-      } else if (raw >= '1' && raw <= '8') {
+      } else if (raw >= '1' && raw <= '9') {
         const idx = Number(raw) - 1;
         if (WEAPON_IDS[idx]) this.keyPulses.weapon = WEAPON_IDS[idx];
         if (idx < 4) this.keyPulses.cardSlot = idx;
+      } else if (raw === '0' && WEAPON_IDS[9]) {
+        this.keyPulses.weapon = WEAPON_IDS[9];
+      } else if (raw === '-' && WEAPON_IDS[10]) {
+        this.keyPulses.weapon = WEAPON_IDS[10];
+      } else if (raw === '=' && WEAPON_IDS[11]) {
+        this.keyPulses.weapon = WEAPON_IDS[11];
       }
     });
 
