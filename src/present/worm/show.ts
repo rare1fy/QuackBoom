@@ -4321,13 +4321,17 @@ export class WormShow {
       b1Tab: (tab: 'skins' | 'emotes' | 'graves') => {
         this.openLobby(false, 'brawlers');
         this.lobby.wardrobeTab = tab;
-        this.plaza.syncGravePreview(tab === 'graves' ? this.save.equippedGrave : null);
+        this.plaza.clearHeroEmote();
+        this.lobby.wardrobeBubbleTimer = 0;
+        this.lobby.wardrobeBubbleEmote = null;
+        if (tab === 'graves') this.plaza.syncGravePreview(this.save.equippedGrave);
         this.snapPlazaCameraNow();
         return this.lobby.wardrobeTab;
       },
       previewEmote: (id: EmoteId) => {
         this.plaza.triggerHeroEmote(id);
-        this.lobby.triggerEmotePreview(id);
+        this.lobby.wardrobeBubbleEmote = id;
+        this.lobby.wardrobeBubbleTimer = 2.6;
         return id;
       },
       chestOdds: (on: boolean) => {
@@ -4339,13 +4343,14 @@ export class WormShow {
         return this.hud.emoteWheelOpen;
       },
       fireEmote: (id: EmoteId) => {
-        this.triggerLocalEmote(id);
+        const w = this.sim?.activeWorm;
+        if (w) this.playBattleEmote(w.id, id);
         return id;
       },
       perf: () => ({
-        calls: R.info.render.calls,
-        tris: R.info.render.triangles,
-        geoms: R.info.memory.geometries,
+        calls: GL.renderer?.info.render.calls ?? 0,
+        tris: GL.renderer?.info.render.triangles ?? 0,
+        geoms: GL.renderer?.info.memory.geometries ?? 0,
       }),
       upgradeHero: (hid: HeroId) => {
         return this.tryUpgradeOrUnlockHero(hid);

@@ -492,7 +492,7 @@ export class WormHud {
   private qPveAimBtn: BrawlQuad;
   private qPveDropBtn: BrawlQuad;
   private qEmoteBubbles: [BrawlQuad, BrawlQuad];
-  private emoteWheelOpen = false;
+  emoteWheelOpen = false;
   private emoteCooldownEndMs = 0;
   private lastEmoteList: [EmoteId, EmoteId, EmoteId, EmoteId] = [...DEFAULT_EQUIPPED_EMOTES];
   private activeBubbles: Array<{ wormId: number; emoteId: EmoteId; life: number; maxLife: number }> = [];
@@ -857,15 +857,15 @@ export class WormHud {
       const lu = Math.max(0.01, this.vp.u);
       const lx = (x - (this.qEmoteFan.cx - this.qEmoteFan.w * 0.5)) / lu;
       const ly = (y - (this.qEmoteFan.cy - this.qEmoteFan.h * 0.5)) / lu;
-      // 4 枚扇形弧槽坐标中心（对应 draw 里的 fanCenters）
+      // 4 枚扇形弧槽坐标中心（严格对应 draw 里的 fanCenters，零遮挡摇杆与开关钮！）
       const fanCenters: Array<[number, number]> = [
-        [76, 62],
-        [176, 86],
-        [248, 162],
-        [268, 258],
+        [64, 102],
+        [152, 62],
+        [246, 78],
+        [320, 146],
       ];
       let bestIdx = -1;
-      let bestD = 72;
+      let bestD = 58;
       for (let fi = 0; fi < 4; fi++) {
         const d = Math.hypot(lx - fanCenters[fi][0], ly - fanCenters[fi][1]);
         if (d < bestD) {
@@ -2388,33 +2388,33 @@ export class WormHud {
       this.qEmoteBtn.place(
         L,
         vp,
-        244,
-        742,
-        102,
-        102,
+        282,
+        868,
+        92,
+        92,
         0,
         1,
-        `c1EmBtnV22|${this.emoteWheelOpen}|${cdBucket}|${emMainIcon}|${assetVer}`,
+        `c1EmBtnV22b|${this.emoteWheelOpen}|${cdBucket}|${emMainIcon}|${assetVer}`,
         ctx => {
           drawArenaCircleBtn(
             ctx,
-            51,
-            51,
-            42,
+            46,
+            46,
+            38,
             this.emoteWheelOpen ? '#fff052' : '#ffcf24',
             this.emoteWheelOpen ? '#f59200' : '#d67200',
             {
               rimCol: '#fff8b0',
               glowCol: this.emoteWheelOpen ? '#ffe938' : undefined,
-              borderW: 4.5,
+              borderW: 4.2,
             },
           );
-          drawBrawlEmoteIcon(ctx, emMainIcon, 51, 51, 66);
+          drawBrawlEmoteIcon(ctx, emMainIcon, 46, 46, 60);
           if (cdLeft > 0) {
             ctx.save();
             ctx.beginPath();
-            ctx.moveTo(51, 51);
-            ctx.arc(51, 51, 41, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * cdLeft);
+            ctx.moveTo(46, 46);
+            ctx.arc(46, 46, 37, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * cdLeft);
             ctx.closePath();
             ctx.fillStyle = 'rgba(8, 16, 40, 0.58)';
             ctx.fill();
@@ -2429,18 +2429,18 @@ export class WormHud {
           L,
           vp,
           26,
-          652,
-          334,
-          334,
+          608,
+          380,
+          270,
           0,
           1,
-          `c1EmFanV22|${emKey}|${assetVer}`,
+          `c1EmFanV22b|${emKey}|${assetVer}`,
           ctx => {
-            // 贴合圆摇杆外沿的半透明深蓝扇形弧底板
+            // 贴合圆摇杆外沿的半透明深蓝扇形弧底板（环抱在摇杆正上方，与右下开关钮零遮挡）
             ctx.save();
             ctx.beginPath();
-            ctx.arc(134, 224, 174, -Math.PI * 0.64, Math.PI * 0.14);
-            ctx.arc(134, 224, 96, Math.PI * 0.14, -Math.PI * 0.64, true);
+            ctx.arc(146, 286, 266, -Math.PI * 0.72, -Math.PI * 0.14);
+            ctx.arc(146, 286, 174, -Math.PI * 0.14, -Math.PI * 0.72, true);
             ctx.closePath();
             ctx.fillStyle = 'rgba(14, 34, 76, 0.88)';
             ctx.fill();
@@ -2453,24 +2453,24 @@ export class WormHud {
             ctx.restore();
 
             const fanCenters: Array<[number, number]> = [
-              [76, 62],
-              [176, 86],
-              [248, 162],
-              [268, 258],
+              [64, 102],
+              [152, 62],
+              [246, 78],
+              [320, 146],
             ];
             for (let fi = 0; fi < 4; fi++) {
               const [fx, fy] = fanCenters[fi];
               const eid = this.lastEmoteList[fi];
               const spec = EMOTE_SPECS[eid];
               ctx.beginPath();
-              ctx.arc(fx, fy, 42, 0, Math.PI * 2);
-              ctx.fillStyle = 'rgba(22, 56, 122, 0.92)';
+              ctx.arc(fx, fy, 40, 0, Math.PI * 2);
+              ctx.fillStyle = 'rgba(22, 56, 122, 0.94)';
               ctx.fill();
               ctx.lineWidth = 3.6;
               ctx.strokeStyle = '#38dcff';
               ctx.stroke();
               if (spec) {
-                drawBrawlEmoteIcon(ctx, spec.icon, fx, fy, 70);
+                drawBrawlEmoteIcon(ctx, spec.icon, fx, fy, 66);
               }
             }
           },

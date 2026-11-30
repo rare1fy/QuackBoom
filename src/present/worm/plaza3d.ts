@@ -290,7 +290,7 @@ export class PlazaStage {
   private jumpY = 0;
   private jumpVy = 0;
   private emoteTimer = 0;
-  private activePreviewEmote: EmoteId = 'laugh';
+  private activePreviewEmote: EmoteId | null = 'laugh';
   private squashSp = new Spring(320, 16);
 
   chestActive = false;
@@ -1076,6 +1076,10 @@ export class PlazaStage {
     }
   }
 
+  clearHeroEmote(): void {
+    this.emoteTimer = 0;
+  }
+
   triggerHeroEmote(emoteId: EmoteId = 'laugh'): void {
     this.activePreviewEmote = emoteId;
     if (this.jumpY <= 0.05 && emoteId !== 'sweat' && emoteId !== 'yawn') {
@@ -1349,7 +1353,7 @@ export class PlazaStage {
       const em = this.emoteTimer > 0 ? this.activePreviewEmote : null;
       const yawExtra =
         em === 'taunt'
-          ? Math.PI + Math.sin(time * 22) * 0.35
+          ? Math.PI * 0.72 + Math.sin(time * 22) * 0.35
           : em === 'dizzy'
             ? Math.sin(time * 9) * 0.42
             : 0;
