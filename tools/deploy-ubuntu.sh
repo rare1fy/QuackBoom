@@ -61,22 +61,33 @@ if [[ "${NEED_NODE}" -eq 1 ]]; then
 fi
 echo "[1/5] Node 版本就绪: $(node -v) / npm $(npm -v)"
 
-# 2. 拉取或更新仓库代码
+# 2. 拉取或更新仓库代码（自带国内节点加速回退，防成都机房直连 GitHub 偶发超时）
 echo "[2/5] 正在同步最新游戏与服务器源码至 ${APP_DIR}..."
 sudo mkdir -p "${APP_DIR}"
 sudo chown -R "$(id -u):$(id -g)" "${APP_DIR}"
 
-if [[ -d "${APP_DIR}/.git" ]]; then
-  git -C "${APP_DIR}" fetch origin main
-  git -C "${APP_DIR}" reset --hard origin/main
-else
-  git clone --depth 1 "${REPO_URL}" "${APP_DIR}"
+clone_or_pull() {
+  local url="$1"
+  if [[ -d "${APP_DIR}/.git" ]]; then
+    git -C "${APP_DIR}" remote set-url origin "${url}"
+    git -C "${APP_DIR}" fetch --depth 1 origin main && git -C "${APP_DIR}" reset --hard origin/main
+  else
+    rm -rf "${APP_DIR:?}/"* "${APP_DIR}"/.[!.]* 2>/dev/null || true
+    git clone --depth 1 "${url}" "${APP_DIR}"
+  fi
+}
+
+if ! timeout 35s bash -c "$(declare -f clone_or_pull); APP_DIR='${APP_DIR}'; clone_or_pull '${REPO_URL}'"; then
+  echo "      直连 GitHub 较慢，自动切换国内加速通道拉取..."
+  MIRROR_URL="https://ghfast.top/${REPO_URL}"
+  clone_or_pull "${MIRROR_URL}"
+  git -C "${APP_DIR}" remote set-url origin "${REPO_URL}" || true
 fi
 
 # 3. 安装依赖并构建前端单文件包 + 权威联机服
 echo "[3/5] 正在编译 Web 试玩单文件与 Node 权威物理联机服..."
 cd "${APP_DIR}"
-npm install --no-audit --no-fund
+npm install --no-audit --no-fund --registry=https://registry.npmmirror.com || npm install --no-audit --no-fund
 npm run build
 npm run server:build
 
