@@ -11,8 +11,11 @@ import { setRim } from '../look/toon';
 import {
   applyBiomePbrEnv,
   getContactShadowTex,
+  getRenderLookPreset,
   getSharedPbrMat,
   inferPbrFromColor,
+  RENDER_LOOK,
+  type RenderLookId,
 } from '../look/pbr';
 import { CELL, GW, GH, HALF_W, type BiomeId } from '../../core/worm/data';
 import { FNX, FNY, FSTEP, type Terrain } from '../../core/worm/terrain';
@@ -23,6 +26,7 @@ export interface ArenaView {
   sun: THREE.DirectionalLight;
   water: THREE.Mesh;
   rebuildTerrain(terrain: Terrain): void;
+  refreshLook(sim: Sim): void;
   sync(sim: Sim, time: number, camX: number, camY: number): void;
   dispose(): void;
 }
@@ -163,6 +167,65 @@ const BIOME_LOOKS: Record<BiomeId, BiomeLook> = {
     cloudBot: 0x753042,
   },
 };
+
+const _hslCol = new THREE.Color();
+const _hslTmp = { h: 0, s: 0, l: 0 };
+
+function tuneHexSatLum(hex: number, satMul: number, lumMul: number): number {
+  _hslCol.setHex(hex);
+  _hslCol.getHSL(_hslTmp);
+  _hslCol.setHSL(
+    _hslTmp.h,
+    Math.max(0, Math.min(1, _hslTmp.s * satMul)),
+    Math.max(0.03, Math.min(0.96, _hslTmp.l * lumMul)),
+  );
+  return _hslCol.getHex();
+}
+
+function resolveBiomeLook(biome: BiomeId): BiomeLook {
+  const base = BIOME_LOOKS[biome] ?? BIOME_LOOKS.meadow;
+  const preset = getRenderLookPreset();
+  if (biome === 'meadow') {
+    const m = preset.arena.meadow;
+    return {
+      ...base,
+      skyZenith: m.skyZenith,
+      skyMid: m.skyMid,
+      skyHorizon: m.skyHorizon,
+      fog: m.fog,
+      sunColor: m.sunColor,
+      hemiSky: m.hemiSky,
+      hemiGround: m.hemiGround,
+      capTop: m.capTop,
+      capRim: m.capRim,
+      midBands: m.midBands,
+      deepBands: m.deepBands,
+      waterShallow: m.waterShallow,
+      waterDeep: m.waterDeep,
+      waterCut: m.waterCut,
+      midRock: m.midRock,
+      midCap: m.midCap,
+    };
+  }
+  const sm = preset.arena.otherTerrainSat;
+  const lm = preset.arena.otherTerrainLum;
+  return {
+    ...base,
+    capTop: tuneHexSatLum(base.capTop, sm, lm),
+    capRim: tuneHexSatLum(base.capRim, sm, lm),
+    midBands: [
+      tuneHexSatLum(base.midBands[0], sm, lm),
+      tuneHexSatLum(base.midBands[1], sm, lm),
+      tuneHexSatLum(base.midBands[2], sm, lm),
+    ],
+    deepBands: [
+      tuneHexSatLum(base.deepBands[0], sm, lm),
+      tuneHexSatLum(base.deepBands[1], sm, lm),
+    ],
+    midRock: tuneHexSatLum(base.midRock, sm, lm),
+    midCap: tuneHexSatLum(base.midCap, sm, lm),
+  };
+}
 
 // ================================================================ Low-Poly 折面几何构建工具库
 
@@ -454,27 +517,50 @@ function makeChuteGeo(kind: 'heal' | 'ammo'): THREE.BufferGeometry {
   return merged;
 }
 
-function makeGraveGeo(team: 0 | 1): THREE.BufferGeometry {
+function makeGraveGeo(team: 0 | 1, graveId: 'classic' | 'salted_fish' | 'gold_toilet' | 'crown_duck' = 'classic'): THREE.BufferGeometry {
   const b: GeoBucket = { solid: [], glow: [] };
   const stone = 0x808896,
     stoneDark = 0x5b6270,
     stoneLight = 0x9ea7b5;
+  const goldHi = 0xffe44d,
+    goldMid = 0xf5a311;
   const helm = team === 0 ? 0xe64533 : 0x3290e8;
   const helmRim = team === 0 ? 0xa6281c : 0x1d5ca4;
   pushLowPolyPart(b, new THREE.BoxGeometry(0.52, 0.1, 0.34), { y: 0.05, color: stoneDark });
   pushLowPolyPart(b, new THREE.BoxGeometry(0.4, 0.08, 0.28), { y: 0.13, color: stone });
-  pushLowPolyPart(b, new THREE.BoxGeometry(0.32, 0.4, 0.18), { y: 0.36, color: stone });
-  pushLowPolyPart(b, new THREE.CylinderGeometry(0.16, 0.16, 0.18, 8).rotateX(Math.PI / 2), { y: 0.56, color: stoneLight });
-  pushLowPolyPart(b, new THREE.BoxGeometry(0.05, 0.22, 0.03), { y: 0.41, z: 0.1, color: stoneDark });
-  pushLowPolyPart(b, new THREE.BoxGeometry(0.15, 0.05, 0.03), { y: 0.45, z: 0.1, color: stoneDark });
-  // 歪扣在碑顶的低多边形圆弧钢盔
-  pushLowPolyPart(b, new THREE.CylinderGeometry(0.17, 0.19, 0.04, 10), { x: 0.04, y: 0.69, rz: -0.18, color: helmRim });
-  pushLowPolyPart(b, new THREE.SphereGeometry(0.145, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.55), {
-    x: 0.04,
-    y: 0.69,
-    rz: -0.18,
-    color: helm,
-  });
+  if (graveId === 'salted_fish') {
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.32, 0.28, 0.24), { y: 0.31, color: stone });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.18, 0.06, 0.16), { y: 0.48, color: goldMid });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.40, 0.20, 0.14), { x: -0.02, y: 0.64, color: goldHi });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.12, 0.24, 0.08), { x: -0.25, y: 0.64, color: goldMid });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.10, 0.11, 0.10), { x: 0.20, y: 0.64, color: 0xffd233 });
+  } else if (graveId === 'gold_toilet') {
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.30, 0.18, 0.28), { y: 0.26, z: 0.04, color: goldMid });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.36, 0.10, 0.32), { y: 0.38, z: 0.05, color: goldHi });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.24, 0.05, 0.20), { y: 0.45, z: 0.06, color: 0xd91e36 });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.32, 0.34, 0.12), { y: 0.59, z: -0.10, color: goldHi });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.36, 0.05, 0.15), { y: 0.77, z: -0.10, color: 0xfff07a });
+  } else if (graveId === 'crown_duck') {
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.34, 0.36, 0.20), { y: 0.35, color: 0x5272b8 });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.32, 0.12, 0.22), { y: 0.58, color: goldHi });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.08, 0.16, 0.14), { x: -0.12, y: 0.70, color: goldHi });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.09, 0.22, 0.14), { x: 0, y: 0.74, color: 0xfff06b });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.08, 0.16, 0.14), { x: 0.12, y: 0.70, color: goldHi });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.08, 0.08, 0.05), { y: 0.58, z: 0.12, color: 0x24f5ff });
+  } else {
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.32, 0.4, 0.18), { y: 0.36, color: stone });
+    pushLowPolyPart(b, new THREE.CylinderGeometry(0.16, 0.16, 0.18, 8).rotateX(Math.PI / 2), { y: 0.56, color: stoneLight });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.05, 0.22, 0.03), { y: 0.41, z: 0.1, color: stoneDark });
+    pushLowPolyPart(b, new THREE.BoxGeometry(0.15, 0.05, 0.03), { y: 0.45, z: 0.1, color: stoneDark });
+    // 歪扣在碑顶的低多边形圆弧钢盔
+    pushLowPolyPart(b, new THREE.CylinderGeometry(0.17, 0.19, 0.04, 10), { x: 0.04, y: 0.69, rz: -0.18, color: helmRim });
+    pushLowPolyPart(b, new THREE.SphereGeometry(0.145, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.55), {
+      x: 0.04,
+      y: 0.69,
+      rz: -0.18,
+      color: helm,
+    });
+  }
   const merged = mergeGeometries(b.solid, false)!;
   for (const g of b.solid) g.dispose();
   merged.computeBoundingSphere();
@@ -609,7 +695,7 @@ interface VistaRig {
 }
 
 function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig {
-  const look = BIOME_LOOKS[biome] ?? BIOME_LOOKS.meadow;
+  const look = resolveBiomeLook(biome);
   const group = new THREE.Group();
   group.name = 'rich_vista';
 
@@ -1911,7 +1997,7 @@ export function buildArenaView(sim: Sim): ArenaView {
   root.name = 'worm_arena';
   scene.add(root);
 
-  const initLook = BIOME_LOOKS[sim.terrain.biome] ?? BIOME_LOOKS.meadow;
+  const initLook = resolveBiomeLook(sim.terrain.biome);
 
   // 1. 灯光组：《逃离鸭科夫》级高反差暖阳主投影光 + 克制天光漫射 + 微侧补光 + 立体逆光轮廓
   const hemi = new THREE.HemisphereLight(initLook.hemiSky, initLook.hemiGround, 0.68);
@@ -2019,8 +2105,11 @@ export function buildArenaView(sim: Sim): ArenaView {
   const ammoBoxGeo = makeCrateBoxGeo('ammo');
   const healChuteGeo = makeChuteGeo('heal');
   const ammoChuteGeo = makeChuteGeo('ammo');
-  const graveGeo0 = makeGraveGeo(0);
-  const graveGeo1 = makeGraveGeo(1);
+  const graveGeo0 = makeGraveGeo(0, 'classic');
+  const graveGeo1 = makeGraveGeo(1, 'classic');
+  const graveGeoFish = makeGraveGeo(0, 'salted_fish');
+  const graveGeoToilet = makeGraveGeo(0, 'gold_toilet');
+  const graveGeoCrown = makeGraveGeo(0, 'crown_duck');
 
   const MAX_PROPS = 16;
   const barrelInst = new THREE.InstancedMesh(barrelGeo, getLowPolyMat(), MAX_PROPS);
@@ -2066,6 +2155,7 @@ export function buildArenaView(sim: Sim): ArenaView {
 
   let curBiome: BiomeId | null = null;
   let curSeed = -999999;
+  let curLookId: RenderLookId | null = null;
   let lastTerrainRef: Terrain | null = null;
   let lastTerrainVersion = -1;
   let shownWaterY = sim.waterY;
@@ -2077,22 +2167,28 @@ export function buildArenaView(sim: Sim): ArenaView {
     defaultMetalness: 0.04,
   });
 
-  function applyBiomeTheme(terrain: Terrain) {
+  function applyBiomeTheme(terrain: Terrain, force = false) {
     applyBiomePbrEnv(scene, terrain.biome);
-    if (curBiome === terrain.biome && curSeed === terrain.seed) return;
+    const activeLookId = RENDER_LOOK.id;
+    if (!force && curBiome === terrain.biome && curSeed === terrain.seed && curLookId === activeLookId) return;
     curBiome = terrain.biome;
     curSeed = terrain.seed;
-    const look = BIOME_LOOKS[terrain.biome] ?? BIOME_LOOKS.meadow;
+    curLookId = activeLookId;
+    const look = resolveBiomeLook(terrain.biome);
+    const ap = getRenderLookPreset().arena;
 
     scene.background = new THREE.Color(look.skyMid);
     scene.fog = new THREE.FogExp2(look.fog, look.fogDensity);
     hemi.color.setHex(look.hemiSky);
     hemi.groundColor.setHex(look.hemiGround);
+    hemi.intensity = ap.hemiMul;
     sun.color.setHex(look.sunColor);
-    sun.intensity = look.sunIntensity * 1.18;
+    sun.intensity = look.sunIntensity * ap.sunMul;
     fill.color.setHex(look.fillColor);
+    fill.intensity = ap.fillMul;
     rimBack.color.setHex(look.rimColor);
-    setRim(look.rimColor, 0.38);
+    rimBack.intensity = ap.rimMul;
+    setRim(look.rimColor, 0.34);
 
     skyBg.setLook(look);
     ocean.uniforms.uShallow.value.setHex(look.waterShallow);
@@ -2117,6 +2213,11 @@ export function buildArenaView(sim: Sim): ArenaView {
 
     // 初始化当前岛礁的地表生态锚点
     decorSpots = generateDecorSpots(terrain, sim.waterY);
+  }
+
+  function refreshLook(curSim: Sim) {
+    applyBiomeTheme(curSim.terrain, true);
+    rebuildTerrain(curSim.terrain);
   }
 
   function rebuildFoamBand(terrain: Terrain, waterY: number) {
@@ -2166,7 +2267,7 @@ export function buildArenaView(sim: Sim): ArenaView {
       }
     }
 
-    const look = BIOME_LOOKS[terrain.biome] ?? BIOME_LOOKS.meadow;
+    const look = resolveBiomeLook(terrain.biome);
     const mesh = buildExtrudedSdfTerrainMesh(terrain, look, terrainSlabMat);
     terrainGroup.add(mesh);
 
@@ -2372,7 +2473,17 @@ export function buildArenaView(sim: Sim): ArenaView {
       const idx = graveList.length;
       const gData = curSim.graves[idx];
       const grp = new THREE.Group();
-      const mesh = new THREE.Mesh(gData.team === 0 ? graveGeo0 : graveGeo1, getLowPolyMat());
+      const gGeo =
+        gData.graveId === 'salted_fish'
+          ? graveGeoFish
+          : gData.graveId === 'gold_toilet'
+            ? graveGeoToilet
+            : gData.graveId === 'crown_duck'
+              ? graveGeoCrown
+              : gData.team === 0
+                ? graveGeo0
+                : graveGeo1;
+      const mesh = new THREE.Mesh(gGeo, getLowPolyMat());
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       grp.add(mesh);
@@ -2453,6 +2564,9 @@ export function buildArenaView(sim: Sim): ArenaView {
     ammoChuteGeo.dispose();
     graveGeo0.dispose();
     graveGeo1.dispose();
+    graveGeoFish.dispose();
+    graveGeoToilet.dispose();
+    graveGeoCrown.dispose();
     shadowGeo.dispose();
     shadowMat.dispose();
     cratePool.clear();
@@ -2464,6 +2578,7 @@ export function buildArenaView(sim: Sim): ArenaView {
     sun,
     water,
     rebuildTerrain,
+    refreshLook,
     sync,
     dispose,
   };

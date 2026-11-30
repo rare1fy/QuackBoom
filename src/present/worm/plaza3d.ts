@@ -6,15 +6,22 @@ import * as THREE from 'three';
 import {
   HERO_IDS,
   HERO_SPECS,
-  rollSupplyChestPlan,
+  rollStarrChestPlan,
   type ChestRewardResult,
   type HeroId,
   type SaveData,
 } from '../../core/worm/campaign';
+import {
+  STARR_TIERS,
+  STARR_TIER_ORDER,
+  type CosmeticRarity,
+  type EmoteId,
+  type GraveId,
+} from '../../core/worm/cosmetics';
 import { makeCanvas } from '../../platform/index';
 import { scene, V3 } from '../engine/world';
 import { fxFlare, fxRing, fxSparks } from '../fx/fx';
-import { getContactShadowTex } from '../look/pbr';
+import { getContactShadowTex, getRenderLookPreset, type RenderLookPreset } from '../look/pbr';
 import { Spring } from '../ui3d/vox';
 import { getBrawlBackdropTexture } from './brawlUiKit';
 import {
@@ -32,12 +39,12 @@ export const PLAZA_Y = 62.0;
 
 export type PlazaFocusMode = 'home' | 'brawlers' | 'events' | 'quests' | 'chest';
 
-const GRASS_HI = 0x8ef23a;
-const GRASS_MID = 0x5cd628;
-const GRASS_DEEP = 0x3ba81d;
-const STONE_TOP = 0xd4e0f0;
-const STONE_MID = 0x9aaac2;
-const STONE_DEEP = 0x67768c;
+const GRASS_HI = 0x76c954;
+const GRASS_MID = 0x56ad3c;
+const GRASS_DEEP = 0x3b842b;
+const STONE_TOP = 0xe8decb;
+const STONE_MID = 0xc9b9a3;
+const STONE_DEEP = 0x9c8b76;
 const GOLD_BRIGHT = 0xffe44d;
 const GOLD_MID = 0xf5a311;
 const GOLD_DEEP = 0xb86404;
@@ -92,18 +99,18 @@ function makeLawnTexture(): THREE.CanvasTexture {
   const c = makeCanvas(512, 512);
   const g = c.getContext('2d') as CanvasRenderingContext2D;
   const rg = g.createRadialGradient(256, 276, 28, 256, 276, 310);
-  rg.addColorStop(0.0, '#a4f748');
-  rg.addColorStop(0.52, '#6ee02c');
-  rg.addColorStop(1.0, '#3fb320');
+  rg.addColorStop(0.0, '#8dd466');
+  rg.addColorStop(0.52, '#66b848');
+  rg.addColorStop(1.0, '#469135');
   g.fillStyle = rg;
   g.fillRect(0, 0, 512, 512);
 
   // 荒野阳光修剪草坪条纹 + 暖阳斑驳光晕
-  g.fillStyle = 'rgba(255, 255, 195, 0.14)';
+  g.fillStyle = 'rgba(255, 252, 214, 0.11)';
   for (let i = 0; i < 8; i++) {
     g.fillRect(0, i * 64, 512, 28);
   }
-  g.fillStyle = 'rgba(42, 128, 18, 0.14)';
+  g.fillStyle = 'rgba(42, 112, 30, 0.11)';
   for (let k = 0; k < 28; k++) {
     const gx = (k * 97) % 490;
     const gy = (k * 131) % 490;
@@ -218,7 +225,13 @@ export class PlazaStage {
   readonly root = new THREE.Group();
 
   private lightGroup = new THREE.Group();
+  private hemiLight: THREE.HemisphereLight;
   private sunLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
+  private skyMat!: THREE.MeshBasicMaterial;
+  private seaMat!: THREE.MeshBasicMaterial;
+  private lawnMat!: THREE.MeshStandardMaterial;
+  private foliageMat!: THREE.MeshLambertMaterial;
   private outdoorGroup = new THREE.Group();
   private hangarPropsGroup = new THREE.Group();
   private pedestalGroup = new THREE.Group();
@@ -256,12 +269,12 @@ export class PlazaStage {
   private squadShadows: THREE.Mesh[] = [];
   private squadSig = '';
 
-  // 三连点三阶变形 3D 宝箱舞台组
+  // Supercell 标准 5 档 4 击变形 3D 星徽箱舞台组 + B1 个性装扮阵亡墓碑展示台
   private chestStage = new THREE.Group();
   private chestBody = new THREE.Group();
   private chestLidPivot = new THREE.Group();
-  private chestTierBodies!: Record<'common' | 'rare' | 'epic', THREE.Object3D>;
-  private chestTierLids!: Record<'common' | 'rare' | 'epic', THREE.Object3D>;
+  private chestTierBodies!: Record<CosmeticRarity, THREE.Object3D>;
+  private chestTierLids!: Record<CosmeticRarity, THREE.Object3D>;
   private chestFrontStars: THREE.Mesh[] = [];
   private chestEmblemStar: THREE.Mesh;
   private chestGlowRing: THREE.Mesh;
@@ -269,18 +282,26 @@ export class PlazaStage {
   private rewardHeroAnchor = new THREE.Group();
   private rewardHeroRig: WormRig | null = null;
 
+  private gravePreviewGroup = new THREE.Group();
+  private gravePreviewMeshes!: Record<GraveId, THREE.Object3D>;
+  private shownGraveId: GraveId = 'classic';
+
   heroYaw = 0.24;
   private jumpY = 0;
   private jumpVy = 0;
   private emoteTimer = 0;
+  private activePreviewEmote: EmoteId = 'laugh';
   private squashSp = new Spring(320, 16);
 
   chestActive = false;
   chestTapCount = 0;
+  readonly chestMaxTaps = 4;
   chestOpened = false;
-  chestVisualTier: 'common' | 'rare' | 'epic' = 'common';
+  chestVisualTier: CosmeticRarity = 'rare';
+  chestSwellLevel = 0;
+  chestLastUpgraded = false;
   chestResult: ChestRewardResult | null = null;
-  private chestPlan = rollSupplyChestPlan();
+  private chestPlan = rollStarrChestPlan();
   private chestDropY = 0;
   private chestDropVy = 0;
   private chestSquashSp = new Spring(340, 15);
@@ -295,9 +316,10 @@ export class PlazaStage {
     this.root.visible = false;
     scene.add(this.root);
 
-    // 1. 专属广场《逃离鸭科夫》暖奶油太阳 + 冷天暖地三色环境光 + 柔和阴影组（彻底隔离战斗场景光色污染）
-    const hemi = new THREE.HemisphereLight(0xb2d8f8, 0xb06c46, 0.82);
-    this.sunLight = new THREE.DirectionalLight(0xffe8cc, 2.05);
+    // 1. 专属广场阳光投影灯光组（支持五套画风实时热切换，彻底隔离战斗场景光色污染）
+    const lp = getRenderLookPreset().plaza;
+    this.hemiLight = new THREE.HemisphereLight(lp.hemiSky, lp.hemiGround, lp.hemiInt);
+    this.sunLight = new THREE.DirectionalLight(lp.sunCol, lp.sunInt);
     this.sunLight.position.set(-3.2, 5.8, 4.4);
     this.sunLight.target.position.set(0, 0.25, 0.35);
     this.sunLight.castShadow = true;
@@ -312,10 +334,10 @@ export class PlazaStage {
     this.sunLight.shadow.normalBias = 0.018;
     this.sunLight.shadow.radius = 3.0;
 
-    const rim = new THREE.DirectionalLight(0xc2e6ff, 0.58);
-    rim.position.set(3.4, 2.8, -2.6);
-    rim.target.position.set(0, 0.5, 0.4);
-    this.lightGroup.add(hemi, this.sunLight, this.sunLight.target, rim, rim.target);
+    this.rimLight = new THREE.DirectionalLight(lp.rimCol, lp.rimInt);
+    this.rimLight.position.set(3.4, 2.8, -2.6);
+    this.rimLight.target.position.set(0, 0.5, 0.4);
+    this.lightGroup.add(this.hemiLight, this.sunLight, this.sunLight.target, this.rimLight, this.rimLight.target);
     this.root.add(this.lightGroup);
 
     this.chestSunburst = new THREE.Group();
@@ -385,40 +407,57 @@ export class PlazaStage {
     this.captainAnchor.position.set(0, 0.245, 0.52);
     this.root.add(this.captainAnchor);
     this.outdoorGroup.add(this.squadGroup);
+    this.applyRenderLook(getRenderLookPreset());
+  }
+
+  /** 实时切换广场灯光与地面/海天画风调色 */
+  applyRenderLook(preset: RenderLookPreset): void {
+    const p = preset.plaza;
+    this.hemiLight.color.setHex(p.hemiSky);
+    this.hemiLight.groundColor.setHex(p.hemiGround);
+    this.hemiLight.intensity = p.hemiInt;
+    this.sunLight.color.setHex(p.sunCol);
+    this.sunLight.intensity = p.sunInt;
+    this.rimLight.color.setHex(p.rimCol);
+    this.rimLight.intensity = p.rimInt;
+    if (this.lawnMat) this.lawnMat.color.setHex(p.lawnTint);
+    if (this.foliageMat) this.foliageMat.color.setHex(p.foliageTint);
+    if (this.skyMat) this.skyMat.color.setHex(p.skyTint);
+    if (this.seaMat) this.seaMat.color.setHex(p.seaTint);
   }
 
   private buildSkyAndOcean(): void {
     const skyTex = makeSkyTexture();
-    const skyMat = new THREE.MeshBasicMaterial({
+    this.skyMat = new THREE.MeshBasicMaterial({
       map: skyTex,
       depthWrite: false,
       toneMapped: false,
     });
-    const skyMesh = new THREE.Mesh(new THREE.PlaneGeometry(42, 15), skyMat);
+    const skyMesh = new THREE.Mesh(new THREE.PlaneGeometry(42, 15), this.skyMat);
     skyMesh.position.set(0, 4.2, -16.8);
-    this.disposables.push(skyTex, skyMat, skyMesh.geometry);
+    this.disposables.push(skyTex, this.skyMat, skyMesh.geometry);
     this.outdoorGroup.add(skyMesh);
 
     this.seaTex = makeSeaTexture();
-    const seaMat = new THREE.MeshBasicMaterial({
+    this.seaMat = new THREE.MeshBasicMaterial({
       map: this.seaTex,
       toneMapped: false,
     });
-    const seaMesh = new THREE.Mesh(new THREE.PlaneGeometry(38, 15.4).rotateX(-Math.PI / 2), seaMat);
+    const seaMesh = new THREE.Mesh(new THREE.PlaneGeometry(38, 15.4).rotateX(-Math.PI / 2), this.seaMat);
     seaMesh.position.set(0, 0.04, -8.8);
-    this.disposables.push(this.seaTex, seaMat, seaMesh.geometry);
+    this.disposables.push(this.seaTex, this.seaMat, seaMesh.geometry);
     this.outdoorGroup.add(seaMesh);
 
     const lawnTex = makeLawnTexture();
-    const lawnMat = new THREE.MeshStandardMaterial({
+    this.lawnMat = new THREE.MeshStandardMaterial({
       map: lawnTex,
-      roughness: 0.68,
+      roughness: 0.74,
       metalness: 0.02,
     });
-    const lawnMesh = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.28, 5.0), lawnMat);
+    const lawnMesh = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.28, 5.0), this.lawnMat);
     lawnMesh.position.set(0, -0.11, 0.45);
     lawnMesh.receiveShadow = true;
-    this.disposables.push(lawnTex, lawnMat, lawnMesh.geometry);
+    this.disposables.push(lawnTex, this.lawnMat, lawnMesh.geometry);
     this.outdoorGroup.add(lawnMesh);
   }
 
@@ -528,11 +567,11 @@ export class PlazaStage {
     const bladeGeo = new THREE.BufferGeometry();
     bladeGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
     bladeGeo.setAttribute('normal', new THREE.BufferAttribute(nrmArr, 3));
-    const bladeMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    this.foliageMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     const TOTAL_FOLIAGE = 240;
-    this.lawnFoliageMesh = new THREE.InstancedMesh(bladeGeo, bladeMat, TOTAL_FOLIAGE);
+    this.lawnFoliageMesh = new THREE.InstancedMesh(bladeGeo, this.foliageMat, TOTAL_FOLIAGE);
     this.lawnFoliageMesh.receiveShadow = true;
-    this.disposables.push(bladeGeo, bladeMat);
+    this.disposables.push(bladeGeo, this.foliageMat);
     const cTmp = new THREE.Color();
     let fIdx = 0;
     let seed = 0x517cc1b7;
@@ -806,22 +845,28 @@ export class PlazaStage {
       ]);
 
     this.chestTierBodies = {
-      common: makeTierBody(0x1f7be8, 0x4db5ff, 0x104496, 0xd8e8ff),
-      rare: makeTierBody(0x8c2eff, 0xbc6eff, 0x5210a8, GOLD_MID),
-      epic: makeTierBody(0xf5a311, 0xffe44d, 0x9c28e8, GOLD_BRIGHT),
+      rare: makeTierBody(0x1db854, 0x4ef582, 0x0e6e30, 0xd8ffe6),
+      super_rare: makeTierBody(0x1f7be8, 0x4db5ff, 0x104496, 0xd8e8ff),
+      epic: makeTierBody(0x8c2eff, 0xbc6eff, 0x5210a8, GOLD_MID),
+      mythic: makeTierBody(0xd91c3c, 0xff5a76, 0x820c22, GOLD_BRIGHT),
+      legendary: makeTierBody(0xf5a311, 0xffe44d, 0x9c28e8, GOLD_BRIGHT),
     };
     this.chestTierLids = {
-      common: makeTierLid(0x2685f5, 0x62c4ff, 0xe4f0ff),
-      rare: makeTierLid(0x9a3bff, 0xc880ff, GOLD_BRIGHT),
-      epic: makeTierLid(0xffba1f, 0xfff066, 0xffffff),
+      rare: makeTierLid(0x28cc62, 0x6bff9a, 0xe4ffec),
+      super_rare: makeTierLid(0x2685f5, 0x62c4ff, 0xe4f0ff),
+      epic: makeTierLid(0x9a3bff, 0xc880ff, GOLD_BRIGHT),
+      mythic: makeTierLid(0xe6294b, 0xff708a, 0xffe966),
+      legendary: makeTierLid(0xffba1f, 0xfff066, 0xffffff),
     };
 
     // 微倾 12° 让镜头能同时饱满看到宝箱顶盖斜棱与正脸五角金星！
     this.chestBody.rotation.x = 0.16;
     this.chestBody.add(
-      this.chestTierBodies.common,
       this.chestTierBodies.rare,
+      this.chestTierBodies.super_rare,
       this.chestTierBodies.epic,
+      this.chestTierBodies.mythic,
+      this.chestTierBodies.legendary,
     );
 
     // 正脸真实五角立体金属金星徽章
@@ -830,13 +875,15 @@ export class PlazaStage {
 
     this.chestLidPivot.position.set(0, 0.55, -0.40);
     this.chestLidPivot.add(
-      this.chestTierLids.common,
       this.chestTierLids.rare,
+      this.chestTierLids.super_rare,
       this.chestTierLids.epic,
+      this.chestTierLids.mythic,
+      this.chestTierLids.legendary,
     );
 
-    // 盖沿正前方的 3 颗品阶升星指示器（★ / ★★ / ★★★）
-    const miniStarGeo = createExtrudedStarGeo(0.085, 0.04, 0.035);
+    // 盖沿正前方的 5 颗品阶升星指示器（稀有1★ ~ 传奇5★）
+    const miniStarGeo = createExtrudedStarGeo(0.072, 0.034, 0.032);
     const miniStarMat = new THREE.MeshStandardMaterial({
       color: 0xffe84a,
       emissive: 0xffa600,
@@ -845,14 +892,74 @@ export class PlazaStage {
       metalness: 0.85,
     });
     this.disposables.push(miniStarGeo, miniStarMat);
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       const ms = new THREE.Mesh(miniStarGeo, miniStarMat);
-      ms.position.set((i - 1) * 0.22, 0.18, 0.85);
+      ms.position.set((i - 2) * 0.175, 0.18, 0.85);
       this.chestLidPivot.add(ms);
       this.chestFrontStars.push(ms);
     }
 
     this.chestBody.add(this.chestLidPivot);
+
+    // B1 个性装扮左台身旁的 4 款 3D 阵亡墓碑实时展示台
+    const makeGraveModel = (gid: GraveId): THREE.Object3D => {
+      const boxes: BoxSpec[] = [
+        [0, 0.05, 0.48, 0.10, 0, 0.34, 0x5c687a],
+        [0, 0.13, 0.38, 0.08, 0, 0.28, 0x8694a8],
+      ];
+      if (gid === 'classic') {
+        boxes.push(
+          [0, 0.36, 0.32, 0.38, 0, 0.16, 0x9aa8bc],
+          [0, 0.57, 0.24, 0.08, 0, 0.16, 0xb8c6da],
+          [0, 0.38, 0.05, 0.20, 0.09, 0.03, 0x4b5568],
+          [0, 0.43, 0.15, 0.05, 0.09, 0.03, 0x4b5568],
+        );
+      } else if (gid === 'salted_fish') {
+        boxes.push(
+          [0, 0.30, 0.30, 0.28, 0, 0.22, 0x7a889e],
+          [0, 0.47, 0.16, 0.06, 0, 0.14, GOLD_MID],
+          // 黄金咸鱼体素雕像
+          [-0.02, 0.62, 0.36, 0.18, 0, 0.12, GOLD_BRIGHT],
+          [-0.24, 0.62, 0.10, 0.22, 0, 0.06, GOLD_MID],
+          [0.18, 0.62, 0.08, 0.10, 0, 0.10, 0xffd233],
+          [0.08, 0.65, 0.04, 0.04, 0.065, 0.02, 0x1a1c28],
+        );
+      } else if (gid === 'gold_toilet') {
+        boxes.push(
+          // 黄金马桶体素王座 + 丝绒红垫
+          [0, 0.24, 0.28, 0.16, 0.04, 0.26, GOLD_MID],
+          [0, 0.36, 0.34, 0.10, 0.05, 0.30, GOLD_BRIGHT],
+          [0, 0.43, 0.24, 0.05, 0.06, 0.20, 0xd61e34],
+          [0, 0.56, 0.30, 0.32, -0.10, 0.12, GOLD_BRIGHT],
+          [0, 0.74, 0.34, 0.05, -0.10, 0.14, 0xfff07a],
+        );
+      } else {
+        // crown_duck 鸭皇冠座碑
+        boxes.push(
+          [0, 0.34, 0.32, 0.34, 0, 0.20, 0x5272b8],
+          [0, 0.56, 0.30, 0.12, 0, 0.22, GOLD_BRIGHT],
+          [-0.12, 0.68, 0.08, 0.14, 0, 0.14, GOLD_BRIGHT],
+          [0, 0.72, 0.09, 0.20, 0, 0.14, 0xfff06b],
+          [0.12, 0.68, 0.08, 0.14, 0, 0.14, GOLD_BRIGHT],
+          [0, 0.56, 0.08, 0.08, 0.12, 0.04, CYAN_GLOW],
+        );
+      }
+      return buildBlocks(boxes);
+    };
+    this.gravePreviewMeshes = {
+      classic: makeGraveModel('classic'),
+      salted_fish: makeGraveModel('salted_fish'),
+      gold_toilet: makeGraveModel('gold_toilet'),
+      crown_duck: makeGraveModel('crown_duck'),
+    };
+    for (const gid of Object.keys(this.gravePreviewMeshes) as GraveId[]) {
+      this.gravePreviewMeshes[gid].visible = gid === 'classic';
+      this.gravePreviewGroup.add(this.gravePreviewMeshes[gid]);
+    }
+    this.gravePreviewGroup.position.set(0.84, 0.23, 0.62);
+    this.gravePreviewGroup.rotation.y = -0.35;
+    this.gravePreviewGroup.visible = false;
+    this.root.add(this.gravePreviewGroup);
 
     // 14 道柔和渐变 AdditiveBlending 圣光射线（告别硬边灰风车木桨！）
     const rayTex = makeRadialRayTexture();
@@ -961,11 +1068,20 @@ export class PlazaStage {
     }
   }
 
-  triggerHeroEmote(): void {
-    if (this.jumpY <= 0.05) {
-      this.jumpVy = 4.2;
+  syncGravePreview(graveId: GraveId): void {
+    if (this.shownGraveId === graveId) return;
+    this.shownGraveId = graveId;
+    for (const gid of Object.keys(this.gravePreviewMeshes) as GraveId[]) {
+      this.gravePreviewMeshes[gid].visible = gid === graveId;
     }
-    this.emoteTimer = 0.65;
+  }
+
+  triggerHeroEmote(emoteId: EmoteId = 'laugh'): void {
+    this.activePreviewEmote = emoteId;
+    if (this.jumpY <= 0.05 && emoteId !== 'sweat' && emoteId !== 'yawn') {
+      this.jumpVy = emoteId === 'bye' ? 4.6 : 3.8;
+    }
+    this.emoteTimer = 1.45;
     this.squashSp.kick(4.2);
     const p = V3(0, PLAZA_Y + 0.26, 0.52);
     fxRing(p, 0x1cf2ff, 1.32, { billboard: false, life: 0.35, width: 0.2, bright: 2.1 });
@@ -975,10 +1091,12 @@ export class PlazaStage {
   startChestSession(preCommittedResult?: ChestRewardResult): void {
     this.chestActive = true;
     this.chestTapCount = 0;
+    this.chestSwellLevel = 0;
+    this.chestLastUpgraded = false;
     this.chestOpened = false;
     this.preCommittedChestResult = preCommittedResult ?? null;
-    this.chestPlan = rollSupplyChestPlan(preCommittedResult?.tier);
-    this.chestVisualTier = 'common';
+    this.chestPlan = rollStarrChestPlan(preCommittedResult?.tier);
+    this.chestVisualTier = 'rare';
     this.chestResult = null;
     this.chestDropY = 2.4;
     this.chestDropVy = -9.5;
@@ -986,87 +1104,86 @@ export class PlazaStage {
     this.rewardPopT = 0;
     this.rewardHeroRig?.dispose();
     this.rewardHeroRig = null;
-    this.applyChestTierVisual('common');
+    this.applyChestTierVisual('rare');
     this.chestSquashSp.kick(-4.5);
   }
 
-  private applyChestTierVisual(tier: 'common' | 'rare' | 'epic'): void {
+  private applyChestTierVisual(tier: CosmeticRarity): void {
     this.chestVisualTier = tier;
-    this.chestTierBodies.common.visible = tier === 'common';
-    this.chestTierBodies.rare.visible = tier === 'rare';
-    this.chestTierBodies.epic.visible = tier === 'epic';
-    this.chestTierLids.common.visible = tier === 'common';
-    this.chestTierLids.rare.visible = tier === 'rare';
-    this.chestTierLids.epic.visible = tier === 'epic';
+    for (const t of STARR_TIER_ORDER) {
+      this.chestTierBodies[t].visible = t === tier;
+      this.chestTierLids[t].visible = t === tier;
+    }
 
-    const stars = tier === 'epic' ? 3 : tier === 'rare' ? 2 : 1;
-    this.chestFrontStars[0].visible = stars >= 2;
-    this.chestFrontStars[1].visible = stars >= 1;
-    this.chestFrontStars[2].visible = stars >= 3;
+    const stars = STARR_TIER_ORDER.indexOf(tier) + 1;
+    for (let i = 0; i < this.chestFrontStars.length; i++) {
+      this.chestFrontStars[i].visible = i < stars;
+    }
 
-    const col = tier === 'epic' ? 0xffcc24 : tier === 'rare' ? 0xc25cff : 0x2ad4ff;
-    this.chestGlowRing.material = matLamp(col, 1.32);
+    const col = STARR_TIERS[tier].colorNum;
+    this.chestGlowRing.material = matLamp(col, 1.38);
     if (this.chestRayMats.length >= 2) {
-      this.chestRayMats[0].color.setHex(tier === 'epic' ? 0xffdf4d : tier === 'rare' ? 0xd88cff : 0x7ae2ff);
-      this.chestRayMats[1].color.setHex(tier === 'epic' ? 0xff9d2e : tier === 'rare' ? 0x8d42ff : 0x3b9eff);
+      this.chestRayMats[0].color.setHex(col);
+      this.chestRayMats[1].color.setHex(tier === 'legendary' ? 0xfff176 : tier === 'mythic' ? 0xff94a8 : 0x7ae2ff);
     }
   }
 
-  tapChest(onOpenNow?: (finalTier: 'common' | 'rare' | 'epic') => ChestRewardResult): 'tapped' | 'opened' | 'done' {
+  /** Supercell 标准 4 击星徽箱交互：前 4 击逐次升阶爆闪或胀大充能，第 5 击掀盖揭晓奖励！ */
+  tapChest(onOpenNow?: (finalTier: CosmeticRarity) => ChestRewardResult): 'tapped' | 'upgraded' | 'opened' | 'done' {
     if (!this.chestActive || this.chestOpened) return 'done';
 
-    const tapIdx = Math.min(2, this.chestTapCount);
-    this.chestTapCount++;
-    this.chestSquashSp.kick(5.6);
-    this.chestDropY = this.chestDropY > 0.45 ? 0.26 : Math.max(this.chestDropY, 0.26);
-    this.chestDropVy = 2.6;
+    if (this.chestTapCount < this.chestMaxTaps) {
+      const step = this.chestPlan.steps[this.chestTapCount];
+      this.chestTapCount++;
+      this.chestLastUpgraded = !!step?.upgraded;
+      if (!step?.upgraded) this.chestSwellLevel++;
+      this.chestSquashSp.kick(step?.upgraded ? 7.2 : 4.8);
+      this.chestDropY = Math.max(this.chestDropY, 0.24);
+      this.chestDropVy = step?.upgraded ? 3.4 : 2.3;
 
-    const nextVisual = this.chestPlan.tapTiers[tapIdx] ?? this.chestPlan.finalTier;
-    this.applyChestTierVisual(nextVisual);
+      const nextVisual = step?.tierAfter ?? this.chestPlan.finalTier;
+      this.applyChestTierVisual(nextVisual);
 
-    const burstCol =
-      this.chestVisualTier === 'epic'
-        ? 0xffd24c
-        : this.chestVisualTier === 'rare'
-          ? 0xc875ff
-          : 0x56c2ff;
-    const fxPos = V3(0, PLAZA_Y + 0.65, 0.60);
-    fxRing(fxPos, burstCol, 1.38 + this.chestTapCount * 0.26, {
-      billboard: true,
-      life: 0.34,
-      width: 0.22,
-      bright: 2.2,
-    });
-    fxSparks(fxPos, burstCol, 16, 4.9, { life: 0.38, hot: true });
-
-    if (this.chestTapCount >= 3) {
-      this.chestOpened = true;
-      this.chestDropY = 0;
-      this.chestDropVy = 0;
-      const res = this.preCommittedChestResult ?? onOpenNow!(this.chestPlan.finalTier);
-      this.chestResult = res;
-      this.applyChestTierVisual(res.tier);
-      fxFlare(V3(0, PLAZA_Y + 0.85, 0.65), res.tierColor, 2.4, 0.45);
-      fxSparks(V3(0, PLAZA_Y + 0.9, 0.65), 0xffe678, 28, 6.8, { life: 0.58, hot: true });
-
-      const sp = HERO_SPECS[res.heroId];
-      this.rewardHeroRig?.dispose();
-      this.rewardHeroRig = buildWormRig(0, sp.hat, {
-        ui: false,
-        bird: sp.bird,
-        slot: sp.slot,
-        weapon: sp.favWeapon,
+      const burstCol = STARR_TIERS[nextVisual].colorNum;
+      const fxPos = V3(0, PLAZA_Y + 0.65, 0.60);
+      fxRing(fxPos, burstCol, (step?.upgraded ? 1.85 : 1.32) + this.chestTapCount * 0.2, {
+        billboard: true,
+        life: 0.38,
+        width: step?.upgraded ? 0.28 : 0.2,
+        bright: step?.upgraded ? 2.6 : 2.0,
       });
-      this.rewardHeroRig.turnGroup.add(this.rewardHeroRig.aimPivot);
-      this.rewardHeroRig.aimPivot.position.set(-0.31, 0.16, 0.21);
-      this.rewardHeroRig.aimPivot.rotation.set(0, -1.02, 0.12);
-      this.rewardHeroRig.aimPivot.scale.setScalar(0.75);
-      this.rewardHeroAnchor.add(this.rewardHeroRig.root);
-      this.rewardPopT = 0.01;
-      return 'opened';
+      fxSparks(fxPos, burstCol, step?.upgraded ? 24 : 14, step?.upgraded ? 5.8 : 4.4, {
+        life: 0.42,
+        hot: true,
+      });
+      return step?.upgraded ? 'upgraded' : 'tapped';
     }
 
-    return 'tapped';
+    // 第 5 击：爆裂掀盖揭晓最终奖励！
+    this.chestOpened = true;
+    this.chestDropY = 0;
+    this.chestDropVy = 0;
+    const res = this.preCommittedChestResult ?? onOpenNow!(this.chestPlan.finalTier);
+    this.chestResult = res;
+    this.applyChestTierVisual(res.tier);
+    fxFlare(V3(0, PLAZA_Y + 0.85, 0.65), res.tierColor, 2.5, 0.48);
+    fxSparks(V3(0, PLAZA_Y + 0.9, 0.65), 0xffe678, 32, 7.0, { life: 0.62, hot: true });
+
+    const sp = HERO_SPECS[res.heroId];
+    this.rewardHeroRig?.dispose();
+    this.rewardHeroRig = buildWormRig(0, sp.hat, {
+      ui: false,
+      bird: sp.bird,
+      slot: sp.slot,
+      weapon: sp.favWeapon,
+    });
+    this.rewardHeroRig.turnGroup.add(this.rewardHeroRig.aimPivot);
+    this.rewardHeroRig.aimPivot.position.set(-0.31, 0.16, 0.21);
+    this.rewardHeroRig.aimPivot.rotation.set(0, -1.02, 0.12);
+    this.rewardHeroRig.aimPivot.scale.setScalar(0.75);
+    this.rewardHeroAnchor.add(this.rewardHeroRig.root);
+    this.rewardPopT = 0.01;
+    return 'opened';
   }
 
   closeChestSession(): void {
@@ -1090,7 +1207,11 @@ export class PlazaStage {
     this.chestStage.visible = showChest;
     this.captainAnchor.visible = showCaptain;
     this.captainShadow.visible = showCaptain;
+    this.gravePreviewGroup.visible = isHangar;
     this.squadGroup.visible = focus === 'home';
+    if (isHangar) {
+      this.gravePreviewGroup.rotation.y = -0.35 + Math.sin(time * 1.4) * 0.18;
+    }
 
     // 海岛动态环境：浪纹流动、椰叶微摆、战旗飘扬、帆船轻晃、云团慢移、3D 草花摇曳
     if (this.outdoorGroup.visible) {
@@ -1166,14 +1287,15 @@ export class PlazaStage {
         ? Math.sin(time * (8 + this.chestTapCount * 6)) * (0.04 + this.chestTapCount * 0.03)
         : 0;
       const openShrink = this.chestOpened ? Math.max(0.36, 1 - this.rewardPopT * 0.64) : 1;
+      const swellScale = !this.chestOpened ? 1 + this.chestSwellLevel * 0.065 : 1;
       this.chestBody.visible = !this.chestOpened || this.rewardPopT < 0.85;
       this.chestBody.position.y = this.chestDropY - (this.chestOpened ? this.rewardPopT * 0.45 : 0);
       this.chestBody.position.z = this.chestOpened ? -1.45 : 0;
       this.chestBody.rotation.z = wobble;
       this.chestBody.scale.set(
-        (1 - sq * 0.6) * openShrink,
-        (1 + sq) * openShrink,
-        (1 - sq * 0.6) * openShrink,
+        (1 - sq * 0.6) * openShrink * swellScale,
+        (1 + sq) * openShrink * swellScale,
+        (1 - sq * 0.6) * openShrink * swellScale,
       );
       this.chestSunburst.position.z = this.chestOpened ? -1.35 : -0.75;
 
@@ -1224,25 +1346,62 @@ export class PlazaStage {
       );
       this.captainShadow.scale.setScalar(Math.max(0.45, 1 - this.jumpY * 0.38));
 
-      this.captainRig.turnGroup.rotation.y = this.heroYaw + Math.sin(time * 1.1) * 0.04;
+      const em = this.emoteTimer > 0 ? this.activePreviewEmote : null;
+      const yawExtra =
+        em === 'taunt'
+          ? Math.PI + Math.sin(time * 22) * 0.35
+          : em === 'dizzy'
+            ? Math.sin(time * 9) * 0.42
+            : 0;
+      this.captainRig.turnGroup.rotation.y = this.heroYaw + Math.sin(time * 1.1) * 0.04 + yawExtra;
+      this.captainRig.turnGroup.rotation.z =
+        em === 'sweat'
+          ? Math.sin(time * 42) * 0.1
+          : em === 'dizzy'
+            ? Math.cos(time * 11) * 0.18
+            : 0;
       const B = this.captainRig.bones;
       if (B.head) {
-        B.head.rotation.set(Math.sin(time * 1.8) * 0.05, Math.cos(time * 1.2) * 0.08, 0);
+        if (em === 'question') {
+          B.head.rotation.set(0.06, 0.18, 0.44);
+        } else if (em === 'laugh') {
+          B.head.rotation.set(-0.26 + Math.sin(time * 20) * 0.14, 0, 0);
+        } else if (em === 'sweat') {
+          B.head.rotation.set(0.18, Math.sin(time * 36) * 0.16, 0);
+        } else {
+          B.head.rotation.set(Math.sin(time * 1.8) * 0.05, Math.cos(time * 1.2) * 0.08, 0);
+        }
       }
       if (B.neck) {
         B.neck.rotation.set(Math.sin(time * 2.1) * 0.06, 0, 0);
       }
       if (B.wings) {
-        if (this.emoteTimer > 0) {
-          B.wings.scale.set(1.32, 1.1, 1);
-          B.wings.rotation.x = Math.sin(time * 34) * 0.48;
+        if (em === 'laugh' || em === 'bye') {
+          B.wings.scale.set(1.34, 1.12, 1);
+          B.wings.rotation.x = Math.sin(time * 34) * 0.55;
+        } else if (em === 'sweat') {
+          B.wings.scale.set(1.18, 1.28, 1);
+          B.wings.rotation.x = -0.95 + Math.sin(time * 38) * 0.15;
+        } else if (em === 'salute') {
+          B.wings.scale.set(1.15, 1.15, 1);
+          B.wings.rotation.x = -0.78;
+        } else if (em === 'taunt') {
+          B.wings.scale.set(1.25, 1.05, 1);
+          B.wings.rotation.x = Math.sin(time * 24) * 0.35;
         } else {
           B.wings.scale.set(1, 1, 1);
           B.wings.rotation.x = Math.sin(time * 2.8) * 0.06;
         }
       }
       if (B.jaw) {
-        B.jaw.rotation.x = this.emoteTimer > 0 ? 0.42 + Math.abs(Math.sin(time * 20)) * 0.25 : 0;
+        B.jaw.rotation.x =
+          em === 'yawn'
+            ? 0.72
+            : em === 'laugh' || em === 'sweat'
+              ? 0.42 + Math.abs(Math.sin(time * 22)) * 0.25
+              : em
+                ? 0.22
+                : 0;
       }
     }
 

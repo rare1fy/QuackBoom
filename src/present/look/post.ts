@@ -16,7 +16,7 @@ const FS = (pixel: boolean) => `
 precision highp float;
 ${pixel ? '#define PIXEL' : ''}
 uniform sampler2D tColor; uniform sampler2D tDepth; uniform sampler2D tBloom; uniform vec2 uRes; uniform float uNear, uFar, uBloomCap;
-uniform vec3 uFog; uniform float uBands; uniform float uInk, uInkT, uExposure, uSat, uVig, uFlash, uSplit, uTime, uDesat, uCurve; uniform vec3 uFlashCol, uLift, uGain, uInkCol;
+uniform vec3 uFog; uniform float uBands; uniform float uInk, uInkT, uExposure, uSat, uVig, uFlash, uSplit, uTime, uDesat, uCurve; uniform vec3 uFlashCol, uLift, uGain, uInkCol, uShTint, uHiTint;
 varying vec2 vUv;
 ${UI_SCENE_GLSL}
 float lin(float d){ float z = d * 2.0 - 1.0; return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear)); }
@@ -111,13 +111,13 @@ void main(){
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(l), col, uSat * (1.0 - uDesat));
   col = aces(col);
-  // 冷清蓝暗部 + 暖奶油高光卡通色调分离
+  // 按画风预设动态注入暗部/高光色温分离
   {
     float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
     float shW = 1.0 - smoothstep(0.0, 0.34, lum);
     float hiW = smoothstep(0.54, 1.0, lum);
     float midW = max(0.0, 1.0 - shW - hiW);
-    col *= shW * vec3(0.93, 0.955, 1.01) + midW * vec3(1.0, 0.992, 0.985) + hiW * vec3(1.0, 0.975, 0.935);
+    col *= shW * uShTint + midW * vec3(1.0, 0.996, 0.992) + hiW * uHiTint;
   }
   col = col * uGain + uLift * (1.0 - col);
   col = mix(col, col * col * (3.0 - 2.0 * col), uCurve);
@@ -142,17 +142,19 @@ const BLIT_FS = `precision highp float; uniform sampler2D tLo; uniform vec2 uLoR
 void main(){ vec2 p = floor((gl_FragCoord.xy - uOff) / uK); gl_FragColor = texture2D(tLo, (clamp(p, vec2(0.0), uLoRes - 1.0) + 0.5) / uLoRes); }`;
 
 export const GRADE = {
-  ink: 0.85, exposure: 1.05, sat: 1.12, vig: 0.55, desat: 0, curve: 0,
-  lift: new THREE.Color(0.02, 0.015, 0.05), gain: new THREE.Color(1.0, 0.98, 1.02), inkCol: new THREE.Color(0.05, 0.03, 0.08),
+  ink: 0.0, exposure: 1.03, sat: 1.03, vig: 0.06, desat: 0, curve: 0.05,
+  lift: new THREE.Color(0, 0, 0), gain: new THREE.Color(1.01, 1.005, 0.99), inkCol: new THREE.Color(0.05, 0.03, 0.08),
+  shTint: new THREE.Color(0.96, 0.985, 1.03), hiTint: new THREE.Color(1.02, 1.0, 0.955),
   flash: 0, flashCol: new THREE.Color(1, 1, 1), split: 0,
-  bloomStrength: 0.85, bloomRadius: 0.55, bloomThreshold: 1.05,   // 2026-11-13: only real glows bloom, not white cloth
+  bloomStrength: 0.18, bloomRadius: 0.42, bloomThreshold: 1.30,
 };
 
 const uniforms = () => ({
   ...uiSceneUniforms(),
   tColor: { value: null as THREE.Texture | null }, tDepth: { value: null as THREE.Texture | null }, tBloom: { value: null as THREE.Texture | null }, uBloomCap: { value: 0.7 }, uBands: { value: 6 }, uRes: { value: new THREE.Vector2(4, 4) }, uNear: { value: 0.1 }, uFar: { value: 400 },
-  uInk: { value: 1 }, uInkT: { value: 0.05 }, uFog: { value: new THREE.Vector3() }, uExposure: { value: 1 }, uSat: { value: 1 }, uVig: { value: 0.5 }, uFlash: { value: 0 }, uSplit: { value: 0 }, uTime: { value: 0 }, uDesat: { value: 0 }, uCurve: { value: 0 },
+  uInk: { value: 0 }, uInkT: { value: 0.05 }, uFog: { value: new THREE.Vector3() }, uExposure: { value: 1 }, uSat: { value: 1 }, uVig: { value: 0.5 }, uFlash: { value: 0 }, uSplit: { value: 0 }, uTime: { value: 0 }, uDesat: { value: 0 }, uCurve: { value: 0 },
   uFlashCol: { value: new THREE.Color() }, uLift: { value: new THREE.Color() }, uGain: { value: new THREE.Color(1, 1, 1) }, uInkCol: { value: new THREE.Color() },
+  uShTint: { value: new THREE.Color(0.96, 0.985, 1.03) }, uHiTint: { value: new THREE.Color(1.02, 1.0, 0.955) },
 });
 
 /** the art rows at pixel size 1 on a high-density screen (2× ≈ 450 rows, 3× ≈ 300): a 1080p desktop window's look */
@@ -233,6 +235,7 @@ export class Post {
     u.uExposure.value = GRADE.exposure * (pix ? (this.pixel >= 2 ? PX.exposure : PX.exposure1) : 1); u.uSat.value = GRADE.sat * (pix ? PX.sat : 1); u.uVig.value = GRADE.vig * (pix ? PX.vig : 1); u.uCurve.value = pix ? PX.curve : GRADE.curve;
     u.uFlash.value = GRADE.flash; u.uSplit.value = GRADE.split; u.uTime.value = time % 100; u.uDesat.value = GRADE.desat;
     (u.uFlashCol.value as THREE.Color).copy(GRADE.flashCol); (u.uLift.value as THREE.Color).copy(GRADE.lift); (u.uGain.value as THREE.Color).copy(GRADE.gain); (u.uInkCol.value as THREE.Color).copy(GRADE.inkCol);
+    (u.uShTint.value as THREE.Color).copy(GRADE.shTint); (u.uHiTint.value as THREE.Color).copy(GRADE.hiTint);
     this.quad.material = m;
     if (!pix) { r.setRenderTarget(null); r.render(this.qs, this.cam); }
     else {

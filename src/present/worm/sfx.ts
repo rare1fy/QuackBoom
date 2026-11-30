@@ -1,6 +1,7 @@
 // 层叠音效与鸭嘎鹅叫合成器：组合 audio.ts 内嵌样本与 WebAudio 程序化共振峰合成，
 // 涵盖无衰减大厅领奖/升阶开箱/老虎机转轮、肥鸭嘎嘎（Quack）与大鹅哈气高亢鹅叫（Honk）、蓄力爬升、爆炸冲击与 BGM 联动。
 import { audio, type ArcadeBgmTheme } from '../../audio/audio';
+import type { EmoteId } from '../../core/worm/cosmetics';
 import type { BirdKind, WeaponId } from '../../core/worm/data';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -564,6 +565,49 @@ export class WormSfx {
     const urgent = clamp((6 - secLeft) / 5, 0, 1);
     audio.any('ui_tap_s1_', { gain: 0.35 + urgent * 0.2, rate: 1.45 + urgent * 0.25, jitter: 0.01, pri: 2 });
     audio.tone(860 + urgent * 280, 0.045, { gain: 0.11 + urgent * 0.06, type: 'sine' });
+  }
+
+  /** 表情气泡魔性鸭鹅配音（零外部文件，按表情性格调谐） */
+  emote(emoteId: EmoteId): void {
+    if (!this.unlocked) return;
+    if (emoteId === 'laugh') {
+      audio.tone(540, 0.08, { to: 720, gain: 0.16, type: 'sawtooth' });
+      audio.tone(620, 0.08, { to: 810, gain: 0.15, type: 'sawtooth', delay: 0.09 });
+      audio.tone(580, 0.11, { to: 880, gain: 0.16, type: 'sawtooth', delay: 0.18 });
+    } else if (emoteId === 'taunt') {
+      audio.tone(480, 0.09, { to: 680, gain: 0.15, type: 'triangle' });
+      audio.tone(660, 0.09, { to: 420, gain: 0.15, type: 'triangle', delay: 0.1 });
+      audio.tone(520, 0.12, { to: 740, gain: 0.16, type: 'triangle', delay: 0.2 });
+    } else if (emoteId === 'question') {
+      audio.tone(320, 0.2, { to: 620, gain: 0.16, type: 'sine' });
+    } else if (emoteId === 'yawn') {
+      audio.tone(460, 0.32, { to: 210, gain: 0.14, type: 'triangle' });
+    } else if (emoteId === 'sweat') {
+      audio.tone(720, 0.07, { to: 960, gain: 0.15, type: 'sawtooth' });
+      audio.tone(680, 0.09, { to: 920, gain: 0.14, type: 'sawtooth', delay: 0.08 });
+    } else if (emoteId === 'bye') {
+      audio.tone(523, 0.1, { to: 659, gain: 0.15, type: 'triangle' });
+      audio.tone(659, 0.14, { to: 880, gain: 0.16, type: 'triangle', delay: 0.1 });
+    } else if (emoteId === 'salute') {
+      audio.tone(440, 0.08, { gain: 0.14, type: 'triangle' });
+      audio.tone(660, 0.14, { gain: 0.16, type: 'triangle', delay: 0.08 });
+    } else {
+      audio.tone(520, 0.18, { to: 260, gain: 0.14, type: 'sine' });
+      audio.tone(360, 0.18, { to: 180, gain: 0.13, type: 'sine', delay: 0.14 });
+    }
+  }
+
+  /** Supercell 4 击星徽箱升调充能 & 升阶爆闪和弦 */
+  starrTap(tapNum: number, upgraded: boolean): void {
+    if (!this.unlocked) return;
+    const scale = [392, 440, 523.25, 659.25, 783.99];
+    const base = scale[Math.max(0, Math.min(scale.length - 1, tapNum))];
+    audio.any('ui_tap_s1_', { gain: 0.58, rate: 1.0 + tapNum * 0.12, pri: 3 });
+    audio.tone(base, 0.14, { to: base * (upgraded ? 1.5 : 1.15), gain: 0.2, type: 'triangle' });
+    if (upgraded) {
+      audio.tone(base * 1.25, 0.18, { gain: 0.18, type: 'triangle', delay: 0.06 });
+      audio.tone(base * 1.5, 0.24, { gain: 0.22, type: 'sine', delay: 0.12 });
+    }
   }
 
   finish(won: boolean, draw: boolean): void {

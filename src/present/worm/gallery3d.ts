@@ -7,8 +7,12 @@ import { scene, V3 } from '../engine/world';
 import {
   ACTOR_ROUND,
   cycleActorRoundMode,
+  cycleRenderLook,
   getActorRoundLabel,
+  getRenderLookPreset,
   getSharedPbrMat,
+  RENDER_LOOK,
+  type RenderLookPreset,
 } from '../look/pbr';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
@@ -215,13 +219,19 @@ export class WormGallery {
   readonly worldRoot = new THREE.Group();
   private items: Array<{ spec: LineupEntry; rig: WormRig; holder: THREE.Group }> = [];
   private stageMeshes: THREE.Object3D[] = [];
+  private studioHemi!: THREE.HemisphereLight;
+  private studioKey!: THREE.DirectionalLight;
+  private studioRim!: THREE.DirectionalLight;
+  private backdropMat!: THREE.MeshStandardMaterial;
 
   private qHeader: BrawlQuad;
   private qBack: BrawlQuad;
+  private qLook: BrawlQuad;
   private qRound: BrawlQuad;
   private qView: BrawlQuad;
   private qNameTags: BrawlQuad[] = [];
   private backSp = new Spring(300, 18);
+  private lookSp = new Spring(300, 18);
   private roundSp = new Spring(300, 18);
   private viewSp = new Spring(300, 18);
 
@@ -244,6 +254,7 @@ export class WormGallery {
     this.buildWorldStage();
     this.qHeader = new BrawlQuad(L.text.scene, 24);
     this.qBack = new BrawlQuad(L.text.scene, 25);
+    this.qLook = new BrawlQuad(L.text.scene, 25);
     this.qRound = new BrawlQuad(L.text.scene, 25);
     this.qView = new BrawlQuad(L.text.scene, 25);
     this.qNameTags = LINEUP_SPECS.map(() => new BrawlQuad(L.text.scene, 23));
@@ -251,36 +262,57 @@ export class WormGallery {
     this.layout(this.W, this.H);
   }
 
+  applyRenderLook(preset: RenderLookPreset): void {
+    const g = preset.gallery;
+    if (this.studioHemi) {
+      this.studioHemi.color.setHex(g.hemiSky);
+      this.studioHemi.groundColor.setHex(g.hemiGround);
+      this.studioHemi.intensity = g.hemiInt;
+    }
+    if (this.studioKey) {
+      this.studioKey.color.setHex(g.keyCol);
+      this.studioKey.intensity = g.keyInt;
+    }
+    if (this.studioRim) {
+      this.studioRim.color.setHex(g.rimCol);
+      this.studioRim.intensity = g.rimInt;
+    }
+    if (this.backdropMat) {
+      this.backdropMat.color.setHex(g.backdrop);
+    }
+  }
+
   private buildWorldStage(): void {
     // 专属摄影棚三点软光 + 真实柔和投影（挂于 worldRoot，仅图鉴开启时激活，0 战场开销！）
-    const studioHemi = new THREE.HemisphereLight(0xb6dcf8, 0xb06c46, 0.85);
-    const studioKey = new THREE.DirectionalLight(0xffe9cf, 2.05);
-    studioKey.position.set(-2.8, 41.2, 4.8);
-    studioKey.target.position.set(0, 35.6, 0);
-    studioKey.castShadow = true;
-    studioKey.shadow.mapSize.set(1024, 1024);
-    studioKey.shadow.camera.near = 0.5;
-    studioKey.shadow.camera.far = 14;
-    studioKey.shadow.camera.left = -3.8;
-    studioKey.shadow.camera.right = 3.8;
-    studioKey.shadow.camera.top = 3.0;
-    studioKey.shadow.camera.bottom = -3.0;
-    studioKey.shadow.bias = -0.0005;
-    studioKey.shadow.normalBias = 0.018;
-    studioKey.shadow.radius = 3.0;
+    const gp = getRenderLookPreset().gallery;
+    this.studioHemi = new THREE.HemisphereLight(gp.hemiSky, gp.hemiGround, gp.hemiInt);
+    this.studioKey = new THREE.DirectionalLight(gp.keyCol, gp.keyInt);
+    this.studioKey.position.set(-2.8, 41.2, 4.8);
+    this.studioKey.target.position.set(0, 35.6, 0);
+    this.studioKey.castShadow = true;
+    this.studioKey.shadow.mapSize.set(1024, 1024);
+    this.studioKey.shadow.camera.near = 0.5;
+    this.studioKey.shadow.camera.far = 14;
+    this.studioKey.shadow.camera.left = -3.8;
+    this.studioKey.shadow.camera.right = 3.8;
+    this.studioKey.shadow.camera.top = 3.0;
+    this.studioKey.shadow.camera.bottom = -3.0;
+    this.studioKey.shadow.bias = -0.0005;
+    this.studioKey.shadow.normalBias = 0.018;
+    this.studioKey.shadow.radius = 3.0;
 
-    const studioRim = new THREE.DirectionalLight(0xcbe8ff, 0.62);
-    studioRim.position.set(3.6, 38.6, -2.4);
-    studioRim.target.position.set(0, 35.6, 0);
-    this.worldRoot.add(studioHemi, studioKey, studioKey.target, studioRim, studioRim.target);
+    this.studioRim = new THREE.DirectionalLight(gp.rimCol, gp.rimInt);
+    this.studioRim.position.set(3.6, 38.6, -2.4);
+    this.studioRim.target.position.set(0, 35.6, 0);
+    this.worldRoot.add(this.studioHemi, this.studioKey, this.studioKey.target, this.studioRim, this.studioRim.target);
 
     // 真实 PBR 展台材质：拉丝哑金转台 + 哑光胡桃木/暖松木层板 + 沉稳暖灰蓝摄影棚背板（凸显软陶质感与柔和接触影）
     const brassMat = new THREE.MeshStandardMaterial({ color: 0xe6ba4c, roughness: 0.40, metalness: 0.84 });
     const darkWalnutMat = new THREE.MeshStandardMaterial({ color: 0x563523, roughness: 0.72, metalness: 0.04 });
     const warmPineMat = new THREE.MeshStandardMaterial({ color: 0xcfa06e, roughness: 0.68, metalness: 0.02 });
-    const backdropMat = new THREE.MeshStandardMaterial({ color: 0x2a4f86, roughness: 0.90, metalness: 0.0 });
+    this.backdropMat = new THREE.MeshStandardMaterial({ color: gp.backdrop, roughness: 0.90, metalness: 0.0 });
 
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(7.2, 4.1, 0.18), backdropMat);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(7.2, 4.1, 0.18), this.backdropMat);
     backWall.position.set(0, 35.92, -0.78);
     backWall.receiveShadow = true;
     this.worldRoot.add(backWall);
@@ -387,6 +419,7 @@ export class WormGallery {
     this.worldRoot.visible = false;
     this.qHeader.hide();
     this.qBack.hide();
+    this.qLook.hide();
     this.qRound.hide();
     this.qView.hide();
     this.hideAllText();
@@ -415,6 +448,7 @@ export class WormGallery {
   hideAllText(): void {
     this.qHeader?.hide();
     this.qBack?.hide();
+    this.qLook?.hide();
     this.qRound?.hide();
     this.qView?.hide();
     for (const q of this.qNameTags) q.hide();
@@ -452,6 +486,11 @@ export class WormGallery {
       if (this.qBack.hit(x, y, 6)) {
         this.backSp.kick(14);
         this.onClose();
+        return true;
+      }
+      if (this.qLook.hit(x, y, 6)) {
+        this.lookSp.kick(14);
+        cycleRenderLook();
         return true;
       }
       if (this.qRound.hit(x, y, 6)) {
@@ -571,11 +610,11 @@ export class WormGallery {
     const bPress = this.backSp.step(0, dt);
     this.qBack.update(
       L,
-      Math.round(this.W * 0.24),
+      Math.round(this.W * 0.14),
       botY,
-      Math.round(188 * k),
+      Math.round(176 * k),
       Math.round(58 * k),
-      'galBackv4',
+      'galBackv5',
       (ctx, w, h) => {
         drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
           topCol: BS_YELLOW_TOP,
@@ -585,22 +624,48 @@ export class WormGallery {
           borderW: 3.4 * k,
           radius: 9 * k,
         });
-        drawVectorChevron(ctx, 32 * k, h * 0.45, 18 * k, 'left', '#ffffff');
-        drawBrawlText(ctx, '返回大厅', w * 0.56, h * 0.45, { size: Math.round(20 * k) });
+        drawVectorChevron(ctx, 30 * k, h * 0.45, 17 * k, 'left', '#ffffff');
+        drawBrawlText(ctx, '返回大厅', w * 0.56, h * 0.45, { size: Math.round(19 * k) });
       },
       { scale: 1 - bPress * 0.05 },
     );
 
+    const lPress = this.lookSp.step(0, dt);
+    const lPreset = RENDER_LOOK.preset;
+    const [lTop, lBot, lLip] = lPreset.pillColors;
+    const lLabel = `画风：${lPreset.label}`;
+    this.qLook.update(
+      L,
+      Math.round(this.W * 0.37),
+      botY,
+      Math.round(256 * k),
+      Math.round(58 * k),
+      `galLook|${lPreset.id}`,
+      (ctx, w, h) => {
+        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
+          topCol: lTop,
+          botCol: lBot,
+          lipCol: lLip,
+          lipH: 5 * k,
+          borderW: 3.4 * k,
+          radius: 9 * k,
+        });
+        drawBrawlText(ctx, lLabel, w * 0.46, h * 0.45, { size: Math.round(18 * k) });
+        drawVectorChevron(ctx, w - 24 * k, h * 0.45, 15 * k, 'right', '#ffe94a');
+      },
+      { scale: 1 - lPress * 0.05 },
+    );
+
     const rPress = this.roundSp.step(0, dt);
     const rMode = ACTOR_ROUND.mode;
-    const rLabel = `模型质感：${getActorRoundLabel(rMode)}`;
+    const rLabel = `质感：${getActorRoundLabel(rMode)}`;
     this.qRound.update(
       L,
-      Math.round(this.W * 0.50),
+      Math.round(this.W * 0.62),
       botY,
-      Math.round(268 * k),
+      Math.round(236 * k),
       Math.round(58 * k),
-      `galRound|${rMode}`,
+      `galRoundv5|${rMode}`,
       (ctx, w, h) => {
         drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
           topCol: rMode === 'bevel' ? BS_GREEN_TOP : rMode === 'plush' ? BS_PURPLE_TOP : BS_SKY_TOP,
@@ -610,8 +675,8 @@ export class WormGallery {
           borderW: 3.4 * k,
           radius: 9 * k,
         });
-        drawBrawlText(ctx, rLabel, w * 0.47, h * 0.45, { size: Math.round(18 * k) });
-        drawVectorChevron(ctx, w - 24 * k, h * 0.45, 16 * k, 'right', '#ffe94a');
+        drawBrawlText(ctx, rLabel, w * 0.46, h * 0.45, { size: Math.round(18 * k) });
+        drawVectorChevron(ctx, w - 24 * k, h * 0.45, 15 * k, 'right', '#ffe94a');
       },
       { scale: 1 - rPress * 0.05 },
     );
@@ -619,11 +684,11 @@ export class WormGallery {
     const vPress = this.viewSp.step(0, dt);
     this.qView.update(
       L,
-      Math.round(this.W * 0.76),
+      Math.round(this.W * 0.85),
       botY,
-      Math.round(272 * k),
+      Math.round(248 * k),
       Math.round(58 * k),
-      `galViewv4|${preset.name}`,
+      `galViewv5|${preset.name}`,
       (ctx, w, h) => {
         drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
           topCol: BS_SKY_TOP,
@@ -633,8 +698,8 @@ export class WormGallery {
           borderW: 3.4 * k,
           radius: 9 * k,
         });
-        drawBrawlText(ctx, preset.name, w * 0.47, h * 0.45, { size: Math.round(18 * k) });
-        drawVectorChevron(ctx, w - 26 * k, h * 0.45, 16 * k, 'right', '#ffffff');
+        drawBrawlText(ctx, preset.name, w * 0.46, h * 0.45, { size: Math.round(17 * k) });
+        drawVectorChevron(ctx, w - 24 * k, h * 0.45, 15 * k, 'right', '#ffffff');
       },
       { scale: 1 - vPress * 0.05 },
     );
@@ -645,6 +710,7 @@ export class WormGallery {
     for (const it of this.items) it.rig.dispose();
     this.qHeader.dispose();
     this.qBack.dispose();
+    this.qLook.dispose();
     this.qRound.dispose();
     this.qView.dispose();
     for (const q of this.qNameTags) q.dispose();

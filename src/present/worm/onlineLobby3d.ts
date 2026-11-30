@@ -7,6 +7,7 @@ import {
   HERO_SPECS,
   buildFairSquadDeployList,
   buildSquadDeployList,
+  isFriendBrawlUnlocked,
   type HeroId,
   type SaveData,
 } from '../../core/worm/campaign';
@@ -64,6 +65,7 @@ export interface OnlineLobbyCallbacks {
   onTapSfx?: (pitch?: number) => void;
   onCycleCaptain?: (dir: -1 | 1) => void;
   onRollNewNick?: () => void;
+  onUnlockFriendBrawlAd?: (targetRule: OnlineRoomRule) => void;
 }
 
 const KEYPAD_KEYS = [
@@ -288,8 +290,13 @@ export class OnlineLobbyView {
         if (rh.lx >= 332 && rh.lx < 638) {
           if (isHost) {
             const idx = (RULE_CYCLE.indexOf(room.config.rule) + 1) % RULE_CYCLE.length;
+            const nextRule = RULE_CYCLE[idx];
             this.cb.onTapSfx?.(1.22);
-            this.net.updateRoom({ config: { rule: RULE_CYCLE[idx] } });
+            if (nextRule !== 'classic' && !isFriendBrawlUnlocked(save)) {
+              this.cb.onUnlockFriendBrawlAd?.(nextRule);
+            } else {
+              this.net.updateRoom({ config: { rule: nextRule } });
+            }
           } else {
             this.showToast('仅房主可切换对战玩法', 1.8);
           }
@@ -297,17 +304,11 @@ export class OnlineLobbyView {
         }
         if (rh.lx >= 648 && rh.lx < 952) {
           if (isHost) {
-            // 点击左半切公平开关，右半切回合秒数
-            if (rh.lx < 824) {
-              this.cb.onTapSfx?.(1.2);
-              this.net.updateRoom({ config: { fair: !room.config.fair } });
-            } else {
-              const tIdx = (TURN_CYCLE.indexOf(room.config.turnSec) + 1) % TURN_CYCLE.length;
-              this.cb.onTapSfx?.(1.2);
-              this.net.updateRoom({ config: { turnSec: TURN_CYCLE[tIdx] } });
-            }
+            const tIdx = (TURN_CYCLE.indexOf(room.config.turnSec) + 1) % TURN_CYCLE.length;
+            this.cb.onTapSfx?.(1.2);
+            this.net.updateRoom({ config: { fair: true, turnSec: TURN_CYCLE[tIdx] } });
           } else {
-            this.showToast('仅房主可修改公平与时长设置', 1.8);
+            this.showToast('仅房主可修改回合时长', 1.8);
           }
           return true;
         }
@@ -947,6 +948,7 @@ export class OnlineLobbyView {
     const s1 = room.seats[1];
     const canLaunch = !!s0 && !!s1 && (s1.ready || s1.isBot);
 
+    const brawlUnlocked = isFriendBrawlUnlocked(save);
     const stateSig = JSON.stringify({
       c: room.code,
       h: room.hostId,
@@ -956,6 +958,7 @@ export class OnlineLobbyView {
       s0,
       s1,
       cap: save.captainId,
+      bu: brawlUnlocked,
     });
 
     this.qRoomHall.place(
@@ -1121,7 +1124,7 @@ export class OnlineLobbyView {
           658,
           296,
           110,
-          '核心模式',
+          isHost && !brawlUnlocked ? '核心模式 · 广告解锁乱斗' : '核心模式',
           ruleLabel(room.config.rule),
           BS_PURPLE_TOP,
           BS_PURPLE_BOT,
@@ -1134,8 +1137,8 @@ export class OnlineLobbyView {
           658,
           302,
           110,
-          '竞技数值 / 回合',
-          `${room.config.fair ? '公平Lv.5' : '带入养成'} · ${room.config.turnSec}秒`,
+          '公平竞技 / 单回合',
+          `100%公平 · ${room.config.turnSec}秒`,
           BS_BLUE_TOP,
           BS_BLUE_BOT,
           BS_BLUE_LIP,
@@ -1325,7 +1328,7 @@ export class OnlineLobbyView {
     });
     drawBrawlText(
       ctx,
-      `${HERO_SPECS[capId].name} · ${fair ? 'Lv.5★★' : '养成'}`,
+      `${HERO_SPECS[capId].name} · 公平全一致`,
       x + 152,
       y + 384,
       {

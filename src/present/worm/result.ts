@@ -30,6 +30,7 @@ import {
   BS_YELLOW_TOP,
   BrawlQuad,
   UiFlyOverlay,
+  drawBrawlEmoteIcon,
   drawBrawlFx,
   drawBrawlIcon,
   drawBrawlText,
@@ -51,6 +52,14 @@ export interface ResultRewardView {
   myTeam?: 0 | 1;
   isOnline?: boolean;
   rematchVoted?: boolean;
+  /** worm-22 公平 IAA 结算按钮（PVP 败局保杯/保连胜、PVP 胜局双倍、PVE 败局复活续战） */
+  iaaAction?: {
+    kind: 'pvp_shield' | 'pvp_double' | 'pve_revive';
+    label: string;
+    subLabel: string;
+    used?: boolean;
+  } | null;
+  dailyChestAwarded?: boolean;
 }
 
 function resolveFriendlyHeroId(mvp: Worm | null): HeroId {
@@ -68,6 +77,7 @@ export class WormResult {
   private qBoard: BrawlQuad;
   private qLobbyBtn: BrawlQuad;
   private qPrimaryBtn: BrawlQuad;
+  private qIaaBtn: BrawlQuad;
   private flyFx: UiFlyOverlay;
   private flyTriggered = false;
   private lastAge = 0;
@@ -78,6 +88,7 @@ export class WormResult {
     this.qBoard = new BrawlQuad(host, 34);
     this.qLobbyBtn = new BrawlQuad(host, 36);
     this.qPrimaryBtn = new BrawlQuad(host, 36);
+    this.qIaaBtn = new BrawlQuad(host, 37);
     this.flyFx = new UiFlyOverlay(L);
   }
 
@@ -89,10 +100,12 @@ export class WormResult {
     this.qBoard.hide();
     this.qLobbyBtn.hide();
     this.qPrimaryBtn.hide();
+    this.qIaaBtn.hide();
   }
 
-  hitAction(x: number, y: number): 'primary' | 'lobby' | null {
+  hitAction(x: number, y: number): 'primary' | 'lobby' | 'iaa' | null {
     if (!this.visible || !this.buttonsReady) return null;
+    if (this.qIaaBtn.mesh.visible && this.qIaaBtn.hit(x, y, 6)) return 'iaa';
     if (this.qPrimaryBtn.hit(x, y, 6)) return 'primary';
     if (this.qLobbyBtn.hit(x, y, 6)) return 'lobby';
     return null;
@@ -334,12 +347,12 @@ export class WormResult {
         drawBrawlText(
           ctx,
           won
-            ? reward?.firstClear
-              ? '首次通关大奖已入库 · 解锁下一关!'
-              : `全场最佳: ${mvp?.name ?? '雪球队长'} · 第 ${sim.round} 轮制胜!`
-            : isOnline
-              ? '战术复盘：善用顺逆风修正与上次力度刻度，一炮轰穿掩体送敌落海!'
-              : '变强指引：点左下【去升级英雄】提升火力血量，或瞄准油桶一炮送海!',
+            ? reward?.dailyChestAwarded
+              ? '今日胜场达标! 额外获赠【星徽宝箱 ×1】已入库!'
+              : reward?.firstClear
+                ? '首次通关大奖已入库 · 解锁下一关!'
+                : `全场最佳: ${mvp?.name ?? '雪球队长'} · 第 ${sim.round} 轮制胜!`
+            : '战术复盘：善用顺逆风修正与上次力度刻度，一炮轰穿掩体送敌落海!',
           366,
           446,
           {
@@ -423,31 +436,78 @@ export class WormResult {
     this.buttonsReady = age > 0.36;
     if (this.buttonsReady) {
       const bPop = 1 - Math.pow(Math.max(0, 1 - Math.min(1, (age - 0.36) / 0.22)), 3);
-      const lobbyTxt = isOnline ? '返回联机厅' : won ? '返回大厅' : '去升级英雄';
+      const lobbyTxt = isOnline ? '返回联机厅' : '返回大厅';
+      const iaa = reward?.iaaAction ?? null;
 
+      // 若本局存在公平 IAA 按钮（PVP 败局保杯 / 胜局双倍 / PVE 败局复活），置于主操作行上方居中醒目展示
+      if (iaa) {
+        const used = !!iaa.used;
+        this.qIaaBtn.place(
+          L,
+          vp,
+          446,
+          684,
+          644,
+          104,
+          0.5,
+          0.5,
+          `resIaaV22|${iaa.kind}|${iaa.label}|${iaa.subLabel}|${used}`,
+          ctx => {
+            drawSkewPanel(ctx, 12, 8, 620, 82, {
+              skew: -0.14,
+              topCol: used ? '#3e4e6e' : iaa.kind === 'pvp_double' ? BS_ORANGE_TOP : BS_GREEN_TOP,
+              botCol: used ? '#24304a' : iaa.kind === 'pvp_double' ? BS_ORANGE_BOT : BS_GREEN_BOT,
+              lipCol: used ? '#121a2b' : iaa.kind === 'pvp_double' ? BS_ORANGE_LIP : BS_GREEN_LIP,
+              lipH: 9,
+              borderW: 5,
+              radius: 12,
+              bevel: 8,
+              glowCol: used ? undefined : '#ffe938',
+            });
+            drawBrawlEmoteIcon(ctx, 'ad_video', 68, 49, 60);
+            drawBrawlText(ctx, used ? `${iaa.label} (已完成!)` : iaa.label, 344, 37, {
+              size: 28,
+              color: '#ffffff',
+              strokeW: 7.5,
+              maxWidth: 480,
+            });
+            drawBrawlText(ctx, iaa.subLabel, 344, 69, {
+              size: 18,
+              color: '#fff3a8',
+              strokeW: 5,
+              maxWidth: 480,
+            });
+          },
+          { scale: Math.max(0.1, bPop) },
+        );
+      } else {
+        this.qIaaBtn.hide();
+      }
+
+      const btnY = iaa ? 798 : 712;
       this.qLobbyBtn.place(
         L,
         vp,
         342,
-        712,
+        btnY,
         408,
-        122,
+        118,
         0.5,
         0.5,
-        `resLobbyA1v6|${won}|${lobbyTxt}`,
+        `resLobbyA1v22|${won}|${lobbyTxt}|${btnY}`,
         ctx => {
-          drawSkewPanel(ctx, 12, 8, 384, 94, {
+          drawSkewPanel(ctx, 12, 8, 384, 92, {
             skew: -0.16,
-            topCol: isOnline || won ? BS_SKY_TOP : BS_GREEN_TOP,
-            botCol: isOnline || won ? BS_SKY_BOT : BS_GREEN_BOT,
-            lipCol: isOnline || won ? BS_SKY_LIP : BS_GREEN_LIP,
-            lipH: 11,
+            topCol: BS_SKY_TOP,
+            botCol: BS_SKY_BOT,
+            lipCol: BS_SKY_LIP,
+            lipH: 10,
             borderW: 5.2,
             radius: 12,
             bevel: 9,
           });
-          drawVectorChevron(ctx, 64, 55, 26, 'left', '#ffffff');
-          drawBrawlText(ctx, lobbyTxt, 216, 55, {
+          drawVectorChevron(ctx, 64, 54, 26, 'left', '#ffffff');
+          drawBrawlText(ctx, lobbyTxt, 216, 54, {
             size: 34,
             color: '#ffffff',
             strokeW: 8.5,
@@ -470,24 +530,24 @@ export class WormResult {
         L,
         vp,
         788,
-        712,
+        btnY,
         424,
-        122,
+        118,
         0.5,
         0.5,
-        `resPriA1v6|${primaryTxt}|${rematchVoted}`,
+        `resPriA1v22|${primaryTxt}|${rematchVoted}|${btnY}`,
         ctx => {
-          drawSkewPanel(ctx, 12, 8, 400, 94, {
+          drawSkewPanel(ctx, 12, 8, 400, 92, {
             skew: -0.16,
             topCol: rematchVoted ? BS_SKY_TOP : BS_YELLOW_TOP,
             botCol: rematchVoted ? BS_SKY_BOT : BS_YELLOW_BOT,
             lipCol: rematchVoted ? BS_SKY_LIP : BS_YELLOW_LIP,
-            lipH: 11,
+            lipH: 10,
             borderW: 5.2,
             radius: 12,
             bevel: 9,
           });
-          drawBrawlText(ctx, primaryTxt, 212, 55, {
+          drawBrawlText(ctx, primaryTxt, 212, 54, {
             size: rematchVoted ? 30 : 34,
             color: '#ffffff',
             strokeW: 8.5,
@@ -505,5 +565,6 @@ export class WormResult {
     this.qBoard.dispose();
     this.qLobbyBtn.dispose();
     this.qPrimaryBtn.dispose();
+    this.qIaaBtn.dispose();
   }
 }

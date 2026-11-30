@@ -1,6 +1,9 @@
-// Auto-generated from Codex CLI UI sheets (40 de-bled 180x180 icons + 640x300 3D Gaga Logo + A1 exact voxel avatars)
+// Auto-generated from Codex CLI UI sheets (40 de-bled 180x180 icons + 640x300 3D Gaga Logo + A1 exact voxel avatars + 12 worm-22 voxel emotes/tombstones/IAA icons)
 import type { HeroId } from '../../core/worm/campaign';
+import type { BrawlEmoteIconId } from '../../core/worm/cosmetics';
 import type { MutatorId } from '../../core/worm/data';
+
+export type { BrawlEmoteIconId };
 
 export type BrawlIconId =
   | 'trophy'
@@ -144,4 +147,26 @@ export const BRAWL_FX: Record<BrawlFxId, [number, number, number, number]> = {
 export const BRAWL_BACKDROPS: Record<BrawlBackdropId, [number, number, number, number]> = {
   hangar: [0, 0, 512, 384],
   sunburst: [512, 0, 512, 384],
+};
+
+const emCell = (idx: number): [number, number, number, number] => [
+  (idx % 4) * S,
+  Math.floor(idx / 4) * S,
+  S,
+  S,
+];
+
+export const BRAWL_EMOTES: Record<BrawlEmoteIconId, [number, number, number, number]> = {
+  em_laugh: emCell(0),
+  em_taunt: emCell(1),
+  em_question: emCell(2),
+  em_yawn: emCell(3),
+  em_sweat: emCell(4),
+  em_bye: emCell(5),
+  em_salute: emCell(6),
+  em_dizzy: emCell(7),
+  grave_fish: emCell(8),
+  grave_toilet: emCell(9),
+  ad_video: emCell(10),
+  starr_chest: emCell(11),
 };

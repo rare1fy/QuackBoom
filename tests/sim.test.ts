@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CAMPAIGN_STAGES,
   CHEST_COIN_COST,
-  CHEST_GEM_COST,
+  HERO_IDS,
   PASS_TIERS,
   PASS_TOKENS_PER_TIER,
   buildSquadDeployList,
@@ -16,6 +16,12 @@ import {
   rollSupplyChestPlan,
   upgradeCost,
 } from '../src/core/worm/campaign';
+import {
+  EMOTE_IDS,
+  GRAVE_IDS,
+  STARR_TIERS,
+  STARR_TIER_ORDER,
+} from '../src/core/worm/cosmetics';
 import {
   BIOME_IDS,
   CARD_COSTS,
@@ -667,7 +673,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       expect(s1.worms.filter((w) => w.team === 0)).toHaveLength(stage.duckCount);
       expect(s1.worms.filter((w) => w.team === 1)).toHaveLength(stage.geese.length);
       expect(s1.worms[0].bird).toBe('duck');
-      expect(s1.worms[0].maxHp).toBe(116);
+      expect(s1.worms[0].maxHp).toBe(110);
       expect(s1.worms.map((w) => ({ x: w.x, y: w.y, hp: w.hp }))).toEqual(
         s2.worms.map((w) => ({ x: w.x, y: w.y, hp: w.hp }))
       );
@@ -744,21 +750,20 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
   });
 
   it('商业经济闭环与战斗边缘规则回归校验（防刷币 / 真实15阶战令 / 回血不扣上限 / 敌鹅锁武器 / 避免攻击双乘 / 全程落点预测）', () => {
-    // 1. 三连点补给箱预掷与期望金币返还严格小于售价（杜绝无限刷币永动机）
-    expect(CHEST_COIN_COST).toBe(120);
-    expect(CHEST_GEM_COST).toBe(15);
+    // 1. Supercell 四连点星徽箱预掷（50/28/15/5/2%）与期望金币返还严格小于售价（杜绝无限刷币永动机）
+    expect(CHEST_COIN_COST).toBe(160);
     let sumCoins = 0;
     const TRIALS = 600;
     const dummySave = defaultSave();
     for (let i = 0; i < TRIALS; i++) {
       const plan = rollSupplyChestPlan();
-      expect(plan.tapTiers).toHaveLength(3);
-      expect(plan.tapTiers[2]).toBe(plan.finalTier);
+      expect(plan.steps).toHaveLength(4);
+      expect(plan.steps[3].tierAfter).toBe(plan.finalTier);
       const res = rollAndApplySupplyChest(dummySave, plan.finalTier);
       sumCoins += res.coinsAdded;
     }
     const avgCoins = sumCoins / TRIALS;
-    expect(avgCoins).toBeLessThan(CHEST_COIN_COST * 0.6);
+    expect(avgCoins).toBeLessThan(CHEST_COIN_COST * 0.85);
 
     // 2. 真实 15 阶战令轨道解锁：第 5 阶解锁史诗英雄【叛逆白霸】，第 10 阶解锁传奇统帅【潮汕狮王】
     expect(PASS_TIERS).toHaveLength(15);
@@ -856,10 +861,10 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     expect(actualEnd).not.toBeNull();
     expect(Math.hypot(predEnd.x - actualEnd!.x, predEnd.y - actualEnd!.y)).toBeLessThanOrEqual(0.3);
 
-    // 8. 普通蓝箱稀有度保护：绝不直接爆出史诗/传奇英雄
+    // 8. 稀有绿箱稀有度保护：绝不直接爆出史诗/传奇外观
     const rarSave = defaultSave();
     for (let k = 0; k < 120; k++) {
-      const cr = rollAndApplySupplyChest(rarSave, 'common');
+      const cr = rollAndApplySupplyChest(rarSave, 'rare');
       expect(cr.heroId).not.toBe('lion_king');
       expect(cr.heroId).not.toBe('white_boss');
     }
@@ -1077,5 +1082,71 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       expect(sawKnockout).toBe(true);
       expect(enemy.alive).toBe(false);
     }
+  });
+
+  it('worm-22 公平去数值外观 / Supercell 四击星徽箱 / PVE 紧急空投与复活回归校验', () => {
+    // 1) 全 6 名鸭鹅角色完全零数值差异（无论传入什么等级/营地等级均返回统一 100% 公平白值）
+    const baseStats = computeHeroStats('snowball', 1, 1, 1);
+    expect(baseStats.maxHp).toBe(110);
+    expect(baseStats.dmgMul).toBe(1);
+    expect(baseStats.blastMul).toBe(1);
+    expect(baseStats.knockMul).toBe(1);
+    expect(baseStats.knockResist).toBe(1);
+    expect(baseStats.bodyScale).toBe(1);
+    for (const hid of HERO_IDS) {
+      const stLo = computeHeroStats(hid, 1, 1, 1);
+      const stHi = computeHeroStats(hid, 9, 10, 10);
+      for (const st of [stLo, stHi]) {
+        expect(st.maxHp).toBe(baseStats.maxHp);
+        expect(st.dmgMul).toBe(baseStats.dmgMul);
+        expect(st.blastMul).toBe(baseStats.blastMul);
+        expect(st.knockMul).toBe(baseStats.knockMul);
+        expect(st.knockResist).toBe(baseStats.knockResist);
+        expect(st.bodyScale).toBe(baseStats.bodyScale);
+      }
+    }
+
+    // 2) Supercell 5 阶星徽箱概率之和必须严格等于 100%，且 4 击计划终阶与第 4 步一致
+    const totalPct = STARR_TIER_ORDER.reduce((acc, k) => acc + STARR_TIERS[k].probPct, 0);
+    expect(totalPct).toBe(100);
+    expect(EMOTE_IDS).toHaveLength(8);
+    expect(GRAVE_IDS).toHaveLength(4);
+    const legPlan = rollSupplyChestPlan('legendary', 42);
+    expect(legPlan.finalTier).toBe('legendary');
+    expect(legPlan.steps).toHaveLength(4);
+    expect(legPlan.steps.every((s) => s.upgraded)).toBe(true);
+    expect(legPlan.steps[3].tierAfter).toBe('legendary');
+
+    // 3) PVE 紧急空投（加医疗箱 + 重武器弹药箱）与 败局续战复活（满血安全落点 + 保留敌血）
+    const st1 = getStageSpec(1);
+    const pveSim = new Sim(st1.seed, 'ai', { stage: st1, teamGraves: ['gold_toilet', 'classic'] });
+    const cratesBefore = pveSim.crates.length;
+    expect(pveSim.spawnEmergencyAirdrop(0)).toBe(true);
+    expect(pveSim.crates.length).toBe(cratesBefore + 2);
+    expect(pveSim.crates.some((c) => c.kind === 'heal')).toBe(true);
+
+    // 联机模式严格禁用 PVE 空投与复活（零 P2W 铁律）
+    const pvpSim = new Sim(99, 'online');
+    expect(pvpSim.spawnEmergencyAirdrop(0)).toBe(false);
+    expect(pvpSim.reviveOneUnit(0)).toBe(false);
+
+    // PVE 我方全灭后可复活 1 只肥鸭且敌方伤血保持不变
+    const enemy = pveSim.worms.find((w) => w.team === 1)!;
+    enemy.hp = 37;
+    for (const w of pveSim.worms) {
+      if (w.team === 0) {
+        w.hp = 0;
+        w.alive = false;
+      }
+    }
+    pveSim.phase = 'over';
+    pveSim.winner = 1;
+    expect(pveSim.reviveOneUnit(0)).toBe(true);
+    expect(pveSim.phase).toBe('turn');
+    expect(pveSim.winner).toBe(-1);
+    const revived = pveSim.worms.find((w) => w.team === 0 && w.alive);
+    expect(revived).toBeDefined();
+    expect(revived!.hp).toBe(revived!.maxHp);
+    expect(enemy.hp).toBe(37);
   });
 });

@@ -1,6 +1,7 @@
 // 《嘎嘎乱炸 · QuackBoom!》前后端共享 WebSocket 协议与轻量级权威状态快照定义
 // 零 Three.js / 零 DOM 依赖，同时供客户端 (Web / 微信小游戏) 与 Node.js 权威服直接引用。
 import type { HeroId, SquadDeployUnit } from '../worm/campaign';
+import type { EmoteId, GraveId } from '../worm/cosmetics';
 import type {
   BiomeId,
   BirdKind,
@@ -164,6 +165,7 @@ export interface GraveSnap {
   y: number;
   team: 0 | 1;
   hat: number;
+  graveId?: GraveId;
 }
 
 export interface FireSnap {
@@ -240,6 +242,7 @@ export type ClientMsg =
     }
   | { t: 'room_start' }
   | { t: 'turn_intent'; seq: number; intent: TurnIntent }
+  | { t: 'emote'; emoteId: EmoteId; wormId?: number }
   | { t: 'match_surrender' }
   | { t: 'rematch_vote' };
 
@@ -268,6 +271,7 @@ export type ServerMsg =
       snap: SimSnapshot;
     }
   | { t: 'state_tick'; tick: number; snap: SimSnapshot; events: WormEv[] }
+  | { t: 'emote'; team: 0 | 1; emoteId: EmoteId; wormId: number }
   | { t: 'peer_status'; team: 0 | 1; online: boolean; aiTakeover: boolean }
   | {
       t: 'rematch_state';

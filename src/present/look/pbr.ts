@@ -189,7 +189,624 @@ export function cycleActorRoundMode(): ActorRoundMode {
 }
 
 export function getActorRoundLabel(mode: ActorRoundMode = ACTOR_ROUND.mode): string {
-  return mode === 'bevel' ? '卡通潮玩' : mode === 'plush' ? '盲盒卡通' : '硬核体素';
+  return mode === 'bevel' ? '圆角潮玩' : mode === 'plush' ? '圆胖盲盒' : '原版体素';
+}
+
+// ================================================================ 五套实时可切换渲染画风预设（全场景/角色/灯光/后处理联动，0 额外 Draw Call）
+
+export type RenderLookId = 'toy' | 'duckov' | 'pastel' | 'vivid' | 'ink';
+
+export const RENDER_LOOK_IDS: readonly RenderLookId[] = ['toy', 'duckov', 'pastel', 'vivid', 'ink'];
+
+export interface RenderLookPreset {
+  id: RenderLookId;
+  label: string;
+  desc: string;
+  /** UI 切换钮主题色 [顶色, 底色, 立体底边] */
+  pillColors: [string, string, string];
+  /** 角色与武器着色器实时参数（基于真实世界光与阴影贴图，绝不伪造相机死光） */
+  shader: {
+    wrap: number;
+    bandSoft: number;
+    shCool: [number, number, number];
+    shWarm: [number, number, number];
+    shTintAmt: number;
+    groundBounce: number;
+    bounceAmt: number;
+    rimCol: number;
+    rimAmt: number;
+    bevelHi: number;
+    specBoost: number;
+    heroSat: number;
+    charInk: number;
+    envSatMul: number;
+    envWrap: number;
+  };
+  /** 后处理调色参数（默认全线 0 屏幕黑描边，杜绝脏线污染地形与草地） */
+  grade: {
+    ink: number;
+    exposure: number;
+    sat: number;
+    curve: number;
+    vig: number;
+    bloomStrength: number;
+    bloomRadius: number;
+    bloomThreshold: number;
+    gain: [number, number, number];
+    shTint: [number, number, number];
+    hiTint: [number, number, number];
+  };
+  /** 广场主界面灯光与地面/海天调色 */
+  plaza: {
+    sunCol: number;
+    sunInt: number;
+    hemiSky: number;
+    hemiGround: number;
+    hemiInt: number;
+    rimCol: number;
+    rimInt: number;
+    lawnTint: number;
+    foliageTint: number;
+    skyTint: number;
+    seaTint: number;
+  };
+  /** 3D 典藏图鉴灯光与背板 */
+  gallery: {
+    backdrop: number;
+    keyCol: number;
+    keyInt: number;
+    hemiSky: number;
+    hemiGround: number;
+    hemiInt: number;
+    rimCol: number;
+    rimInt: number;
+  };
+  /** 战场三种地貌的舒适度调色覆盖（降荧光、拉主体背景对比） */
+  arena: {
+    sunMul: number;
+    hemiMul: number;
+    fillMul: number;
+    rimMul: number;
+    meadow: {
+      skyZenith: number;
+      skyMid: number;
+      skyHorizon: number;
+      fog: number;
+      sunColor: number;
+      hemiSky: number;
+      hemiGround: number;
+      capTop: number;
+      capRim: number;
+      midBands: [number, number, number];
+      deepBands: [number, number];
+      waterShallow: number;
+      waterDeep: number;
+      waterCut: number;
+      midRock: number;
+      midCap: number;
+    };
+    /** 锈坞与熔岩地貌的整体环境明度/饱和度微调 */
+    otherTerrainSat: number;
+    otherTerrainLum: number;
+  };
+}
+
+export const RENDER_LOOK_PRESETS: Record<RenderLookId, RenderLookPreset> = {
+  toy: {
+    id: 'toy',
+    label: '阳光潮玩',
+    desc: '任天堂微缩阳光软陶 · 0描边 · 清透护眼高辨识',
+    pillColors: ['#22c968', '#0d8840', '#065426'],
+    shader: {
+      wrap: 0.16,
+      bandSoft: 0.16,
+      shCool: [0.68, 0.77, 0.96],
+      shWarm: [0.94, 0.65, 0.46],
+      shTintAmt: 0.56,
+      groundBounce: 0xc89068,
+      bounceAmt: 0.15,
+      rimCol: 0xfff6e2,
+      rimAmt: 0.30,
+      bevelHi: 0.24,
+      specBoost: 1.15,
+      heroSat: 1.07,
+      charInk: 0.0,
+      envSatMul: 0.90,
+      envWrap: 0.07,
+    },
+    grade: {
+      ink: 0.0,
+      exposure: 1.03,
+      sat: 1.03,
+      curve: 0.05,
+      vig: 0.06,
+      bloomStrength: 0.18,
+      bloomRadius: 0.42,
+      bloomThreshold: 1.30,
+      gain: [1.01, 1.005, 0.99],
+      shTint: [0.96, 0.985, 1.03],
+      hiTint: [1.02, 1.00, 0.955],
+    },
+    plaza: {
+      sunCol: 0xfff0d8,
+      sunInt: 2.08,
+      hemiSky: 0xc4e6ff,
+      hemiGround: 0xb27e5a,
+      hemiInt: 0.86,
+      rimCol: 0xcceeff,
+      rimInt: 0.62,
+      lawnTint: 0xedf6e6,
+      foliageTint: 0xeaf5e2,
+      skyTint: 0xf7fbff,
+      seaTint: 0xf2fcff,
+    },
+    gallery: {
+      backdrop: 0x355a8c,
+      keyCol: 0xffefd6,
+      keyInt: 2.05,
+      hemiSky: 0xc2e4fc,
+      hemiGround: 0xb07c58,
+      hemiInt: 0.88,
+      rimCol: 0xd0ecff,
+      rimInt: 0.64,
+    },
+    arena: {
+      sunMul: 1.12,
+      hemiMul: 0.72,
+      fillMul: 0.24,
+      rimMul: 0.74,
+      meadow: {
+        skyZenith: 0x2a7cd4,
+        skyMid: 0x62bcf5,
+        skyHorizon: 0xfff3da,
+        fog: 0x8fd2f4,
+        sunColor: 0xffeed2,
+        hemiSky: 0xcce8ff,
+        hemiGround: 0xa47452,
+        capTop: 0x67be4e,
+        capRim: 0x489a38,
+        midBands: [0xb9875d, 0x9f6f49, 0x825638],
+        deepBands: [0x4c5d78, 0x38465e],
+        waterShallow: 0x26bfd4,
+        waterDeep: 0x136399,
+        waterCut: 0x1d93b8,
+        midRock: 0x8e6b50,
+        midCap: 0x5ca84c,
+      },
+      otherTerrainSat: 0.90,
+      otherTerrainLum: 1.00,
+    },
+  },
+  duckov: {
+    id: 'duckov',
+    label: '鸭科夫沙盘',
+    desc: '微缩军事软陶 · 暖陶反弹光 · 厚重电影立体感',
+    pillColors: ['#f08c2b', '#b85a12', '#6e3206'],
+    shader: {
+      wrap: 0.08,
+      bandSoft: 0.0,
+      shCool: [0.58, 0.66, 0.84],
+      shWarm: [0.85, 0.54, 0.37],
+      shTintAmt: 0.44,
+      groundBounce: 0xb8663e,
+      bounceAmt: 0.25,
+      rimCol: 0xffe4c2,
+      rimAmt: 0.25,
+      bevelHi: 0.20,
+      specBoost: 1.28,
+      heroSat: 1.01,
+      charInk: 0.0,
+      envSatMul: 0.86,
+      envWrap: 0.04,
+    },
+    grade: {
+      ink: 0.0,
+      exposure: 1.01,
+      sat: 1.01,
+      curve: 0.14,
+      vig: 0.11,
+      bloomStrength: 0.16,
+      bloomRadius: 0.40,
+      bloomThreshold: 1.26,
+      gain: [1.015, 1.00, 0.98],
+      shTint: [0.93, 0.96, 1.02],
+      hiTint: [1.03, 0.985, 0.92],
+    },
+    plaza: {
+      sunCol: 0xffd9a3,
+      sunInt: 2.34,
+      hemiSky: 0x9ec4e8,
+      hemiGround: 0xa85832,
+      hemiInt: 0.66,
+      rimCol: 0xb6dcf8,
+      rimInt: 0.72,
+      lawnTint: 0xcfd9b8,
+      foliageTint: 0xcad6b2,
+      skyTint: 0xdde6ee,
+      seaTint: 0xcfe2ea,
+    },
+    gallery: {
+      backdrop: 0x263c5c,
+      keyCol: 0xffe3bc,
+      keyInt: 2.22,
+      hemiSky: 0xaad0ee,
+      hemiGround: 0xa65e3a,
+      hemiInt: 0.74,
+      rimCol: 0xc2e2ff,
+      rimInt: 0.70,
+    },
+    arena: {
+      sunMul: 1.22,
+      hemiMul: 0.58,
+      fillMul: 0.20,
+      rimMul: 0.82,
+      meadow: {
+        skyZenith: 0x2665ad,
+        skyMid: 0x5ea3d6,
+        skyHorizon: 0xf7e1bf,
+        fog: 0x84b8d6,
+        sunColor: 0xffe4be,
+        hemiSky: 0xb8daf5,
+        hemiGround: 0x945a3a,
+        capTop: 0x5aa345,
+        capRim: 0x3d7a30,
+        midBands: [0xa87049, 0x8c5938, 0x6e4329],
+        deepBands: [0x3d4b61, 0x2b3648],
+        waterShallow: 0x229eb5,
+        waterDeep: 0x0f4d78,
+        waterCut: 0x197b9c,
+        midRock: 0x7e5a42,
+        midCap: 0x4f8d40,
+      },
+      otherTerrainSat: 0.86,
+      otherTerrainLum: 0.95,
+    },
+  },
+  pastel: {
+    id: 'pastel',
+    label: '奶油绘本',
+    desc: '马卡龙治愈系 · 柔和阴影 · 久看极度护眼',
+    pillColors: ['#3eb8f0', '#1d82cc', '#0d4e85'],
+    shader: {
+      wrap: 0.26,
+      bandSoft: 0.12,
+      shCool: [0.76, 0.81, 0.98],
+      shWarm: [0.97, 0.74, 0.59],
+      shTintAmt: 0.62,
+      groundBounce: 0xdca886,
+      bounceAmt: 0.16,
+      rimCol: 0xfff8ec,
+      rimAmt: 0.34,
+      bevelHi: 0.22,
+      specBoost: 0.92,
+      heroSat: 0.98,
+      charInk: 0.0,
+      envSatMul: 0.82,
+      envWrap: 0.14,
+    },
+    grade: {
+      ink: 0.0,
+      exposure: 1.07,
+      sat: 0.96,
+      curve: 0.02,
+      vig: 0.04,
+      bloomStrength: 0.24,
+      bloomRadius: 0.48,
+      bloomThreshold: 1.24,
+      gain: [1.01, 1.005, 1.00],
+      shTint: [0.98, 0.985, 1.04],
+      hiTint: [1.02, 1.00, 0.975],
+    },
+    plaza: {
+      sunCol: 0xfff4e2,
+      sunInt: 1.92,
+      hemiSky: 0xd6eeff,
+      hemiGround: 0xca9876,
+      hemiInt: 0.98,
+      rimCol: 0xe0f4ff,
+      rimInt: 0.66,
+      lawnTint: 0xf4faee,
+      foliageTint: 0xf2faec,
+      skyTint: 0xfcfdff,
+      seaTint: 0xf4fdff,
+    },
+    gallery: {
+      backdrop: 0x4b70a3,
+      keyCol: 0xfff4e2,
+      keyInt: 1.94,
+      hemiSky: 0xd6eeff,
+      hemiGround: 0xc89674,
+      hemiInt: 0.98,
+      rimCol: 0xe2f5ff,
+      rimInt: 0.66,
+    },
+    arena: {
+      sunMul: 1.02,
+      hemiMul: 0.84,
+      fillMul: 0.30,
+      rimMul: 0.68,
+      meadow: {
+        skyZenith: 0x4d94de,
+        skyMid: 0x87cef7,
+        skyHorizon: 0xfff6e5,
+        fog: 0xaadcf5,
+        sunColor: 0xfff4df,
+        hemiSky: 0xdbf0ff,
+        hemiGround: 0xb88c6c,
+        capTop: 0x7bc96b,
+        capRim: 0x5ca856,
+        midBands: [0xca9d76, 0xb58662, 0x996d4e],
+        deepBands: [0x617391, 0x4c5c78],
+        waterShallow: 0x4cd0de,
+        waterDeep: 0x267cb0,
+        waterCut: 0x35a7c4,
+        midRock: 0xa48369,
+        midCap: 0x74ba68,
+      },
+      otherTerrainSat: 0.80,
+      otherTerrainLum: 1.08,
+    },
+  },
+  vivid: {
+    id: 'vivid',
+    label: '乱斗手办',
+    desc: 'Supercell 柔阶高对比 · 压背景提主角 · 战场一眼辨识',
+    pillColors: ['#b548ff', '#7b1fd6', '#4a0d8c'],
+    shader: {
+      wrap: 0.12,
+      bandSoft: 0.80,
+      shCool: [0.54, 0.66, 0.96],
+      shWarm: [0.94, 0.50, 0.32],
+      shTintAmt: 0.76,
+      groundBounce: 0xb8764c,
+      bounceAmt: 0.14,
+      rimCol: 0xd4f2ff,
+      rimAmt: 0.42,
+      bevelHi: 0.34,
+      specBoost: 1.38,
+      heroSat: 1.15,
+      charInk: 0.0,
+      envSatMul: 0.78,
+      envWrap: 0.05,
+    },
+    grade: {
+      ink: 0.0,
+      exposure: 1.04,
+      sat: 1.05,
+      curve: 0.08,
+      vig: 0.06,
+      bloomStrength: 0.21,
+      bloomRadius: 0.42,
+      bloomThreshold: 1.28,
+      gain: [1.01, 1.005, 0.995],
+      shTint: [0.95, 0.98, 1.035],
+      hiTint: [1.02, 0.995, 0.95],
+    },
+    plaza: {
+      sunCol: 0xfff0d4,
+      sunInt: 2.16,
+      hemiSky: 0xbee4ff,
+      hemiGround: 0xa6704e,
+      hemiInt: 0.84,
+      rimCol: 0xd2f0ff,
+      rimInt: 0.74,
+      lawnTint: 0xe2f0dc,
+      foliageTint: 0xe0eed8,
+      skyTint: 0xf4f9ff,
+      seaTint: 0xeefbff,
+    },
+    gallery: {
+      backdrop: 0x2d538f,
+      keyCol: 0xfff0d4,
+      keyInt: 2.15,
+      hemiSky: 0xbce2ff,
+      hemiGround: 0xa46e4c,
+      hemiInt: 0.84,
+      rimCol: 0xd6f2ff,
+      rimInt: 0.76,
+    },
+    arena: {
+      sunMul: 1.16,
+      hemiMul: 0.68,
+      fillMul: 0.22,
+      rimMul: 0.82,
+      meadow: {
+        skyZenith: 0x2074d6,
+        skyMid: 0x57b6f5,
+        skyHorizon: 0xfff1d4,
+        fog: 0x86ccf2,
+        sunColor: 0xffedd0,
+        hemiSky: 0xc4e4ff,
+        hemiGround: 0x9c6c4e,
+        capTop: 0x5eb848,
+        capRim: 0x409432,
+        midBands: [0xb0825d, 0x966b49, 0x785237],
+        deepBands: [0x455673, 0x324059],
+        waterShallow: 0x20bcd6,
+        waterDeep: 0x105b96,
+        waterCut: 0x198db5,
+        midRock: 0x84644c,
+        midCap: 0x54a046,
+      },
+      otherTerrainSat: 0.82,
+      otherTerrainLum: 0.98,
+    },
+  },
+  ink: {
+    id: 'ink',
+    label: '微勾线手办',
+    desc: '仅角色极细染色轮廓 · 场景0描边干净对照',
+    pillColors: ['#ff6a4d', '#cf3522', '#7d180d'],
+    shader: {
+      wrap: 0.16,
+      bandSoft: 0.48,
+      shCool: [0.64, 0.73, 0.95],
+      shWarm: [0.93, 0.58, 0.40],
+      shTintAmt: 0.62,
+      groundBounce: 0xc08660,
+      bounceAmt: 0.14,
+      rimCol: 0xfff4dc,
+      rimAmt: 0.28,
+      bevelHi: 0.26,
+      specBoost: 1.18,
+      heroSat: 1.08,
+      charInk: 0.72,
+      envSatMul: 0.86,
+      envWrap: 0.08,
+    },
+    grade: {
+      ink: 0.0,
+      exposure: 1.04,
+      sat: 1.03,
+      curve: 0.06,
+      vig: 0.06,
+      bloomStrength: 0.18,
+      bloomRadius: 0.40,
+      bloomThreshold: 1.32,
+      gain: [1.01, 1.005, 0.995],
+      shTint: [0.96, 0.985, 1.03],
+      hiTint: [1.015, 0.995, 0.96],
+    },
+    plaza: {
+      sunCol: 0xfff0d8,
+      sunInt: 2.08,
+      hemiSky: 0xc4e6ff,
+      hemiGround: 0xb07c58,
+      hemiInt: 0.86,
+      rimCol: 0xcceeff,
+      rimInt: 0.64,
+      lawnTint: 0xeaf4e2,
+      foliageTint: 0xe8f2df,
+      skyTint: 0xf7fbff,
+      seaTint: 0xf2fcff,
+    },
+    gallery: {
+      backdrop: 0x35588a,
+      keyCol: 0xffefd6,
+      keyInt: 2.08,
+      hemiSky: 0xc2e4fc,
+      hemiGround: 0xae7a56,
+      hemiInt: 0.88,
+      rimCol: 0xd0ecff,
+      rimInt: 0.66,
+    },
+    arena: {
+      sunMul: 1.12,
+      hemiMul: 0.72,
+      fillMul: 0.24,
+      rimMul: 0.76,
+      meadow: {
+        skyZenith: 0x2a7cd4,
+        skyMid: 0x62bcf5,
+        skyHorizon: 0xfff3da,
+        fog: 0x8fd2f4,
+        sunColor: 0xffeed2,
+        hemiSky: 0xcce8ff,
+        hemiGround: 0xa47452,
+        capTop: 0x67be4e,
+        capRim: 0x489a38,
+        midBands: [0xb9875d, 0x9f6f49, 0x825638],
+        deepBands: [0x4c5d78, 0x38465e],
+        waterShallow: 0x26bfd4,
+        waterDeep: 0x136399,
+        waterCut: 0x1d93b8,
+        midRock: 0x8e6b50,
+        midCap: 0x5ca84c,
+      },
+      otherTerrainSat: 0.88,
+      otherTerrainLum: 1.00,
+    },
+  },
+};
+
+const LOOK_STORAGE_KEY = 'quackboom_render_look_v1';
+
+function loadSavedLookId(): RenderLookId {
+  try {
+    const raw = globalThis.localStorage?.getItem(LOOK_STORAGE_KEY);
+    if (raw && (RENDER_LOOK_IDS as readonly string[]).includes(raw)) {
+      return raw as RenderLookId;
+    }
+  } catch {
+    // 微信小游戏或无 localStorage 环境忽略
+  }
+  return 'toy';
+}
+
+const initLookId = loadSavedLookId();
+const initPreset = RENDER_LOOK_PRESETS[initLookId];
+
+export const LOOK_UNIFORMS = {
+  uWrap: { value: initPreset.shader.wrap },
+  uBandSoft: { value: initPreset.shader.bandSoft },
+  uShCool: { value: new THREE.Vector3(...initPreset.shader.shCool) },
+  uShWarm: { value: new THREE.Vector3(...initPreset.shader.shWarm) },
+  uShTintAmt: { value: initPreset.shader.shTintAmt },
+  uGroundBounce: { value: new THREE.Color(initPreset.shader.groundBounce) },
+  uBounceAmt: { value: initPreset.shader.bounceAmt },
+  uRimCol: { value: new THREE.Color(initPreset.shader.rimCol) },
+  uRimAmt: { value: initPreset.shader.rimAmt },
+  uBevelHi: { value: initPreset.shader.bevelHi },
+  uSpecBoost: { value: initPreset.shader.specBoost },
+  uHeroSat: { value: initPreset.shader.heroSat },
+  uCharInk: { value: initPreset.shader.charInk },
+  uEnvSatMul: { value: initPreset.shader.envSatMul },
+  uEnvWrap: { value: initPreset.shader.envWrap },
+};
+
+const lookListeners = new Set<(id: RenderLookId, preset: RenderLookPreset) => void>();
+
+export const RENDER_LOOK = {
+  id: initLookId as RenderLookId,
+  preset: initPreset as RenderLookPreset,
+};
+
+export function onRenderLookChange(fn: (id: RenderLookId, preset: RenderLookPreset) => void): () => void {
+  lookListeners.add(fn);
+  return () => lookListeners.delete(fn);
+}
+
+export function setRenderLook(id: RenderLookId): RenderLookPreset {
+  const preset = RENDER_LOOK_PRESETS[id] ?? RENDER_LOOK_PRESETS.toy;
+  RENDER_LOOK.id = preset.id;
+  RENDER_LOOK.preset = preset;
+  const s = preset.shader;
+  LOOK_UNIFORMS.uWrap.value = s.wrap;
+  LOOK_UNIFORMS.uBandSoft.value = s.bandSoft;
+  LOOK_UNIFORMS.uShCool.value.set(...s.shCool);
+  LOOK_UNIFORMS.uShWarm.value.set(...s.shWarm);
+  LOOK_UNIFORMS.uShTintAmt.value = s.shTintAmt;
+  LOOK_UNIFORMS.uGroundBounce.value.setHex(s.groundBounce);
+  LOOK_UNIFORMS.uBounceAmt.value = s.bounceAmt;
+  LOOK_UNIFORMS.uRimCol.value.setHex(s.rimCol);
+  LOOK_UNIFORMS.uRimAmt.value = s.rimAmt;
+  LOOK_UNIFORMS.uBevelHi.value = s.bevelHi;
+  LOOK_UNIFORMS.uSpecBoost.value = s.specBoost;
+  LOOK_UNIFORMS.uHeroSat.value = s.heroSat;
+  LOOK_UNIFORMS.uCharInk.value = s.charInk;
+  LOOK_UNIFORMS.uEnvSatMul.value = s.envSatMul;
+  LOOK_UNIFORMS.uEnvWrap.value = s.envWrap;
+  try {
+    globalThis.localStorage?.setItem(LOOK_STORAGE_KEY, preset.id);
+  } catch {
+    // ignore
+  }
+  for (const fn of lookListeners) fn(preset.id, preset);
+  return preset;
+}
+
+export function cycleRenderLook(step = 1): RenderLookPreset {
+  const idx = RENDER_LOOK_IDS.indexOf(RENDER_LOOK.id);
+  const nextIdx = (idx + step + RENDER_LOOK_IDS.length) % RENDER_LOOK_IDS.length;
+  return setRenderLook(RENDER_LOOK_IDS[nextIdx]);
+}
+
+export function getRenderLookLabel(id: RenderLookId = RENDER_LOOK.id): string {
+  return (RENDER_LOOK_PRESETS[id] ?? RENDER_LOOK_PRESETS.toy).label;
+}
+
+export function getRenderLookPreset(id: RenderLookId = RENDER_LOOK.id): RenderLookPreset {
+  return RENDER_LOOK_PRESETS[id] ?? RENDER_LOOK_PRESETS.toy;
 }
 
 // ================================================================ 逐顶点 PBR 材质属性（aPbr = [roughness, metalness]）
@@ -236,6 +853,19 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
     sh.uniforms.uRimCol = { value: rimCol };
     sh.uniforms.uRimS = { value: rimS };
     sh.uniforms.uRoundMode = ACTOR_ROUND.uMode;
+    sh.uniforms.uWrap = LOOK_UNIFORMS.uWrap;
+    sh.uniforms.uBandSoft = LOOK_UNIFORMS.uBandSoft;
+    sh.uniforms.uShCool = LOOK_UNIFORMS.uShCool;
+    sh.uniforms.uShWarm = LOOK_UNIFORMS.uShWarm;
+    sh.uniforms.uShTintAmt = LOOK_UNIFORMS.uShTintAmt;
+    sh.uniforms.uLookRimCol = LOOK_UNIFORMS.uRimCol;
+    sh.uniforms.uRimAmt = LOOK_UNIFORMS.uRimAmt;
+    sh.uniforms.uBevelHi = LOOK_UNIFORMS.uBevelHi;
+    sh.uniforms.uSpecBoost = LOOK_UNIFORMS.uSpecBoost;
+    sh.uniforms.uHeroSat = LOOK_UNIFORMS.uHeroSat;
+    sh.uniforms.uCharInk = LOOK_UNIFORMS.uCharInk;
+    sh.uniforms.uEnvSatMul = LOOK_UNIFORMS.uEnvSatMul;
+    sh.uniforms.uEnvWrap = LOOK_UNIFORMS.uEnvWrap;
     sh.vertexShader =
       (boxBev ? 'attribute vec3 aUnitBox;\nvarying vec3 vUnitBox;\nvarying mat3 vNrmMat;\n' : '') +
       'attribute vec2 aPbr;\nvarying vec2 vPbr;\n' +
@@ -247,6 +877,9 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
     let frag =
       (boxBev ? 'varying vec3 vUnitBox;\nvarying mat3 vNrmMat;\n' : '') +
       'varying vec2 vPbr;\nuniform vec3 uRimCol;\nuniform float uRimS;\nuniform float uRoundMode;\n' +
+      'uniform float uWrap;\nuniform float uBandSoft;\nuniform vec3 uShCool;\nuniform vec3 uShWarm;\nuniform float uShTintAmt;\n' +
+      'uniform vec3 uLookRimCol;\nuniform float uRimAmt;\nuniform float uBevelHi;\nuniform float uSpecBoost;\nuniform float uHeroSat;\n' +
+      'uniform float uCharInk;\nuniform float uEnvSatMul;\nuniform float uEnvWrap;\n' +
       sh.fragmentShader;
     if (boxBev) {
       frag = frag.replace(
@@ -285,42 +918,63 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
           ${
             boxBev
               ? `
-          // 武器同步肖像级 3/4 左上英雄光赛璐璐三段色阶 + 干净硬倒角亮边 + 暗棱细描边
-          vec3 baseAlb = max(diffuseColor.rgb, vec3(0.02));
-          float heroDot = dot(nV, normalize(vec3(-0.56, 0.66, 0.50)));
-          float bMid = smoothstep(-0.08, 0.06, heroDot);
-          float bHi  = smoothstep(0.42, 0.56, heroDot);
-          float warmK = clamp((baseAlb.r - baseAlb.b) * 1.45, 0.0, 1.0);
-          vec3 shTint = mix(vec3(0.54, 0.59, 0.80), vec3(0.76, 0.46, 0.36), warmK);
-          vec3 celDiff = mix(baseAlb * shTint, mix(baseAlb * 0.94, baseAlb * vec3(1.16, 1.13, 1.06), bHi), bMid);
-          vec3 specRaw = reflectedLight.directSpecular + reflectedLight.indirectSpecular * 0.45;
-          float spLum = dot(specRaw, vec3(0.3, 0.6, 0.1));
-          float spStep = smoothstep(0.14, 0.22, spLum);
-          vec3 celSpec = (specRaw / max(spLum, 0.01)) * spStep * (0.20 + 0.32 * metalnessFactor);
-          vec3 celOut = celDiff + celSpec;
+          // 武器同步真实世界光照的潮玩软陶 PBR + 色彩偏移阴影 + 仅向光倒角高光（0 脏黑线）
+          vec3 baseAlb = max(diffuseColor.rgb, vec3(0.015));
+          float albLum = max(dot(baseAlb, vec3(0.299, 0.587, 0.114)), 0.04);
+          float nonMetal = max(0.15, 1.0 - metalnessFactor);
+          float dirIrr = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114)) / max(albLum * nonMetal, 0.03);
+          float lit = clamp(dirIrr * 1.48, 0.0, 1.0);
+          float softLit = mix(lit, smoothstep(0.06, 0.72, lit), 0.32);
+          float bandLit = smoothstep(0.14, 0.30, lit) * 0.62 + smoothstep(0.56, 0.74, lit) * 0.38;
+          float finalLit = mix(softLit, bandLit, uBandSoft);
+          float shMask = 1.0 - smoothstep(0.06, 0.62, finalLit);
+
+          float warmK = clamp((baseAlb.r - baseAlb.b) * 1.35 + (baseAlb.r + baseAlb.g * 0.45 - baseAlb.b * 1.45) * 0.35, 0.0, 1.0);
+          vec3 shTint = mix(uShCool, uShWarm, warmK);
+          vec3 styledDiff = reflectedLight.directDiffuse * mix(1.0, 0.76 + 0.46 * finalLit, 0.45 + 0.45 * uBandSoft)
+                          + reflectedLight.indirectDiffuse * mix(vec3(1.0), shTint * 1.24, shMask * uShTintAmt)
+                          + baseAlb * (1.0 - metalnessFactor) * uWrap * (0.32 + 0.68 * finalLit);
+          float dLum = dot(styledDiff, vec3(0.2126, 0.7152, 0.0722));
+          styledDiff = mix(vec3(dLum), styledDiff, uHeroSat);
+
+          vec3 specOut = (reflectedLight.directSpecular + reflectedLight.indirectSpecular) * uSpecBoost;
+          vec3 outCol = styledDiff + specOut + totalEmissiveRadiance;
+
           if (length(vUnitBox) > 0.1) {
             vec3 ub = abs(vUnitBox);
             float m1 = max(ub.x, max(ub.y, ub.z));
             float m2 = ub.x + ub.y + ub.z - m1 - min(ub.x, min(ub.y, ub.z));
-            float edgeBand = smoothstep(0.80, 0.95, m2);
-            float topLit = smoothstep(-0.08, 0.42, heroDot);
-            celOut += mix(baseAlb * 0.32, vec3(0.36, 0.34, 0.28), 0.35) * edgeBand * topLit;
-            celOut = mix(celOut, vec3(0.06, 0.04, 0.11), edgeBand * (1.0 - topLit) * 0.58);
+            float edgeBand = smoothstep(0.78, 0.95, m2);
+            outCol += mix(baseAlb * 0.24, vec3(0.30, 0.28, 0.25), 0.38) * edgeBand * (0.25 + 0.75 * finalLit) * uBevelHi;
+            if (uCharInk > 0.01) {
+              vec3 tintedInk = baseAlb * vec3(0.22, 0.19, 0.28) + vec3(0.02, 0.015, 0.035);
+              outCol = mix(outCol, tintedInk, edgeBand * (1.0 - finalLit) * 0.38 * uCharInk);
+            }
           }
-          float rimStep = smoothstep(0.60, 0.72, 1.0 - nDotV) * smoothstep(-0.05, 0.5, nV.y);
-          celOut += vec3(1.0, 0.97, 0.90) * rimStep * 0.18;
-          outgoingLight = mix(outgoingLight, celOut, 0.92);
+          float rimPow = mix(2.7, 2.2, uBandSoft);
+          float rimRaw = pow(1.0 - nDotV, rimPow) * (smoothstep(-0.3, 0.6, nV.y) * 0.75 + 0.25);
+          outCol += uLookRimCol * rimRaw * uRimAmt * 0.78 * (0.45 + 0.55 * baseAlb);
+          if (uCharInk > 0.01) {
+            float sil = smoothstep(0.66, 0.86, 1.0 - nDotV);
+            vec3 tintedInk = baseAlb * vec3(0.22, 0.19, 0.28) + vec3(0.02, 0.015, 0.035);
+            outCol = mix(outCol, tintedInk, sil * 0.78 * uCharInk);
+          }
+          outgoingLight = outCol;
           `
               : `
+          // 场景地形与道具：轻度柔化暗面并按画风主动克制饱和度，把视觉焦点让给主角与弹道
           float fres = pow(1.0 - nDotV, 3.0);
+          outgoingLight += diffuseColor.rgb * (1.0 - metalnessFactor) * uEnvWrap;
           outgoingLight += uRimCol * fres * uRimS * (0.4 + 0.6 * diffuseColor.rgb);
+          float eLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
+          outgoingLight = mix(vec3(eLum), outgoingLight, uEnvSatMul);
           `
           }
         }
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `worm_pbr_vc_${key}`;
+  mat.customProgramCacheKey = () => `worm_pbr_vc_v3_${key}`;
   mat.userData.shared = true;
   sharedPbrCache.set(key, mat);
   return mat;
@@ -331,10 +985,11 @@ export interface ActorPbrMaterial extends THREE.MeshStandardMaterial {
 }
 
 /**
- * 为每只倒角体素大鹅 / 肥鸭创建专属的《逃离鸭科夫》暖光软陶 × 潮玩倒角体素 PBR 材质：
- * - 支持 VoxChar 凸棱倒角高光（bevel）/ 保体积圆胖盲盒（plush）/ 原版硬棱体素（sharp）三档秒切；
- * - 注入 Duckov 暖赤陶三色大地反弹光（#ad6444）、非金属柔光 Wrap 与定向侧上轮廓光（EdgeLight），令体素潮玩呈现高级哑光软陶手办质感；
- * - 受创烤焦（uRoast）时自动呈现油亮诱人的脆皮烤鸭/烧鹅釉面高光。
+ * 为每只倒角体素大鹅 / 肥鸭创建专属的潮玩软陶 PBR 材质（五套画风实时零卡顿联动）：
+ * - 100% 基于真实世界太阳光、实时投影与 PMREM 环境反射，绝不伪造相机死光；
+ * - 支持软陶柔光 Wrap、真实光照驱动的软色阶、色彩偏移清透阴影（零脏灰）、暖陶大地反弹、
+ *   仅向光凸棱倒角高光、定向天光轮廓边，以及可选的仅角色细染色微勾线；
+ * - 兼容 VoxChar 凸棱倒角（bevel）/ 保体积圆胖盲盒（plush）/ 原版体素（sharp）与烤鸭受创釉面。
  */
 export function createActorPbrMat(isUi = false): ActorPbrMaterial {
   const roastUniform = { value: 0 };
@@ -343,17 +998,26 @@ export function createActorPbrMat(isUi = false): ActorPbrMaterial {
     vertexColors: true,
     roughness: 1.0,
     metalness: 1.0,
-    envMapIntensity: isUi ? 0.58 : 0.76,
+    envMapIntensity: isUi ? 0.60 : 0.78,
   }) as ActorPbrMaterial;
   mat.roastUniform = roastUniform;
 
-  const rimCol = new THREE.Color(0xfff1dc);
-  const groundBounce = new THREE.Color(0xae6544);
   mat.onBeforeCompile = sh => {
     sh.uniforms.uRoast = roastUniform;
-    sh.uniforms.uRimCol = { value: rimCol };
-    sh.uniforms.uGroundBounce = { value: groundBounce };
     sh.uniforms.uRoundMode = ACTOR_ROUND.uMode;
+    sh.uniforms.uWrap = LOOK_UNIFORMS.uWrap;
+    sh.uniforms.uBandSoft = LOOK_UNIFORMS.uBandSoft;
+    sh.uniforms.uShCool = LOOK_UNIFORMS.uShCool;
+    sh.uniforms.uShWarm = LOOK_UNIFORMS.uShWarm;
+    sh.uniforms.uShTintAmt = LOOK_UNIFORMS.uShTintAmt;
+    sh.uniforms.uGroundBounce = LOOK_UNIFORMS.uGroundBounce;
+    sh.uniforms.uBounceAmt = LOOK_UNIFORMS.uBounceAmt;
+    sh.uniforms.uRimCol = LOOK_UNIFORMS.uRimCol;
+    sh.uniforms.uRimAmt = LOOK_UNIFORMS.uRimAmt;
+    sh.uniforms.uBevelHi = LOOK_UNIFORMS.uBevelHi;
+    sh.uniforms.uSpecBoost = LOOK_UNIFORMS.uSpecBoost;
+    sh.uniforms.uHeroSat = LOOK_UNIFORMS.uHeroSat;
+    sh.uniforms.uCharInk = LOOK_UNIFORMS.uCharInk;
     sh.vertexShader =
       'attribute vec2 aPbr;\nattribute vec2 aVox;\nattribute vec2 aSize;\nattribute vec4 aOpen;\nattribute vec3 aBevelPos;\nattribute vec3 aSmoothPos;\nattribute vec3 aSmoothNrm;\nuniform float uRoundMode;\nvarying vec2 vPbr;\nvarying vec2 vVox;\nvarying vec2 vSize;\nvarying vec4 vOpen;\nvarying vec3 vViewT1;\nvarying vec3 vViewT2;\nvarying vec3 vWorldNrm;\n' +
       sh.vertexShader
@@ -384,7 +1048,10 @@ export function createActorPbrMat(isUi = false): ActorPbrMaterial {
           vOpen = aOpen;`,
         );
     sh.fragmentShader =
-      'varying vec2 vPbr;\nvarying vec2 vVox;\nvarying vec2 vSize;\nvarying vec4 vOpen;\nvarying vec3 vViewT1;\nvarying vec3 vViewT2;\nvarying vec3 vWorldNrm;\nuniform float uRoast;\nuniform vec3 uRimCol;\nuniform vec3 uGroundBounce;\nuniform float uRoundMode;\n' +
+      'varying vec2 vPbr;\nvarying vec2 vVox;\nvarying vec2 vSize;\nvarying vec4 vOpen;\nvarying vec3 vViewT1;\nvarying vec3 vViewT2;\nvarying vec3 vWorldNrm;\n' +
+      'uniform float uRoast;\nuniform float uRoundMode;\nuniform float uWrap;\nuniform float uBandSoft;\n' +
+      'uniform vec3 uShCool;\nuniform vec3 uShWarm;\nuniform float uShTintAmt;\nuniform vec3 uGroundBounce;\nuniform float uBounceAmt;\n' +
+      'uniform vec3 uRimCol;\nuniform float uRimAmt;\nuniform float uBevelHi;\nuniform float uSpecBoost;\nuniform float uHeroSat;\nuniform float uCharInk;\n' +
       sh.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -408,38 +1075,37 @@ export function createActorPbrMat(isUi = false): ActorPbrMaterial {
               }
               voxBevMask = clamp(length(vec2(voxTx, voxTy)), 0.0, 1.0);
             }
-            // 严禁在共面内接缝(vOpen==0)画网格！仅在真实 3D 外凸 90° 几何棱边(vOpen==1)画手绘亮倒角/暗勾线！
             float dOpen = 1.0;
             if (vOpen.x > 0.5) dOpen = min(dOpen, vVox.x);
             if (vOpen.y > 0.5) dOpen = min(dOpen, vSize.x - vVox.x);
             if (vOpen.z > 0.5) dOpen = min(dOpen, vVox.y);
             if (vOpen.w > 0.5) dOpen = min(dOpen, vSize.y - vVox.y);
-            voxOpenEdge = 1.0 - smoothstep(0.02, 0.14, dOpen);
+            voxOpenEdge = 1.0 - smoothstep(0.02, 0.16, dOpen);
           }
           if (uRoundMode > 1.5) {
-            diffuseColor.rgb = mix(diffuseColor.rgb, pow(max(diffuseColor.rgb, vec3(0.001)), vec3(0.88)), 0.35);
+            diffuseColor.rgb = mix(diffuseColor.rgb, pow(max(diffuseColor.rgb, vec3(0.001)), vec3(0.88)), 0.36);
           }`,
         )
         .replace(
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
           if (uRoundMode > 0.5 && (abs(voxTx) + abs(voxTy) > 0.001)) {
-            float tiltStrength = uRoundMode > 1.5 ? 0.28 : 0.72;
+            float tiltStrength = uRoundMode > 1.5 ? 0.28 : 0.78;
             normal = normalize(normal + tiltStrength * (voxTx * normalize(vViewT1) + voxTy * normalize(vViewT2)));
           }`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-          vec2 pm = (vPbr.x + vPbr.y < 0.001) ? vec2(0.76, 0.02) : vPbr;
-          float baseR = uRoundMode > 1.5 ? mix(pm.x, 0.50, 0.25) : pm.x;
+          vec2 pm = (vPbr.x + vPbr.y < 0.001) ? vec2(0.78, 0.02) : vPbr;
+          float baseR = uRoundMode > 1.5 ? mix(pm.x, 0.48, 0.28) : (uRoundMode > 0.5 ? mix(pm.x, 0.32, voxBevMask * 0.42) : pm.x);
           float rGlaze = mix(baseR, min(baseR, 0.20), clamp(uRoast, 0.0, 1.0) * 0.85);
           roughnessFactor = clamp(rGlaze, 0.08, 0.98);`,
         )
         .replace(
           '#include <metalnessmap_fragment>',
           `#include <metalnessmap_fragment>
-          vec2 pm2 = (vPbr.x + vPbr.y < 0.001) ? vec2(0.76, 0.02) : vPbr;
+          vec2 pm2 = (vPbr.x + vPbr.y < 0.001) ? vec2(0.78, 0.02) : vPbr;
           metalnessFactor = clamp(pm2.y, 0.0, 1.0);`,
         )
         .replace(
@@ -448,65 +1114,65 @@ export function createActorPbrMat(isUi = false): ActorPbrMaterial {
             vec3 nView = normalize(normal);
             vec3 vDir = normalize(vViewPosition);
             float nDotV = clamp(dot(nView, vDir), 0.0, 1.0);
-            vec2 pm3 = (vPbr.x + vPbr.y < 0.001) ? vec2(0.76, 0.02) : vPbr;
-            vec3 baseAlb = max(diffuseColor.rgb, vec3(0.02));
-            float albLum = max(dot(baseAlb, vec3(0.299, 0.587, 0.114)), 0.05);
+            vec3 baseAlb = max(diffuseColor.rgb, vec3(0.015));
+            float albLum = max(dot(baseAlb, vec3(0.299, 0.587, 0.114)), 0.04);
+            float nonMetal = max(0.15, 1.0 - metalnessFactor);
 
-            // 1. 1:1 肖像级 3/4 左上英雄主光三段赛璐璐卡通色阶（顶面最亮 + 正面干净亮色 + 右侧/底面清透色彩偏移阴影，绝不平淡！）
-            vec3 heroKeyV = normalize(vec3(-0.56, 0.66, 0.50));
-            float heroDot = dot(nView, heroKeyV);
-            // 结合真实阴影贴图可见度，令头盔檐/武器投下的阴影同样干净利落
-            float directLum = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114)) / albLum;
-            float castVis = smoothstep(0.03, 0.16, directLum);
-            float celVal = heroDot * (0.45 + 0.55 * castVis) - (1.0 - castVis) * 0.35;
+            // 1. 100% 基于真实太阳光与阴影贴图的明暗系数（随旋转、地貌、投射影实时准确变化）
+            float dirIrr = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114)) / max(albLum * nonMetal, 0.03);
+            float lit = clamp(dirIrr * 1.48, 0.0, 1.0);
+            float softLit = mix(lit, smoothstep(0.05, 0.72, lit), 0.34);
+            float bandLit = smoothstep(0.13, 0.29, lit) * 0.62 + smoothstep(0.56, 0.74, lit) * 0.38;
+            float finalLit = mix(softLit, bandLit, uBandSoft);
+            float shMask = 1.0 - smoothstep(0.05, 0.62, finalLit);
 
-            float bMid = smoothstep(-0.08, 0.06, celVal);
-            float bHi  = smoothstep(0.42, 0.56, celVal);
+            // 2. 色彩偏移清透暗部（白羽入浅天蓝、黄橘入蜜琥珀，绝不脏灰！）+ 暖陶大地反弹
+            float warmK = clamp((baseAlb.r - baseAlb.b) * 1.35 + (baseAlb.r + baseAlb.g * 0.45 - baseAlb.b * 1.45) * 0.35, 0.0, 1.0);
+            vec3 shTint = mix(uShCool, uShWarm, warmK);
+            vec3 styledDiff = reflectedLight.directDiffuse * mix(1.0, 0.76 + 0.46 * finalLit, 0.42 + 0.46 * uBandSoft)
+                            + reflectedLight.indirectDiffuse * mix(vec3(1.0), shTint * 1.26, shMask * uShTintAmt)
+                            + baseAlb * (1.0 - metalnessFactor) * uWrap * (0.34 + 0.66 * finalLit);
 
-            // 2. 肖像级色彩偏移卡通阴影（白羽退入动漫冷紫蓝 #b8c4e4，黄/橘退入饱满琥珀橙，绿/红高饱和加深，彻底清零脏灰！）
-            float warmK = clamp((baseAlb.r - baseAlb.b) * 1.45, 0.0, 1.0);
-            vec3 coolSh = vec3(0.58, 0.63, 0.84);
-            vec3 warmSh = vec3(0.78, 0.46, 0.36);
-            vec3 celShadow = baseAlb * mix(coolSh, warmSh, warmK);
-            float downMask = clamp(-normalize(vWorldNrm).y * 0.55 + 0.45, 0.0, 1.0);
-            celShadow += baseAlb * uGroundBounce * downMask * 0.12;
+            vec3 wNrm = normalize(vWorldNrm);
+            float downMask = pow(clamp(-wNrm.y * 0.65 + 0.35, 0.0, 1.0), 1.35);
+            styledDiff += baseAlb * (1.0 - metalnessFactor) * uGroundBounce * downMask * uBounceAmt;
 
-            vec3 celMid = baseAlb * vec3(0.97, 0.96, 0.98);
-            vec3 celLit = baseAlb * vec3(1.15, 1.13, 1.07);
-            vec3 celDiff = mix(celShadow, mix(celMid, celLit, bHi), bMid);
+            // 主角局部通透提纯（与克制降饱和地形拉开视觉主次）
+            float dLum = dot(styledDiff, vec3(0.2126, 0.7152, 0.0722));
+            styledDiff = mix(vec3(dLum), styledDiff, uHeroSat);
 
-            // 3. 卡通硬边高光斑（黄铜徽章、风镜片、金属盔、橘嘴与烤鸭釉面呈现手绘脆亮高光！）
-            vec3 specRaw = reflectedLight.directSpecular + reflectedLight.indirectSpecular * 0.45;
-            float spLum = dot(specRaw, vec3(0.3, 0.6, 0.1));
-            float spThresh = mix(0.20, 0.11, clamp(pm3.y + uRoast * 0.6, 0.0, 1.0));
-            float spStep = smoothstep(spThresh, spThresh + 0.06, spLum);
-            float glossWeight = clamp((1.0 - pm3.x) * 0.65 + pm3.y * 0.65 + uRoast * 0.6, 0.0, 1.0);
-            vec3 celSpec = (specRaw / max(spLum, 0.01)) * spStep * glossWeight * 0.36;
+            // 3. 物理高光分层（羽毛哑光、橘嘴/风镜缎面、黄铜/枪管金属亮泽）
+            vec3 specOut = (reflectedLight.directSpecular + reflectedLight.indirectSpecular) * uSpecBoost;
+            vec3 outCol = styledDiff + specOut + totalEmissiveRadiance;
 
-            vec3 celOut = celDiff + celSpec;
-
-            // 4. 仅在真实 3D 外凸棱边(vOpen==1)绘制漫画亮倒角与背光细黑线（平面区域 100% 光洁如手绘平涂，0 瓷砖网格！）
+            // 4. 仅向光真实外凸 90° 棱边柔和倒角受光高光（0 网格、0 脏黑边）
             if (vSize.x > 0.01 && uRoundMode < 1.5) {
-              vec3 bevN = normalize(nView + 0.90 * (voxTx * normalize(vViewT1) + voxTy * normalize(vViewT2)));
-              float bevLit = dot(bevN, heroKeyV);
-              float hiEdge = voxOpenEdge * smoothstep(0.24, 0.64, bevLit);
-              float dkEdge = voxOpenEdge * smoothstep(-0.04, -0.42, bevLit);
-              celOut += mix(baseAlb * 0.34, vec3(0.38, 0.36, 0.30), 0.42) * hiEdge;
-              vec3 comicInk = vec3(0.06, 0.04, 0.11);
-              celOut = mix(celOut, comicInk, dkEdge * 0.68);
+              float litEdge = voxOpenEdge * (0.26 + 0.74 * finalLit) * smoothstep(-0.35, 0.55, wNrm.y + 0.35);
+              outCol += mix(baseAlb * 0.24, vec3(0.28, 0.27, 0.24), 0.38) * litEdge * uBevelHi;
             }
 
-            // 5. 卡通硬边侧上轮廓亮边（与外侧粗黑漫画描边形成强烈贴纸立体反差！）
-            float topLeft = clamp(dot(normalize(nView.xy + vec2(1e-4)), normalize(vec2(-0.68, 0.73))), 0.0, 1.0);
-            float rimBand = smoothstep(0.58, 0.70, 1.0 - nDotV) * (0.20 + 0.80 * topLeft);
-            celOut += uRimCol * rimBand * ${isUi ? '0.22' : '0.28'} * (0.5 + 0.5 * baseAlb);
+            // 5. 干净侧上天光轮廓亮边（无需黑描边也能一眼从背景中跳出）
+            float topSide = smoothstep(-0.32, 0.65, nView.y) * 0.75 + 0.25;
+            float rimPow = mix(2.7, 2.15, uBandSoft);
+            float rimRaw = pow(1.0 - nDotV, rimPow) * topSide;
+            float rimVal = mix(rimRaw, smoothstep(0.24, 0.44, rimRaw) * 0.85, uBandSoft * 0.72);
+            outCol += uRimCol * rimVal * uRimAmt * ${isUi ? '0.82' : '1.0'} * (0.45 + 0.55 * baseAlb) * (0.55 + 0.45 * (1.0 - shMask * 0.45));
 
-            outgoingLight = mix(outgoingLight, celOut, 0.93);
+            // 6. 可选【微勾线手办】模式：仅角色自身极细同色系染色软轮廓（绝不污染地形与草地）
+            if (uCharInk > 0.01) {
+              float sil = smoothstep(0.54, 0.78, 1.0 - nDotV);
+              float crease = (vSize.x > 0.01 && uRoundMode < 1.5) ? voxOpenEdge * (1.0 - finalLit) * 0.56 : 0.0;
+              float inkK = clamp(max(sil * 0.90, crease), 0.0, 1.0) * uCharInk;
+              vec3 tintedInk = baseAlb * vec3(0.20, 0.17, 0.27) + vec3(0.022, 0.016, 0.040);
+              outCol = mix(outCol, tintedInk, inkK);
+            }
+
+            outgoingLight = outCol;
           }
           #include <opaque_fragment>`,
         );
   };
-  mat.customProgramCacheKey = () => `worm_actor_vox_pbr_v2_${isUi ? 'ui' : 'w'}`;
+  mat.customProgramCacheKey = () => `worm_actor_vox_pbr_v3_${isUi ? 'ui' : 'w'}`;
   return mat;
 }
 

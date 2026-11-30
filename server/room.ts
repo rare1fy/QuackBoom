@@ -7,6 +7,7 @@ import {
   type HeroId,
   type SquadDeployUnit,
 } from '../src/core/worm/campaign';
+import { EMOTE_IDS, type EmoteId } from '../src/core/worm/cosmetics';
 import {
   BIOME_IDS,
   MUTATOR_IDS,
@@ -130,6 +131,7 @@ export class GameRoom {
   private matchBase: Omit<MatchStartPayload, 'myTeam'> | null = null;
   private pendingIntents: [TurnIntent | null, TurnIntent | null] = [null, null];
   private lastIntentAt: [number, number] = [0, 0];
+  private lastEmoteAt: [number, number] = [0, 0];
   private rematchVotes: [boolean, boolean] = [false, false];
   private botThinkDelay = 0;
   private lastTrackedTurn = -1;
@@ -488,6 +490,37 @@ export class GameRoom {
     this.lastActiveAt = Date.now();
   }
 
+  /** 双方回合随时可发的局内表情与 3D 嘲讽动作同步（内置 2.2s 防刷屏冷却） */
+  receiveEmote(playerId: string, emoteId: EmoteId, wormId?: number): void {
+    if (this.status !== 'playing' || !this.sim || this.sim.phase === 'over') return;
+    if (!EMOTE_IDS.includes(emoteId)) return;
+    const team = this.teamOf(playerId);
+    if (team === null) return;
+    const now = Date.now();
+    if (now - this.lastEmoteAt[team] < 2200) return;
+    this.lastEmoteAt[team] = now;
+    this.lastActiveAt = now;
+
+    // 优先使用指定存活我方角色，否则默认选中当前回合行动者或首位存活队友
+    let targetWorm =
+      typeof wormId === 'number'
+        ? this.sim.worms.find(w => w.id === wormId && w.team === team && w.alive)
+        : undefined;
+    if (!targetWorm) {
+      const act = this.sim.activeWorm;
+      if (act && act.team === team && act.alive) targetWorm = act;
+      else targetWorm = this.sim.worms.find(w => w.team === team && w.alive);
+    }
+    if (!targetWorm) return;
+
+    this.broadcast({
+      t: 'emote',
+      team,
+      emoteId,
+      wormId: targetWorm.id,
+    });
+  }
+
   receiveSurrender(playerId: string): void {
     if (this.status !== 'playing' || !this.sim || this.sim.phase === 'over') return;
     const team = this.teamOf(playerId);
@@ -602,6 +635,20 @@ export class GameRoom {
 
       const evs = sim.step(SUB_DT, stepIntent);
       for (const ev of evs) {
+        // 10s 拟真补位 AI 在战况触发时自动回发表情互动（增强联机对手真实感）
+        if (ev.type === 'bark') {
+          const bw = sim.worms[ev.wormId];
+          if (bw && bw.alive && this.seats[bw.team]?.isBot && now - this.lastEmoteAt[bw.team] >= 4800) {
+            let botEmote: EmoteId | null = null;
+            if (ev.kind === 'kill') botEmote = Math.random() < 0.55 ? 'laugh' : 'bye';
+            else if (ev.kind === 'bigHurt' || ev.kind === 'nearWater') botEmote = 'sweat';
+            else if (ev.kind === 'miss') botEmote = Math.random() < 0.5 ? 'dizzy' : 'question';
+            if (botEmote) {
+              this.lastEmoteAt[bw.team] = now;
+              this.broadcast({ t: 'emote', team: bw.team, emoteId: botEmote, wormId: bw.id });
+            }
+          }
+        }
         if (ev.type === 'boom') {
           this.carveLog.push({ x: ev.x, y: ev.y, r: ev.radius });
           // 网络包剥离冗余碎块数组（客户端通过本地确定性 carve 重建完全一致的碎石粒子）

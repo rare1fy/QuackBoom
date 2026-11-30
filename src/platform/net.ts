@@ -16,6 +16,7 @@ import {
   buildSquadDeployList,
   type SaveData,
 } from '../core/worm/campaign';
+import type { EmoteId } from '../core/worm/cosmetics';
 import type { TurnIntent, WormEv } from '../core/worm/sim';
 import { G } from './index';
 
@@ -132,6 +133,7 @@ export interface NetCallbacks {
     snap: SimSnapshot,
   ) => void;
   onStateTick?: (tick: number, snap: SimSnapshot, events: WormEv[]) => void;
+  onEmote?: (team: 0 | 1, emoteId: EmoteId, wormId: number) => void;
   onPeerStatus?: (team: 0 | 1, online: boolean, aiTakeover: boolean) => void;
   onRematchState?: (votes: [boolean, boolean]) => void;
   onMatchOver?: (
@@ -459,6 +461,11 @@ export class NetClient {
         break;
       }
 
+      case 'emote': {
+        this.cb.onEmote?.(msg.team, msg.emoteId, msg.wormId);
+        break;
+      }
+
       case 'peer_status': {
         this.cb.onPeerStatus?.(msg.team, msg.online, msg.aiTakeover);
         break;
@@ -572,6 +579,11 @@ export class NetClient {
     if (this.state !== 'online') return;
     this.seq = (this.seq + 1) & 0x7fffffff;
     this.send({ t: 'turn_intent', seq: this.seq, intent });
+  }
+
+  sendEmote(emoteId: EmoteId, wormId?: number): void {
+    if (this.state !== 'online') return;
+    this.send({ t: 'emote', emoteId, wormId });
   }
 
   surrenderMatch(): void {

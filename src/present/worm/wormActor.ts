@@ -6,6 +6,7 @@ import { scene, camera } from '../engine/world';
 import { resetPose, rot, mov, Spring, curve } from '../actors/rig';
 import { glow } from '../look/toon';
 import { WEAPONS, type BirdKind, type SpeciesId, type WeaponId } from '../../core/worm/data';
+import type { EmoteId } from '../../core/worm/cosmetics';
 import type { Sim, Worm } from '../../core/worm/sim';
 import { buildWormRig, WORM_CELL, type WormRig } from './wormBody';
 import { buildWeaponMesh } from './weapons3d';
@@ -87,10 +88,12 @@ export class WormActor {
   private flashT = 0;
   private sinkOffset = 0;
 
-  // 攻击后坐力 / 挥棒计时
+  // 攻击后坐力 / 挥棒计时 + 局内 3D 嘲讽表情动作
   private atkWeapon: WeaponId | null = null;
   private atkT = 99;
   private atkDur = 0.32;
+  private emoteId: EmoteId | null = null;
+  private emoteT = 0;
 
   constructor(worm: Worm, species: SpeciesId = 'duck') {
     this.root = new THREE.Group();
@@ -147,6 +150,13 @@ export class WormActor {
   triggerBackflip(): void {
     this.backflipT = 0;
     this.squashSpring.kick(3.2);
+  }
+
+  /** 触发局内 3D 角色嘲讽动作演出（墨镜大笑/撅臀摇尾/歪头问号/抱头抖动等，对手回合亦可随时播放！） */
+  triggerEmote(emoteId: EmoteId): void {
+    this.emoteId = emoteId;
+    this.emoteT = 1.9;
+    this.squashSpring.kick(emoteId === 'sweat' ? -2.2 : 3.2);
   }
 
   private ensureWeaponShown(w: WeaponId | null): void {
@@ -470,7 +480,51 @@ export class WormActor {
       rot(B.bandTail, 0.18 + Math.sin(time * 5.2 + this.idleSeed) * 0.16 + windPush, Math.cos(time * 3.8) * 0.12, 0);
     }
 
-    this.rig.turnGroup.rotation.set(pitchBody, yaw, rollZ);
+    // ---------------------------------------------------------------- 4.5 局内 3D 嘲讽动作叠层（双方回合均可实时演绎！）
+    let emoteYawAdd = 0;
+    if (this.emoteT > 0 && this.emoteId && worm.grounded && !worm.skid && !worm.pendingDeath) {
+      this.emoteT = Math.max(0, this.emoteT - stepDt);
+      const em = this.emoteId;
+      if (em === 'laugh') {
+        pitchBody -= 0.18 + Math.sin(time * 22) * 0.12;
+        sy *= 1 + Math.abs(Math.sin(time * 18)) * 0.12;
+        if (B.wings) { B.wings.scale.set(1.36, 1.12, 1); rot(B.wings, Math.sin(time * 36) * 0.56, 0, 0); }
+        if (B.jaw) rot(B.jaw, 0.55 + Math.abs(Math.sin(time * 22)) * 0.25, 0, 0);
+      } else if (em === 'taunt') {
+        // 经典百战天虫式转身撅臀摇尾巴挑衅！
+        emoteYawAdd = Math.PI * 0.85 * worm.facing + Math.sin(time * 24) * 0.35;
+        pitchBody += 0.28;
+        rollZ += Math.sin(time * 24) * 0.24;
+        if (B.wings) rot(B.wings, Math.sin(time * 26) * 0.4, 0, 0);
+      } else if (em === 'question') {
+        if (B.head) rot(B.head, 0.05, 0.22, 0.46 * worm.facing);
+        this.rig.browL.rotation.z = -0.35;
+        this.rig.browR.rotation.z = 0.12;
+      } else if (em === 'yawn') {
+        sy *= 0.92;
+        pitchBody -= 0.12;
+        if (B.jaw) rot(B.jaw, 0.74, 0, 0);
+      } else if (em === 'sweat') {
+        sy *= 0.86;
+        rollZ += Math.sin(time * 46) * 0.14;
+        if (B.wings) { B.wings.scale.set(1.22, 1.3, 1); rot(B.wings, -0.95 + Math.sin(time * 38) * 0.18, 0, 0); }
+        if (B.jaw) rot(B.jaw, 0.62, 0, 0);
+      } else if (em === 'bye') {
+        sy *= 1 + Math.abs(Math.sin(time * 14)) * 0.16;
+        if (B.wings) { B.wings.scale.set(1.38, 1.15, 1); rot(B.wings, -0.5 + Math.sin(time * 32) * 0.55, 0, 0); }
+        if (B.jaw) rot(B.jaw, 0.35, 0, 0);
+      } else if (em === 'salute') {
+        sy *= 1.08;
+        if (B.wings) rot(B.wings, -0.82, 0, 0);
+      } else if (em === 'dizzy') {
+        rollZ += Math.sin(time * 12) * 0.28;
+        pitchBody += Math.cos(time * 10) * 0.18;
+        if (B.head) rot(B.head, 0.2, Math.sin(time * 14) * 0.35, 0);
+      }
+      if (this.emoteT <= 0) this.emoteId = null;
+    }
+
+    this.rig.turnGroup.rotation.set(pitchBody, yaw + emoteYawAdd, rollZ);
     this.rig.turnGroup.scale.set(sx, sy, sz);
 
     // ---------------------------------------------------------------- 5. 背部双罐喷气背囊与火焰特效
@@ -1018,7 +1072,7 @@ export class AimGuide {
     this.slingBandMesh.instanceMatrix.needsUpdate = true;
   }
 
-  sync(sim: Sim, time: number, sling?: SlingPullVisual, canShowGuide?: boolean): void {
+  sync(sim: Sim, time: number, sling?: SlingPullVisual, canShowGuide?: boolean, fullArcAllowed = false): void {
     this.hideAll();
 
     const w = sim.activeWorm;
@@ -1160,9 +1214,9 @@ export class AimGuide {
       this.protractorMesh.count = 0;
       this.protractorMesh.visible = false;
 
-      // 仅在实验室愤怒小鸟拉弓模式下保留全程落点预测；正式百战天虫锁角蓄力模式展示清晰前段仰角导引珠 + 准星！
-      if (sling?.active && !sling.cancel) {
-        const ch = Math.max(0.1, sim.charge);
+      // 实验室拉弓模式 或 PVE 开启「风偏瞄准仪 (IAA)」时展开 42 球全程风偏落点预测；经典/联机默认展示前段短虚线！
+      if ((sling?.active && !sling.cancel) || fullArcAllowed) {
+        const ch = sim.charging ? Math.max(0.1, sim.charge) : 0.62;
         const fullArc = sim.previewFullArc(ch, 5.4, 0.04);
         const rawPts = fullArc.pts;
         if (rawPts.length >= 2) {

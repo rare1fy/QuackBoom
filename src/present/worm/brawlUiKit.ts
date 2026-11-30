@@ -5,6 +5,7 @@ import bannersAtlasUrl from '../../assets/ui/brawl_banners.webp?inline';
 import portraitsAtlasUrl from '../../assets/ui/brawl_portraits.webp?inline';
 import fxAtlasUrl from '../../assets/ui/brawl_fx.webp?inline';
 import backdropsAtlasUrl from '../../assets/ui/brawl_backdrops.webp?inline';
+import emotesAtlasUrl from '../../assets/ui/brawl_emotes.webp?inline';
 import { HERO_IDS, HERO_SPECS, type HeroId } from '../../core/worm/campaign';
 import type { WeaponId } from '../../core/worm/data';
 import { makeCanvas, type Platform } from '../../platform/index';
@@ -14,19 +15,21 @@ import type { UiLayer } from '../ui3d/layer';
 import {
   BRAWL_BACKDROPS,
   BRAWL_BANNERS,
+  BRAWL_EMOTES,
   BRAWL_FX,
   BRAWL_ICONS,
   BRAWL_PORTRAITS,
   MUTATOR_ICON_MAP,
   type BrawlBackdropId,
   type BrawlBannerId,
+  type BrawlEmoteIconId,
   type BrawlFxId,
   type BrawlIconId,
 } from './brawlAtlasData';
 import { buildWormRig } from './wormBody';
 
 export { MUTATOR_ICON_MAP };
-export type { BrawlBackdropId, BrawlBannerId, BrawlFxId, BrawlIconId };
+export type { BrawlBackdropId, BrawlBannerId, BrawlEmoteIconId, BrawlFxId, BrawlIconId };
 
 export const DESIGN_W = 1536;
 export const DESIGN_H = 1024;
@@ -438,6 +441,7 @@ let bannersImg: CanvasImageSource | null = null;
 let portraitsImg: CanvasImageSource | null = null;
 let fxImg: CanvasImageSource | null = null;
 let backdropsImg: CanvasImageSource | null = null;
+let emotesImg: CanvasImageSource | null = null;
 const backdropTexCache = new Map<BrawlBackdropId, THREE.CanvasTexture>();
 
 let assetsStarted = false;
@@ -501,6 +505,12 @@ export function initBrawlUiAssets(platform?: Platform): void {
     .then(im => {
       backdropsImg = im as CanvasImageSource;
       backdropTexCache.clear();
+      assetVer++;
+    })
+    .catch(() => {});
+  loader(emotesAtlasUrl)
+    .then(im => {
+      emotesImg = im as CanvasImageSource;
       assetVer++;
     })
     .catch(() => {});
@@ -1284,6 +1294,100 @@ export function drawBrawlIcon(
     ctx.fill();
     ctx.lineWidth = 3;
     ctx.strokeStyle = BS_INK;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** 绘制 worm-22 12 格高精体素表情 / 墓碑 / IAA 激励视频与星徽箱图标（1px UV 安全内缩零出血） */
+export function drawBrawlEmoteIcon(
+  ctx: CanvasRenderingContext2D,
+  id: BrawlEmoteIconId,
+  cx: number,
+  cy: number,
+  size: number,
+  rot = 0,
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (rot !== 0) ctx.rotate(rot);
+  if (emotesImg) {
+    const [sx, sy, sw, sh] = BRAWL_EMOTES[id];
+    ctx.drawImage(emotesImg, sx + 1, sy + 1, sw - 2, sh - 2, -size * 0.5, -size * 0.5, size, size);
+  } else {
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.36, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffe135';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = BS_INK;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** 绘制经典石碑或鸭皇冠座碑矢量预览（配合黄金咸鱼碑/黄金马桶碑图集覆盖全部 4 款墓碑） */
+export function drawGraveIcon(
+  ctx: CanvasRenderingContext2D,
+  graveId: 'classic' | 'salted_fish' | 'gold_toilet' | 'crown_duck',
+  cx: number,
+  cy: number,
+  size: number,
+): void {
+  if (graveId === 'salted_fish') {
+    drawBrawlEmoteIcon(ctx, 'grave_fish', cx, cy, size);
+    return;
+  }
+  if (graveId === 'gold_toilet') {
+    drawBrawlEmoteIcon(ctx, 'grave_toilet', cx, cy, size);
+    return;
+  }
+  ctx.save();
+  ctx.translate(cx, cy);
+  const s = size / 100;
+  ctx.scale(s, s);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = BS_INK;
+  ctx.lineWidth = 5;
+
+  // 石座
+  ctx.fillStyle = graveId === 'crown_duck' ? '#3a4f7a' : '#7b8aa0';
+  ctx.beginPath();
+  ctx.roundRect(-30, 18, 60, 22, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  // 碑体
+  ctx.fillStyle = graveId === 'crown_duck' ? '#6b86bf' : '#aebcd0';
+  ctx.beginPath();
+  ctx.roundRect(-22, -22, 44, 42, [18, 18, 4, 4]);
+  ctx.fill();
+  ctx.stroke();
+
+  if (graveId === 'classic') {
+    // 经典十字刻痕
+    ctx.fillStyle = '#53627a';
+    ctx.fillRect(-4, -12, 8, 24);
+    ctx.fillRect(-11, -5, 22, 7);
+  } else {
+    // 传奇三齿王冠顶饰
+    ctx.fillStyle = '#ffd629';
+    ctx.beginPath();
+    ctx.moveTo(-22, -18);
+    ctx.lineTo(-26, -38);
+    ctx.lineTo(-10, -28);
+    ctx.lineTo(0, -44);
+    ctx.lineTo(10, -28);
+    ctx.lineTo(26, -38);
+    ctx.lineTo(22, -18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#38d9ff';
+    ctx.beginPath();
+    ctx.arc(0, -24, 5.5, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
   }
   ctx.restore();

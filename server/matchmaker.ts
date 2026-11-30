@@ -370,6 +370,13 @@ export class Matchmaker {
         break;
       }
 
+      case 'emote': {
+        if (!session.roomCode) return;
+        const room = this.rooms.get(session.roomCode);
+        room?.receiveEmote(session.playerId, msg.emoteId, msg.wormId);
+        break;
+      }
+
       case 'match_surrender': {
         if (!session.roomCode) return;
         const room = this.rooms.get(session.roomCode);

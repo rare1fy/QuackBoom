@@ -6,6 +6,11 @@
 // - 右下经典百战天虫三大圆钮：单枚大号【当前武器】球（点击居中弹出 4×2 巨图标全军火库）+ 翠绿【跳跃 · 双击空翻】球 + 超大琥珀金【按住蓄力 / 开火】主球（支持往返蓄力与滑出松手取消发射）
 import type { HeroId } from '../../core/worm/campaign';
 import {
+  DEFAULT_EQUIPPED_EMOTES,
+  EMOTE_SPECS,
+  type EmoteId,
+} from '../../core/worm/cosmetics';
+import {
   CARD_COSTS,
   FUSE_WEAPONS,
   JETPACK_DROP_WEAPONS,
@@ -19,6 +24,7 @@ import {
   WEAPON_TEXT,
 } from '../../core/worm/names';
 import { V3 } from '../engine/world';
+import { RENDER_LOOK } from '../look/pbr';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import type { Sim, Worm } from '../../core/worm/sim';
@@ -34,6 +40,7 @@ import {
   BS_NAVY_LIP,
   BS_NAVY_TOP,
   BS_ORANGE_BOT,
+  BS_ORANGE_LIP,
   BS_ORANGE_TOP,
   BS_PURPLE_BOT,
   BS_PURPLE_TOP,
@@ -49,6 +56,7 @@ import {
   DESIGN_H,
   DESIGN_W,
   WEAPON_ICON_MAP,
+  drawBrawlEmoteIcon,
   drawBrawlIcon,
   drawBrawlProgressBar,
   drawBrawlText,
@@ -88,6 +96,11 @@ export interface HudActions {
   onSetAim?: (aimRad: number, facing?: 1 | -1) => void;
   onStepAimDeg?: (deltaDeg: number) => void;
   onChargeCancelHover?: (hoveringCancel: boolean) => void;
+  onCycleLook?: () => void;
+  onSendEmote?: (emoteId: EmoteId) => void;
+  onToggleMuteEmote?: () => void;
+  onRequestPveAimAd?: () => void;
+  onRequestPveAirdropAd?: () => void;
 }
 
 export interface StickTouchState {
@@ -440,6 +453,7 @@ export class WormHud {
   private qTopBar: BrawlQuad;
   private qMutPill: BrawlQuad;
   private qNetPill: BrawlQuad;
+  private qLookBtn: BrawlQuad;
 
   private lastMyTeam: 0 | 1 = 0;
   private lastOnlineInfo:
@@ -471,6 +485,17 @@ export class WormHud {
   private qPauseScrim: BrawlQuad;
   private qPauseModal: BrawlQuad;
   private qWormBars: BrawlQuad[] = [];
+  // worm-22: 局内表情轮盘 + 嘲讽漫画气泡 + 一键静音表情 + PVE 公平 IAA 按钮
+  private qEmoteBtn: BrawlQuad;
+  private qEmoteFan: BrawlQuad;
+  private qMuteEmoteBtn: BrawlQuad;
+  private qPveAimBtn: BrawlQuad;
+  private qPveDropBtn: BrawlQuad;
+  private qEmoteBubbles: [BrawlQuad, BrawlQuad];
+  private emoteWheelOpen = false;
+  private emoteCooldownEndMs = 0;
+  private lastEmoteList: [EmoteId, EmoteId, EmoteId, EmoteId] = [...DEFAULT_EQUIPPED_EMOTES];
+  private activeBubbles: Array<{ wormId: number; emoteId: EmoteId; life: number; maxLife: number }> = [];
 
   private jumpPid: number | null = null;
   private aimPid: number | null = null;
@@ -482,6 +507,7 @@ export class WormHud {
   private spySp = new Spring(320, 18);
   private homeSp = new Spring(320, 18);
   private skipSp = new Spring(320, 18);
+  private lookSp = new Spring(320, 18);
   private aimStepSp = new Spring(340, 19);
   private cardSp = [new Spring(330, 18), new Spring(330, 18), new Spring(330, 18), new Spring(330, 18)];
   private crateSp = new Spring(300, 18);
@@ -511,6 +537,7 @@ export class WormHud {
     this.qTopBar = new BrawlQuad(host, 24);
     this.qMutPill = new BrawlQuad(host, 23);
     this.qNetPill = new BrawlQuad(host, 24);
+    this.qLookBtn = new BrawlQuad(host, 24);
 
     this.qAimSlider = new BrawlQuad(host, 25);
     this.qDockArc = new BrawlQuad(host, 23);
@@ -527,6 +554,12 @@ export class WormHud {
     this.qCancelZone = new BrawlQuad(host, 28);
 
     this.qStick = new BrawlQuad(host, 24);
+    this.qEmoteBtn = new BrawlQuad(host, 27);
+    this.qEmoteFan = new BrawlQuad(host, 26);
+    this.qMuteEmoteBtn = new BrawlQuad(host, 25);
+    this.qPveAimBtn = new BrawlQuad(host, 25);
+    this.qPveDropBtn = new BrawlQuad(host, 25);
+    this.qEmoteBubbles = [new BrawlQuad(host, 29), new BrawlQuad(host, 29)];
 
     // 遮罩层置于 31，军火库弹窗 32，暂停弹窗 33，彻底杜绝遮罩倒盖内容
     this.qPauseScrim = new BrawlQuad(host, 31);
@@ -549,6 +582,7 @@ export class WormHud {
       this.qTopBar,
       this.qMutPill,
       this.qNetPill,
+      this.qLookBtn,
       this.qAimSlider,
       this.qDockArc,
       ...this.qCards,
@@ -558,6 +592,12 @@ export class WormHud {
       this.qFireBtn,
       this.qRackModal,
       this.qStick,
+      this.qEmoteBtn,
+      this.qEmoteFan,
+      this.qMuteEmoteBtn,
+      this.qPveAimBtn,
+      this.qPveDropBtn,
+      ...this.qEmoteBubbles,
       this.qCancelZone,
       this.qPauseScrim,
       this.qPauseModal,
@@ -570,6 +610,18 @@ export class WormHud {
 
   hideAllText(): void {
     this.hideAll();
+  }
+
+  /** 在指定角色头顶弹出体素卡通嘲讽漫画气泡（2.1s 自动淡出，支持我方/对手/AI 同时弹出） */
+  showEmoteBubble(wormId: number, emoteId: EmoteId): void {
+    this.activeBubbles = this.activeBubbles.filter(b => b.wormId !== wormId);
+    this.activeBubbles.push({ wormId, emoteId, life: 2.15, maxLife: 2.15 });
+    if (this.activeBubbles.length > 2) this.activeBubbles.shift();
+  }
+
+  clearEmoteBubbles(): void {
+    this.activeBubbles = [];
+    this.emoteWheelOpen = false;
   }
 
   layout(w: number, h: number): void {
@@ -779,6 +831,61 @@ export class WormHud {
       if (this.overviewOn === prev) this.overviewOn = !prev;
       return true;
     }
+    if (this.qLookBtn.hit(x, y, 8)) {
+      this.lookSp.kick(12);
+      this.actions.onCycleLook?.();
+      return true;
+    }
+    if (this.qMuteEmoteBtn.mesh.visible && this.qMuteEmoteBtn.hit(x, y, 8)) {
+      this.actions.onToggleMuteEmote?.();
+      return true;
+    }
+    if (this.qPveAimBtn.mesh.visible && this.qPveAimBtn.hit(x, y, 6)) {
+      this.actions.onRequestPveAimAd?.();
+      return true;
+    }
+    if (this.qPveDropBtn.mesh.visible && this.qPveDropBtn.hit(x, y, 6)) {
+      this.actions.onRequestPveAirdropAd?.();
+      return true;
+    }
+    // 左下表情开关钮 & 4 格扇形表情轮盘（双方回合随时可发，2.5s 防刷屏冷却！）
+    if (this.qEmoteBtn.mesh.visible && this.qEmoteBtn.hit(x, y, 10)) {
+      this.emoteWheelOpen = !this.emoteWheelOpen;
+      return true;
+    }
+    if (this.emoteWheelOpen && this.qEmoteFan.mesh.visible && this.qEmoteFan.hit(x, y, 8)) {
+      const lu = Math.max(0.01, this.vp.u);
+      const lx = (x - (this.qEmoteFan.cx - this.qEmoteFan.w * 0.5)) / lu;
+      const ly = (y - (this.qEmoteFan.cy - this.qEmoteFan.h * 0.5)) / lu;
+      // 4 枚扇形弧槽坐标中心（对应 draw 里的 fanCenters）
+      const fanCenters: Array<[number, number]> = [
+        [76, 62],
+        [176, 86],
+        [248, 162],
+        [268, 258],
+      ];
+      let bestIdx = -1;
+      let bestD = 72;
+      for (let fi = 0; fi < 4; fi++) {
+        const d = Math.hypot(lx - fanCenters[fi][0], ly - fanCenters[fi][1]);
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = fi;
+        }
+      }
+      if (bestIdx >= 0) {
+        const nowMs = performance.now();
+        if (nowMs >= this.emoteCooldownEndMs) {
+          this.emoteCooldownEndMs = nowMs + 2500;
+          const pickedEm = this.lastEmoteList[bestIdx];
+          this.emoteWheelOpen = false;
+          if (pickedEm) this.actions.onSendEmote?.(pickedEm);
+        } else {
+          this.emoteWheelOpen = false;
+        }
+        return true;
+      }
+    }
     if (this.qSkipBtn.mesh.visible && this.qSkipBtn.hit(x, y, 6)) {
       this.skipSp.kick(12);
       this.actions.onEndTurn?.();
@@ -920,6 +1027,13 @@ export class WormHud {
       chargePct?: number;
       chargeCancel?: boolean;
       lastShotPct?: number;
+      /** worm-22: 4 格局内快捷表情 + 静音对手表情态 + PVE 公平 IAA 辅助开关 */
+      equippedEmotes?: [EmoteId, EmoteId, EmoteId, EmoteId];
+      trialEmoteId?: EmoteId | null;
+      emoteMuted?: boolean;
+      isPveMode?: boolean;
+      pveAimUnlocked?: boolean;
+      pveDropUsed?: boolean;
       sling?: {
         active: boolean;
         cancel: boolean;
@@ -952,6 +1066,17 @@ export class WormHud {
     const curW = sim.weapon;
     const aw = sim.activeWorm;
     const jetpackOn = !!(aw && aw.alive && aw.jetpack);
+
+    // 同步本局可用 4 格快捷表情（若有赛前 IAA 免费试嘲，自动替换第 4 格方便直接体验！）
+    const baseEmotes = ctrl.equippedEmotes ?? DEFAULT_EQUIPPED_EMOTES;
+    this.lastEmoteList = [
+      baseEmotes[0],
+      baseEmotes[1],
+      baseEmotes[2],
+      ctrl.trialEmoteId ?? baseEmotes[3],
+    ];
+    for (const b of this.activeBubbles) b.life -= Math.min(0.05, Math.max(0, dt));
+    this.activeBubbles = this.activeBubbles.filter(b => b.life > 0);
 
     // 1. 左上：C1 轻量战术钮（【暂停】 + 【全岛远景】 + 【跳过】胶囊）
     if (this.actions.onTogglePause || this.actions.onReturnLobby) {
@@ -1102,6 +1227,51 @@ export class WormHud {
             maxWidth: 168,
           });
         },
+      );
+    }
+
+    // 右上轻巧【画风实时切换】胶囊（局内随时一键切换五套渲染/配色对比，联机态自动避让到联机胶囊下方）
+    if (this.actions.onCycleLook) {
+      const lookPress = this.lookSp.step(0, dt);
+      const lp = RENDER_LOOK.preset;
+      const [lTop, lBot] = lp.pillColors;
+      const lookY = ctrl.onlineInfo ? 82 : 20;
+      this.qLookBtn.place(
+        L,
+        vp,
+        1276,
+        lookY,
+        228,
+        52,
+        1,
+        0,
+        `c1LookPill|${lp.id}`,
+        ctx => {
+          ctx.beginPath();
+          ctx.roundRect(6, 5, 216, 42, 21);
+          const lg = ctx.createLinearGradient(0, 5, 0, 47);
+          lg.addColorStop(0, lTop);
+          lg.addColorStop(1, lBot);
+          ctx.fillStyle = lg;
+          ctx.fill();
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = BS_INK;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.roundRect(10, 8, 208, 12, 6);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+          ctx.fill();
+
+          drawBrawlText(ctx, `画风: ${lp.label}`, 104, 27, {
+            size: 18,
+            color: '#ffffff',
+            strokeW: 5.0,
+            maxWidth: 168,
+          });
+          drawVectorChevron(ctx, 202, 26, 13, 'right', '#ffe94a');
+        },
+        { scale: 1 - lookPress * 0.05, offsetY: lookPress * 2 },
       );
     }
 
@@ -2208,6 +2378,253 @@ export class WormHud {
       this.stickHome.x = this.qStick.cx;
       this.stickHome.y = this.qStick.cy;
       this.stickSize = Math.max(88, Math.round(172 * u));
+    }
+
+    // 6.5 左下表情按钮 + 4 格扇形弧盘（严格对齐 concept_combat_emote_iaa.jpg，双方回合随时可互呛！）
+    if (!this.overviewOn) {
+      const cdLeft = Math.max(0, (this.emoteCooldownEndMs - performance.now()) / 2500);
+      const cdBucket = Math.round(cdLeft * 12);
+      const emMainIcon = EMOTE_SPECS[this.lastEmoteList[0]]?.icon ?? 'em_laugh';
+      this.qEmoteBtn.place(
+        L,
+        vp,
+        244,
+        742,
+        102,
+        102,
+        0,
+        1,
+        `c1EmBtnV22|${this.emoteWheelOpen}|${cdBucket}|${emMainIcon}|${assetVer}`,
+        ctx => {
+          drawArenaCircleBtn(
+            ctx,
+            51,
+            51,
+            42,
+            this.emoteWheelOpen ? '#fff052' : '#ffcf24',
+            this.emoteWheelOpen ? '#f59200' : '#d67200',
+            {
+              rimCol: '#fff8b0',
+              glowCol: this.emoteWheelOpen ? '#ffe938' : undefined,
+              borderW: 4.5,
+            },
+          );
+          drawBrawlEmoteIcon(ctx, emMainIcon, 51, 51, 66);
+          if (cdLeft > 0) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(51, 51);
+            ctx.arc(51, 51, 41, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * cdLeft);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(8, 16, 40, 0.58)';
+            ctx.fill();
+            ctx.restore();
+          }
+        },
+      );
+
+      if (this.emoteWheelOpen) {
+        const emKey = this.lastEmoteList.join(',');
+        this.qEmoteFan.place(
+          L,
+          vp,
+          26,
+          652,
+          334,
+          334,
+          0,
+          1,
+          `c1EmFanV22|${emKey}|${assetVer}`,
+          ctx => {
+            // 贴合圆摇杆外沿的半透明深蓝扇形弧底板
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(134, 224, 174, -Math.PI * 0.64, Math.PI * 0.14);
+            ctx.arc(134, 224, 96, Math.PI * 0.14, -Math.PI * 0.64, true);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(14, 34, 76, 0.88)';
+            ctx.fill();
+            ctx.lineWidth = 4.2;
+            ctx.strokeStyle = BS_INK;
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(92, 220, 255, 0.55)';
+            ctx.lineWidth = 2.0;
+            ctx.stroke();
+            ctx.restore();
+
+            const fanCenters: Array<[number, number]> = [
+              [76, 62],
+              [176, 86],
+              [248, 162],
+              [268, 258],
+            ];
+            for (let fi = 0; fi < 4; fi++) {
+              const [fx, fy] = fanCenters[fi];
+              const eid = this.lastEmoteList[fi];
+              const spec = EMOTE_SPECS[eid];
+              ctx.beginPath();
+              ctx.arc(fx, fy, 42, 0, Math.PI * 2);
+              ctx.fillStyle = 'rgba(22, 56, 122, 0.92)';
+              ctx.fill();
+              ctx.lineWidth = 3.6;
+              ctx.strokeStyle = '#38dcff';
+              ctx.stroke();
+              if (spec) {
+                drawBrawlEmoteIcon(ctx, spec.icon, fx, fy, 70);
+              }
+            }
+          },
+        );
+      }
+
+      // 顶部中央对手头像旁：一键静音对手表情按钮
+      const muted = !!ctrl.emoteMuted;
+      this.qMuteEmoteBtn.place(
+        L,
+        vp,
+        1014,
+        24,
+        62,
+        62,
+        0.5,
+        0,
+        `c1MuteEm|${muted}|${assetVer}`,
+        ctx => {
+          drawArenaCircleBtn(
+            ctx,
+            31,
+            31,
+            24,
+            muted ? '#6b2938' : '#244b85',
+            muted ? '#3b121c' : '#10244a',
+            { rimCol: muted ? '#ff8a96' : 'rgba(130, 198, 255, 0.45)', borderW: 3.4 },
+          );
+          drawBrawlIcon(ctx, muted ? 'sound_off' : 'sound_on', 31, 31, 32);
+        },
+      );
+
+      // PVE 模式专属公平 IAA 战术胶囊（绝不在联机 PVP 中显示！）
+      if (ctrl.isPveMode) {
+        const aimOn = !!ctrl.pveAimUnlocked;
+        this.qPveAimBtn.place(
+          L,
+          vp,
+          24,
+          104,
+          266,
+          72,
+          0,
+          0,
+          `c1PveAim|${aimOn}|${assetVer}`,
+          ctx => {
+            drawSkewPanel(ctx, 8, 8, 250, 56, {
+              skew: -0.14,
+              topCol: aimOn ? BS_GREEN_TOP : '#3be8ff',
+              botCol: aimOn ? BS_GREEN_BOT : '#127be6',
+              lipCol: aimOn ? BS_GREEN_LIP : '#084794',
+              lipH: 6,
+              borderW: 4.2,
+              radius: 12,
+              glowCol: aimOn ? undefined : '#ffe938',
+            });
+            drawBrawlEmoteIcon(ctx, 'ad_video', 46, 36, 44);
+            drawBrawlText(ctx, aimOn ? '风偏瞄准仪 · 已开' : '风偏瞄准仪 (广告)', 156, 36, {
+              size: 20,
+              color: '#ffffff',
+              strokeW: 5.5,
+              maxWidth: 174,
+            });
+          },
+        );
+
+        if (!ctrl.pveDropUsed && humanTurn && sim.phase === 'turn') {
+          this.qPveDropBtn.place(
+            L,
+            vp,
+            24,
+            180,
+            244,
+            64,
+            0,
+            0,
+            `c1PveDrop|${assetVer}`,
+            ctx => {
+              drawSkewPanel(ctx, 8, 6, 228, 50, {
+                skew: -0.14,
+                topCol: BS_ORANGE_TOP,
+                botCol: BS_ORANGE_BOT,
+                lipCol: BS_ORANGE_LIP,
+                lipH: 5,
+                borderW: 3.8,
+                radius: 10,
+              });
+              drawBrawlEmoteIcon(ctx, 'ad_video', 42, 31, 38);
+              drawBrawlText(ctx, '紧急空投 (广告)', 142, 31, {
+                size: 19,
+                color: '#ffffff',
+                strokeW: 5.2,
+                maxWidth: 158,
+              });
+            },
+          );
+        }
+      }
+    }
+
+    // 6.8 世界坐标投影：角色头顶卡通嘲讽漫画气泡（同步我方 / 联机对手 / AI 表情）
+    for (let bi = 0; bi < this.activeBubbles.length && bi < 2; bi++) {
+      const b = this.activeBubbles[bi];
+      const w = sim.worms.find(x => x.id === b.wormId);
+      if (!w || !w.alive) continue;
+      const headP = worldToUi(V3(w.x, w.y + 1.55 * (w.bodyScale || 1), 0));
+      if (headP.z >= 1) continue;
+      const spec = EMOTE_SPECS[b.emoteId];
+      if (!spec) continue;
+      const age = b.maxLife - b.life;
+      const pop = age < 0.18 ? 0.4 + 0.68 * Math.sin((age / 0.18) * Math.PI * 0.5) : 1;
+      const fade = b.life < 0.35 ? Math.max(0.05, b.life / 0.35) : 1;
+      const bw = 216 * u * pop;
+      const bh = 114 * u * pop;
+      const bx = Math.max(bw * 0.55, Math.min(vp.w - bw * 0.55, headP.x + 28 * u));
+      const by = Math.max(120 * u, headP.y - 68 * u);
+      this.qEmoteBubbles[bi].update(
+        L,
+        bx,
+        by,
+        bw,
+        bh,
+        `c1Bub|${b.emoteId}|${Math.round(fade * 8)}|${assetVer}`,
+        (ctx, cw, ch) => {
+          ctx.save();
+          ctx.scale(cw / 216, ch / 114);
+          ctx.globalAlpha = fade;
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = BS_INK;
+          ctx.lineWidth = 6;
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.roundRect(10, 8, 196, 82, 22);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(48, 86);
+          ctx.lineTo(30, 108);
+          ctx.lineTo(78, 86);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillRect(42, 80, 40, 10);
+          drawBrawlEmoteIcon(ctx, spec.icon, 52, 49, 72);
+          drawBrawlText(ctx, spec.bubbleText, 140, 49, {
+            size: 26,
+            color: '#18223d',
+            strokeW: 0,
+            maxWidth: 108,
+          });
+          ctx.restore();
+        },
+        { scale: pop },
+      );
     }
 
     // 7. 角色旁 C1 全息锁角量角器 + 弧形蓄力槽 + 「上次 XX%」力度记忆线

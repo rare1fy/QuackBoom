@@ -1,6 +1,7 @@
 // 《嘎嘎乱炸》回合抛射物理核心模拟：单人固定规则闯关、全岛不限距防坠崖点地走位、鹅鸭双阵营与 10 种奇葩词条
 import { WormAi } from './ai';
 import type { HeroId, SquadDeployUnit, StageSpec } from './campaign';
+import type { GraveId } from './cosmetics';
 import {
   CARD_COSTS,
   FUSE_WEAPONS,
@@ -40,6 +41,7 @@ export interface SimOpts {
   squad?: SquadDeployUnit[];
   squad1?: SquadDeployUnit[];
   turnSecOverride?: number;
+  teamGraves?: [GraveId, GraveId];
 }
 
 export interface Worm {
@@ -215,6 +217,7 @@ export interface Grave {
   y: number;
   team: 0 | 1;
   hat: number;
+  graveId?: GraveId;
 }
 
 export type WormEv =
@@ -406,6 +409,7 @@ export class Sim {
   playerMaxHp: number;
   squad: SquadDeployUnit[] | null;
   squad1: SquadDeployUnit[] | null;
+  teamGraves: [GraveId, GraveId];
   turnSecOverride: number | null;
   coinsEarnedInMatch: number;
   /** 点地走位剩余可用移动距离（正式玩法为无限制 999） */
@@ -468,6 +472,7 @@ export class Sim {
         : null;
     this.atkMul = this.squad ? 1 : (opts?.atkMul ?? 1);
     this.playerMaxHp = opts?.playerMaxHp ?? 100;
+    this.teamGraves = opts?.teamGraves ? [opts.teamGraves[0], opts.teamGraves[1]] : ['classic', 'classic'];
     this.coinsEarnedInMatch = 0;
 
     this.rng = new Rng(this.seed ^ 0x27d4eb2d);
@@ -753,6 +758,7 @@ export class Sim {
         y: +g.y.toFixed(3),
         team: g.team,
         hat: g.hat,
+        graveId: g.graveId,
       })),
     };
   }
@@ -2941,6 +2947,7 @@ export class Sim {
         y: Math.min(w.y + 0.7, gy),
         team: w.team,
         hat: w.hat,
+        graveId: this.teamGraves[w.team],
       });
 
       evs.push({
@@ -4777,6 +4784,77 @@ export class Sim {
       });
       occupied.push(p);
     }
+  }
+
+  /** PVE 专属 IAA 激励支援：向当前存活肥鸭头顶空投 1 个急救箱 + 1 发强力重武器补给（绝不用于联机 PVP） */
+  spawnEmergencyAirdrop(team: 0 | 1 = 0): boolean {
+    if (this.mode === 'online' || this.phase === 'over') return false;
+    const carrier =
+      (this.activeWorm && this.activeWorm.team === team && this.activeWorm.alive ? this.activeWorm : null) ??
+      this.worms.find((w) => w.team === team && w.alive);
+    if (!carrier) return false;
+    const baseX = clamp(carrier.x, -HALF_W + 3, HALF_W - 3);
+    const rarePool: WeaponId[] = ['holy', 'airstrike', 'banana', 'dynamite'];
+    const pickW = rarePool[this.rng.int(0, rarePool.length - 1)];
+    this.crates.push({
+      id: this.nextEntityId++,
+      kind: 'heal',
+      x: clamp(baseX - 1.1, -HALF_W + 2, HALF_W - 2),
+      y: Math.min(26, carrier.y + 8.5),
+      vy: 0,
+      chute: true,
+      alive: true,
+    });
+    this.crates.push({
+      id: this.nextEntityId++,
+      kind: 'ammo',
+      weapon: pickW,
+      x: clamp(baseX + 1.1, -HALF_W + 2, HALF_W - 2),
+      y: Math.min(26.5, carrier.y + 9.5),
+      vy: 0,
+      chute: true,
+      alive: true,
+    });
+    this.ammo[team][pickW] = (this.ammo[team][pickW] ?? 0) + 1;
+    return true;
+  }
+
+  /** PVE 败局 IAA 续战：复活 1 只肥鸭（满血落在安全高台），保留所有敌方剩余血量与弹坑继续决战！ */
+  reviveOneUnit(team: 0 | 1 = 0): boolean {
+    if (this.mode === 'online') return false;
+    const dead = this.worms.find((w) => w.team === team && !w.alive);
+    if (!dead) return false;
+    const spans = this.terrain.collectStandSpans(this.waterY + 1.6);
+    const pts: Array<{ x: number; y: number }> = [];
+    for (const sp of spans) {
+      pts.push({ x: (sp.x0 + sp.x1) * 0.5, y: sp.y });
+    }
+    this.rng.shuffle(pts);
+    const safePt =
+      pts.find((p) => p.y > this.waterY + 1.6) ??
+      pts[0] ?? { x: team === 0 ? -8 : 8, y: Math.max(this.waterY + 4, 10) };
+    dead.alive = true;
+    dead.drowned = false;
+    dead.pendingDeath = false;
+    dead.hp = dead.maxHp;
+    dead.x = safePt.x;
+    dead.y = safePt.y + 0.25;
+    dead.vx = 0;
+    dead.vy = 0;
+    dead.grounded = false;
+    dead.sliding = false;
+    dead.skid = false;
+    dead.hurtT = 0;
+    dead.smashPct = 0;
+    this.winner = -1;
+    this.phase = 'turn';
+    this.activeTeam = team;
+    this.activeId = dead.id;
+    this.turnTimer = this.turnSecOverride ?? SIM_CFG.turnSec;
+    this.charge = 0;
+    this.charging = false;
+    this.weapon = this.fallbackWeaponFor(team);
+    return true;
   }
 
   private findInitialTargetX(team: 0 | 1): number {

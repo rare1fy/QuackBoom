@@ -261,6 +261,19 @@ describe('QuackBoom Authoritative Multiplayer Server (worm-19)', () => {
     }
     expect(m2.match.roomCode).toBe(m1.match.roomCode);
 
+    // In-battle bubble emote sync + server 2.2s rate limit check
+    p1.client.inbox.length = 0;
+    p2.client.inbox.length = 0;
+    p1.client.send({ t: 'emote', emoteId: 'laugh' });
+    const emOnP2 = await p2.client.waitFor('emote');
+    expect(emOnP2.emoteId).toBe('laugh');
+    expect(emOnP2.team).toBe(m1.match.myTeam);
+    // Rapid spam within 2.2s must be silently ignored by server
+    p2.client.inbox.length = 0;
+    p1.client.send({ t: 'emote', emoteId: 'taunt' });
+    await new Promise((r) => setTimeout(r, 120));
+    expect(p2.client.inbox.some((m) => m.t === 'emote')).toBe(false);
+
     // Surrender ends match immediately, then mutual rematch_vote launches a brand-new round!
     p1.client.inbox.length = 0;
     p2.client.inbox.length = 0;

@@ -5,22 +5,18 @@ import {
   BOSS_STAGE_IDS,
   CAMPAIGN_STAGES,
   CHEST_COIN_COST,
-  CHEST_GEM_COST,
+  DAILY_WIN_CHEST_GOAL,
   HERO_IDS,
   HERO_SPECS,
   PASS_TIERS,
   PASS_TOKENS_PER_TIER,
   QUEST_DEFS,
   canUpgradeHero,
-  computeHeroStats,
   currentUnlockedPassTier,
   getStageSpec,
   getTodayBrawlWins,
+  getTodayDailyWins,
   hasAnyHeroRecruitable,
-  hasAnyHeroUpgradeable,
-  heroCardsNeed,
-  heroCoinsNeed,
-  heroEvoStars,
   isPassChestClaimable,
   isQuestClaimable,
   nextClaimableJourney,
@@ -32,9 +28,20 @@ import {
   type QuestId,
   type SaveData,
 } from '../../core/worm/campaign';
+import {
+  EMOTE_IDS,
+  EMOTE_SPECS,
+  GRAVE_IDS,
+  GRAVE_SPECS,
+  STARR_TIERS,
+  STARR_TIER_ORDER,
+  type CosmeticRarity,
+  type EmoteId,
+  type GraveId,
+} from '../../core/worm/cosmetics';
 import { MUTATOR_IDS, type MutatorId } from '../../core/worm/data';
 import { BIOME_NAME, MUTATOR_TEXT } from '../../core/worm/names';
-import { ACTOR_ROUND, cycleActorRoundMode, getActorRoundLabel } from '../look/pbr';
+import { ACTOR_ROUND, cycleActorRoundMode, cycleRenderLook, getActorRoundLabel, RENDER_LOOK } from '../look/pbr';
 import type { UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import {
@@ -71,12 +78,14 @@ import {
   WEAPON_ICON_MAP,
   drawA1CommanderAvatar,
   drawBrawlBanner,
+  drawBrawlEmoteIcon,
   drawBrawlFx,
   drawBrawlIcon,
   drawBrawlProgressBar,
   drawBrawlText,
   drawCircleCountBadge,
   drawEmptyBrawlStar,
+  drawGraveIcon,
   drawHeroAvatarCard,
   drawHeroPortrait,
   drawSkewBadge,
@@ -109,12 +118,22 @@ export interface LobbyActions {
   onSelectCaptain?: (heroId: HeroId) => void;
   onPreviewHero?: (heroId: HeroId) => void;
   onUpgradeOrUnlockHero?: (heroId: HeroId) => boolean | void;
+  onUnlockCosmeticAd?: (kind: 'hero' | 'emote' | 'grave', id: string) => void;
+  onEquipEmote?: (emoteId: EmoteId, slotIdx: number) => void;
+  onSelectGrave?: (graveId: GraveId) => void;
+  onPreviewGrave?: (graveId: GraveId) => void;
+  onUnlockGraveCoin?: (graveId: GraveId) => void;
+  onUnlockEmoteCoin?: (emoteId: EmoteId) => void;
+  onTrialEmoteAd?: () => void;
+  onDailyAdChest?: () => void;
+  onQuickMatch?: () => void;
+  onOpenFriendRoom?: () => void;
   onClaimJourney?: () => boolean | void;
   onClaimQuest?: (qid: QuestId) => boolean | void;
   onClaimPassChest?: () => boolean | void;
   onBeginChestSession?: () => boolean;
   onTapChest?: () => void;
-  onHeroEmote?: () => void;
+  onHeroEmote?: (emoteId?: EmoteId) => void;
   onHeroRotate?: (dx: number) => void;
   onStartBattle?: () => void;
   onStartCampaign?: (stageId: number) => void;
@@ -139,9 +158,18 @@ const RARITY_PALETTE: Record<string, { top: string; bot: string; lip: string; st
 
 const QUEST_ICONS: BrawlIconId[] = ['crest_goose', 'w_bazooka', 'trophy', 'w_banana'];
 
+export type WardrobeTab = 'skins' | 'emotes' | 'graves';
+
 export class WormLobby {
   mode: LobbySubScreen = 'home';
   inspectHeroId: HeroId = 'snowball';
+  wardrobeTab: WardrobeTab = 'emotes';
+  selectedWheelSlot = 0;
+  inspectEmoteId: EmoteId = 'laugh';
+  inspectGraveId: GraveId = 'classic';
+  wardrobeBubbleEmote: EmoteId | null = null;
+  wardrobeBubbleTimer = 0;
+  chestOddsOpen = false;
   rolledMutators: MutatorId[] = ['twin', 'roast', 'swap'];
 
   private vp: UiViewport = makeUiViewport(1536, 1024);
@@ -154,11 +182,13 @@ export class WormLobby {
 
   // 共享顶栏与导航组件
   private qJourney: BrawlQuad;
+  private qDailyWins: BrawlQuad;
   private qAudioBtn: BrawlQuad;
   private qCoins: BrawlQuad;
   private qGems: BrawlQuad;
   private qGallery: BrawlQuad;
   private qRoundBtn: BrawlQuad;
+  private qLookBtn: BrawlQuad;
   private qTopBack: BrawlQuad;
   private qPageTitle: BrawlQuad;
 
@@ -170,8 +200,11 @@ export class WormLobby {
   private qEventMini: BrawlQuad;
   private qPlayBig: BrawlQuad;
   private qOnlineHomeBtn: BrawlQuad;
+  private qTrialEmoteBtn: BrawlQuad;
+  private qQuickFriendBtn: BrawlQuad;
+  private qQuickPveBtn: BrawlQuad;
 
-  // B1 英雄养成觉醒页组件
+  // B1 个性装扮厅组件（三页签：鸭鹅外观 | 嘲讽表情 | 阵亡墓碑 · 0 数值养成）
   private qBrLeftTop: BrawlQuad;
   private qBrLeftBot: BrawlQuad;
   private qBrDossier: BrawlQuad;
@@ -179,6 +212,12 @@ export class WormLobby {
   private qBrBack: BrawlQuad;
   private qBrEquip: BrawlQuad;
   private qBrUpgrade: BrawlQuad;
+  private qWardrobeTabs: [BrawlQuad, BrawlQuad, BrawlQuad];
+  private qWheelBar: BrawlQuad;
+  private qEmoteCards: BrawlQuad[] = [];
+  private qGraveCards: BrawlQuad[] = [];
+  private qWardrobeBubble: BrawlQuad;
+  private qPreviewTauntBtn: BrawlQuad;
 
   // B2 三大赛事页组件
   private qEvCols: [BrawlQuad, BrawlQuad, BrawlQuad];
@@ -192,7 +231,7 @@ export class WormLobby {
   private qQuests: BrawlQuad[] = [];
   private passViewOffset = 0;
 
-  // B4 爆裂开箱演出页组件
+  // B4 Supercell 4 击星徽箱演出页组件（含 i 概率公示弹窗与每日广告加赠）
   private qChestConfettiL: BrawlQuad;
   private qChestConfettiR: BrawlQuad;
   private qChestRibbon: BrawlQuad;
@@ -200,6 +239,9 @@ export class WormLobby {
   private qChestLootStack: BrawlQuad;
   private qChestClaimBtn: BrawlQuad;
   private qChestAgainBtn: BrawlQuad;
+  private qChestOddsBtn: BrawlQuad;
+  private qChestOddsModal: BrawlQuad;
+  private qChestAdBtn: BrawlQuad;
   private chestRevealAge = 0;
 
   // 老虎机三转轮逐列旋转锁定状态
@@ -213,6 +255,7 @@ export class WormLobby {
   private gemPillSp = new Spring(380, 16);
   private audioSp = new Spring(340, 18);
   private roundSp = new Spring(340, 18);
+  private lookSp = new Spring(340, 18);
   private flyTickCount = 0;
 
   // 弹簧物理反馈
@@ -250,11 +293,13 @@ export class WormLobby {
     this.qBrandLogo = new BrawlQuad(host, 25);
 
     this.qJourney = new BrawlQuad(host, 24);
+    this.qDailyWins = new BrawlQuad(host, 24);
     this.qAudioBtn = new BrawlQuad(host, 25);
     this.qCoins = new BrawlQuad(host, 24);
     this.qGems = new BrawlQuad(host, 24);
     this.qGallery = new BrawlQuad(host, 24);
     this.qRoundBtn = new BrawlQuad(host, 25);
+    this.qLookBtn = new BrawlQuad(host, 25);
     this.qTopBack = new BrawlQuad(host, 26);
     this.qPageTitle = new BrawlQuad(host, 25);
 
@@ -265,6 +310,9 @@ export class WormLobby {
     this.qEventMini = new BrawlQuad(host, 25);
     this.qPlayBig = new BrawlQuad(host, 26);
     this.qOnlineHomeBtn = new BrawlQuad(host, 25);
+    this.qTrialEmoteBtn = new BrawlQuad(host, 26);
+    this.qQuickFriendBtn = new BrawlQuad(host, 25);
+    this.qQuickPveBtn = new BrawlQuad(host, 25);
 
     this.qBrLeftTop = new BrawlQuad(host, 24);
     this.qBrLeftBot = new BrawlQuad(host, 24);
@@ -275,6 +323,16 @@ export class WormLobby {
     this.qBrBack = new BrawlQuad(host, 26);
     this.qBrEquip = new BrawlQuad(host, 26);
     this.qBrUpgrade = new BrawlQuad(host, 26);
+    this.qWardrobeTabs = [new BrawlQuad(host, 26), new BrawlQuad(host, 26), new BrawlQuad(host, 26)];
+    this.qWheelBar = new BrawlQuad(host, 25);
+    for (let i = 0; i < EMOTE_IDS.length; i++) {
+      this.qEmoteCards.push(new BrawlQuad(host, 25));
+    }
+    for (let i = 0; i < GRAVE_IDS.length; i++) {
+      this.qGraveCards.push(new BrawlQuad(host, 25));
+    }
+    this.qWardrobeBubble = new BrawlQuad(host, 27);
+    this.qPreviewTauntBtn = new BrawlQuad(host, 26);
 
     this.qEvCols = [new BrawlQuad(host, 24), new BrawlQuad(host, 24), new BrawlQuad(host, 24)];
     this.qEvStart = new BrawlQuad(host, 26);
@@ -293,6 +351,9 @@ export class WormLobby {
     this.qChestLootStack = new BrawlQuad(host, 26);
     this.qChestClaimBtn = new BrawlQuad(host, 27);
     this.qChestAgainBtn = new BrawlQuad(host, 27);
+    this.qChestOddsBtn = new BrawlQuad(host, 28);
+    this.qChestOddsModal = new BrawlQuad(host, 30);
+    this.qChestAdBtn = new BrawlQuad(host, 27);
 
     this.flyFx = new UiFlyOverlay(L);
   }
@@ -317,11 +378,13 @@ export class WormLobby {
       this.qSubScrim,
       this.qBrandLogo,
       this.qJourney,
+      this.qDailyWins,
       this.qAudioBtn,
       this.qCoins,
       this.qGems,
       this.qGallery,
       this.qRoundBtn,
+      this.qLookBtn,
       this.qTopBack,
       this.qPageTitle,
       ...this.qSides,
@@ -331,6 +394,9 @@ export class WormLobby {
       this.qEventMini,
       this.qPlayBig,
       this.qOnlineHomeBtn,
+      this.qTrialEmoteBtn,
+      this.qQuickFriendBtn,
+      this.qQuickPveBtn,
       this.qBrLeftTop,
       this.qBrLeftBot,
       this.qBrDossier,
@@ -338,6 +404,12 @@ export class WormLobby {
       this.qBrBack,
       this.qBrEquip,
       this.qBrUpgrade,
+      ...this.qWardrobeTabs,
+      this.qWheelBar,
+      ...this.qEmoteCards,
+      ...this.qGraveCards,
+      this.qWardrobeBubble,
+      this.qPreviewTauntBtn,
       ...this.qEvCols,
       this.qEvStart,
       this.qOnlineEvBtn,
@@ -351,6 +423,9 @@ export class WormLobby {
       this.qChestLootStack,
       this.qChestClaimBtn,
       this.qChestAgainBtn,
+      this.qChestOddsBtn,
+      this.qChestOddsModal,
+      this.qChestAdBtn,
     ];
   }
 
@@ -438,6 +513,13 @@ export class WormLobby {
       return true;
     }
 
+    if ((this.mode === 'home' || this.mode === 'brawlers') && this.qLookBtn.hit(x, y, 6)) {
+      this.lookSp.kick(14);
+      cycleRenderLook();
+      this.actions.onHeroEmote?.();
+      return true;
+    }
+
     if ((this.mode === 'home' || this.mode === 'brawlers') && this.qRoundBtn.hit(x, y, 6)) {
       this.roundSp.kick(14);
       cycleActorRoundMode();
@@ -446,6 +528,14 @@ export class WormLobby {
     }
 
     if (this.mode === 'home') {
+      if (this.qDailyWins.hit(x, y, 4)) {
+        if (save.chests > 0 && this.actions.onBeginChestSession?.()) {
+          this.setMode('chest');
+        } else {
+          this.setMode('quests');
+        }
+        return true;
+      }
       if (this.qJourney.hit(x, y)) {
         if (nextClaimableJourney(save)) {
           const ok = this.actions.onClaimJourney?.();
@@ -464,6 +554,7 @@ export class WormLobby {
       if (this.qSides[0].hit(x, y)) {
         this.sideSp[0].kick(12);
         this.inspectHeroId = save.captainId;
+        this.inspectGraveId = save.equippedGrave;
         this.setMode('brawlers');
         return true;
       }
@@ -476,6 +567,8 @@ export class WormLobby {
         this.sideSp[2].kick(12);
         if (this.actions.onBeginChestSession?.()) {
           this.setMode('chest');
+        } else {
+          this.actions.onDailyAdChest?.();
         }
         return true;
       }
@@ -491,23 +584,39 @@ export class WormLobby {
       }
       if (this.qHeroPlate.hit(x, y)) {
         this.inspectHeroId = save.captainId;
+        this.inspectGraveId = save.equippedGrave;
         this.setMode('brawlers');
         return true;
       }
-      if (this.qOnlineHomeBtn.hit(x, y)) {
-        this.onlineHomeSp.kick(13);
-        this.setMode('online');
-        this.actions.onOpenOnline?.();
+      if (this.qTrialEmoteBtn.hit(x, y, 6)) {
+        this.actions.onTrialEmoteAd?.();
         return true;
       }
-      if (this.qEventMini.hit(x, y)) {
+      if (this.qQuickFriendBtn.hit(x, y, 4)) {
+        this.onlineHomeSp.kick(12);
+        this.setMode('online');
+        this.actions.onOpenFriendRoom?.();
+        return true;
+      }
+      if (this.qQuickPveBtn.hit(x, y, 4)) {
         this.evMiniSp.kick(12);
         this.setMode('events');
         return true;
       }
+      if (this.qEventMini.hit(x, y)) {
+        this.evMiniSp.kick(12);
+        this.setMode('online');
+        this.actions.onOpenOnline?.();
+        return true;
+      }
       if (this.qPlayBig.hit(x, y)) {
         this.playSp.kick(14);
-        this.actions.onStartBattle?.();
+        if (this.actions.onQuickMatch) {
+          this.setMode('online');
+          this.actions.onQuickMatch();
+        } else {
+          this.actions.onStartBattle?.();
+        }
         return true;
       }
 
@@ -526,40 +635,101 @@ export class WormLobby {
         this.setMode('home');
         return true;
       }
-      for (let i = 0; i < HERO_IDS.length; i++) {
-        if (this.qBrCards[i].hit(x, y, 2)) {
-          const hid = HERO_IDS[i];
-          this.inspectHeroId = hid;
-          // 点卡片仅切换左侧 3D 检视与属性面板，绝不静默篡改当前首发队长！
-          this.actions.onPreviewHero?.(hid);
+      if (this.qPreviewTauntBtn.hit(x, y, 6)) {
+        const em = this.wardrobeTab === 'emotes' ? this.inspectEmoteId : save.equippedEmotes[0] ?? 'laugh';
+        this.wardrobeBubbleEmote = em;
+        this.wardrobeBubbleTimer = 2.0;
+        this.actions.onHeroEmote?.(em);
+        return true;
+      }
+      const tabs: WardrobeTab[] = ['skins', 'emotes', 'graves'];
+      for (let ti = 0; ti < 3; ti++) {
+        if (this.qWardrobeTabs[ti].hit(x, y, 4)) {
+          this.wardrobeTab = tabs[ti];
           return true;
         }
       }
-      if (this.qBrEquip.hit(x, y)) {
-        this.equipSp.kick(12);
-        if (save.heroes[this.inspectHeroId]?.unlocked) {
-          this.actions.onSelectCaptain?.(this.inspectHeroId);
+
+      if (this.wardrobeTab === 'emotes') {
+        if (this.qWheelBar.hit(x, y, 2)) {
+          const relX = (x - (this.qWheelBar.cx - this.qWheelBar.w * 0.5)) / Math.max(1, this.qWheelBar.w);
+          const slot = Math.max(0, Math.min(3, Math.floor(relX * 4)));
+          this.selectedWheelSlot = slot;
+          const em = save.equippedEmotes[slot];
+          if (em) {
+            this.inspectEmoteId = em;
+            this.wardrobeBubbleEmote = em;
+            this.wardrobeBubbleTimer = 2.0;
+            this.actions.onHeroEmote?.(em);
+          }
+          return true;
         }
-        return true;
-      }
-      if (this.qBrUpgrade.hit(x, y)) {
-        this.upgSp.kick(12);
-        const hProg = save.heroes[this.inspectHeroId];
-        if (hProg?.unlocked && hProg.level < 10 && !canUpgradeHero(save, this.inspectHeroId)) {
-          // 能量卡不足时：有免费箱则直接免费开箱，无免费箱则回主厅（绝不静默扣除玩家金币或宝石！）
-          if (hProg.cards < heroCardsNeed(hProg.level)) {
-            if (save.chests > 0 && this.actions.onBeginChestSession?.()) {
-              this.setMode('chest');
-            } else {
-              this.setMode('home');
+        for (let i = 0; i < EMOTE_IDS.length; i++) {
+          if (this.qEmoteCards[i].hit(x, y, 2)) {
+            const eid = EMOTE_IDS[i];
+            this.inspectEmoteId = eid;
+            this.wardrobeBubbleEmote = eid;
+            this.wardrobeBubbleTimer = 2.0;
+            this.actions.onHeroEmote?.(eid);
+            if (save.unlockedEmotes[eid]) {
+              this.actions.onEquipEmote?.(eid, this.selectedWheelSlot);
+            } else if (EMOTE_SPECS[eid].adUnlockNeed > 0) {
+              this.actions.onUnlockCosmeticAd?.('emote', eid);
+            } else if (EMOTE_SPECS[eid].coinCost > 0 && save.coins >= EMOTE_SPECS[eid].coinCost) {
+              this.actions.onUnlockEmoteCoin?.(eid);
             }
             return true;
           }
         }
-        this.actions.onUpgradeOrUnlockHero?.(this.inspectHeroId);
-        return true;
+      } else if (this.wardrobeTab === 'graves') {
+        for (let i = 0; i < GRAVE_IDS.length; i++) {
+          if (this.qGraveCards[i].hit(x, y, 2)) {
+            const gid = GRAVE_IDS[i];
+            this.inspectGraveId = gid;
+            this.actions.onPreviewGrave?.(gid);
+            if (save.unlockedGraves[gid]) {
+              this.actions.onSelectGrave?.(gid);
+            } else if (GRAVE_SPECS[gid].adUnlockNeed > 0) {
+              this.actions.onUnlockCosmeticAd?.('grave', gid);
+            } else if (GRAVE_SPECS[gid].coinCost > 0 && save.coins >= GRAVE_SPECS[gid].coinCost) {
+              this.actions.onUnlockGraveCoin?.(gid);
+            }
+            return true;
+          }
+        }
+      } else {
+        // 鸭鹅外观页签（纯公平外观，0 数值养成！）
+        for (let i = 0; i < HERO_IDS.length; i++) {
+          if (this.qBrCards[i].hit(x, y, 2)) {
+            const hid = HERO_IDS[i];
+            this.inspectHeroId = hid;
+            this.actions.onPreviewHero?.(hid);
+            return true;
+          }
+        }
+        if (this.qBrEquip.hit(x, y)) {
+          this.equipSp.kick(12);
+          if (save.heroes[this.inspectHeroId]?.unlocked) {
+            this.actions.onSelectCaptain?.(this.inspectHeroId);
+          }
+          return true;
+        }
+        if (this.qBrUpgrade.hit(x, y)) {
+          this.upgSp.kick(12);
+          const hProg = save.heroes[this.inspectHeroId];
+          const sp = HERO_SPECS[this.inspectHeroId];
+          if (!hProg?.unlocked) {
+            if (canUpgradeHero(save, this.inspectHeroId)) {
+              this.actions.onUpgradeOrUnlockHero?.(this.inspectHeroId);
+            } else if ((sp.adUnlockNeed ?? 0) > 0) {
+              this.actions.onUnlockCosmeticAd?.('hero', this.inspectHeroId);
+            }
+          }
+          return true;
+        }
       }
-      if (x < this.vp.w * 0.40) {
+
+      if (x < this.vp.w * 0.42) {
         this.draggingHero = true;
         this.dragPid = id;
         this.dragStartX = x;
@@ -630,7 +800,7 @@ export class WormLobby {
         } else if (isPassChestClaimable(save)) {
           const ok = this.actions.onClaimPassChest?.();
           if (ok !== false) {
-            this.spawnRewardFly('gem', 560, 260, 6);
+            this.spawnRewardFly('coin', 560, 260, 6);
             this.passViewOffset = Math.max(0, Math.min(maxOff, save.passTierClaimed - 1));
           }
         } else {
@@ -662,16 +832,27 @@ export class WormLobby {
     }
 
     if (this.mode === 'chest') {
+      if (this.chestOddsOpen) {
+        this.chestOddsOpen = false;
+        return true;
+      }
+      if (this.qChestOddsBtn.hit(x, y, 8)) {
+        this.chestOddsOpen = true;
+        return true;
+      }
       if (!chestOpened) {
-        // 未开完三连点前严禁误触返回导致吞箱，全屏任意点击均推进敲箱升阶！
+        // Supercell 4 击星徽箱：未开完前全屏点击敲箱升阶/胀大，绝不吞箱！
         this.actions.onTapChest?.();
         return true;
       }
       if (this.qTopBack.hit(x, y) || this.qChestClaimBtn.hit(x, y)) {
         this.chestClaimSp.kick(12);
         this.spawnRewardFly('coin', 1240, 540, 8);
-        this.spawnRewardFly('gem', 1240, 660, 5);
         this.setMode('home');
+        return true;
+      }
+      if (this.qChestAdBtn.hit(x, y, 4)) {
+        this.actions.onDailyAdChest?.();
         return true;
       }
       if (this.qChestAgainBtn.hit(x, y)) {
@@ -732,12 +913,18 @@ export class WormLobby {
     chestState?: {
       opened: boolean;
       tapCount: number;
-      visualTier: 'common' | 'rare' | 'epic';
+      maxTaps?: number;
+      lastUpgraded?: boolean;
+      visualTier: CosmeticRarity;
       result: ChestRewardResult | null;
     },
   ): void {
     if (this.mode === 'hidden') return;
     this.hideAllQuads();
+    if (this.wardrobeBubbleTimer > 0) {
+      this.wardrobeBubbleTimer = Math.max(0, this.wardrobeBubbleTimer - Math.min(0.05, Math.max(0, dt)));
+      if (this.wardrobeBubbleTimer <= 0) this.wardrobeBubbleEmote = null;
+    }
 
     // 平滑货币数字滚动
     if (this.dispCoins < 0) this.dispCoins = save.coins;
@@ -783,6 +970,44 @@ export class WormLobby {
     }
 
     this.flyFx.draw(this.vp, dt);
+  }
+
+  private drawLookPresetPill(dx: number, dy: number, ax: number, ay: number, dt: number): void {
+    const lPress = this.lookSp.step(0, dt);
+    const preset = RENDER_LOOK.preset;
+    const [topCol, botCol, lipCol] = preset.pillColors;
+    const label = `画风: ${preset.label}`;
+    this.qLookBtn.place(
+      this.L,
+      this.vp,
+      dx,
+      dy,
+      248,
+      56,
+      ax,
+      ay,
+      `lookPill|${preset.id}`,
+      ctx => {
+        drawSkewPanel(ctx, 8, 5, 232, 44, {
+          skew: -0.16,
+          topCol,
+          botCol,
+          lipCol,
+          lipH: 5,
+          borderW: 4.0,
+          radius: 9,
+          chisel: false,
+        });
+        drawBrawlText(ctx, label, 110, 27, {
+          size: 20,
+          color: '#ffffff',
+          strokeW: 5.5,
+          maxWidth: 180,
+        });
+        drawVectorChevron(ctx, 216, 27, 15, 'right', '#ffe94a');
+      },
+      { scale: 1 - lPress * 0.05 },
+    );
   }
 
   private drawRoundModePill(dx: number, dy: number, ax: number, ay: number, dt: number): void {
@@ -961,23 +1186,70 @@ export class WormLobby {
           drawBrawlIcon(ctx, 'a1_chonker', 598, 73, 114);
         } else if (nextJ.heroId) {
           drawHeroPortrait(ctx, nextJ.heroId, 598, 76, 112);
+        } else if (nextJ.emoteId) {
+          drawBrawlEmoteIcon(ctx, EMOTE_SPECS[nextJ.emoteId].icon, 598, 80, 88);
+        } else if (nextJ.graveId) {
+          drawGraveIcon(ctx, nextJ.graveId, 598, 80, 88);
         } else {
-          const rIcon: BrawlIconId = nextJ.chests ? 'star_chest' : nextJ.gems ? 'gem' : 'coin';
-          drawBrawlIcon(ctx, rIcon, 598, 80, 80);
+          if (nextJ.chests) drawBrawlEmoteIcon(ctx, 'starr_chest', 598, 80, 84);
+          else drawBrawlIcon(ctx, 'coin', 598, 80, 80);
         }
         ctx.restore();
       },
       { hitRect: [16, 14, 644, 144] },
     );
 
-    // 2. 右上角：静音快捷钮 + 金币胶囊 + 宝石胶囊 + 图鉴钮 + 模型圆润度秒切胶囊（右侧严格留空 x>1255 微信胶囊安全区）
-    this.drawTopCurrenciesA1(save, true, 800, 28, 1, 0, dt);
+    // 1.5 今日 3 胜领星徽箱进度胶囊（紧邻荣誉之路右侧，Supercell Starr Drop 每日胜场驱动！）
+    const dailyWins = getTodayDailyWins(save);
+    this.qDailyWins.place(
+      L,
+      vp,
+      676,
+      20,
+      214,
+      104,
+      0,
+      0,
+      `dailyWinA1|${dailyWins}|${save.chests}`,
+      ctx => {
+        drawSkewPanel(ctx, 8, 12, 198, 78, {
+          skew: -0.18,
+          topCol: dailyWins >= DAILY_WIN_CHEST_GOAL ? '#1d4c3b' : '#1b2d59',
+          botCol: '#101b3a',
+          lipCol: '#080e22',
+          lipH: 7,
+          borderW: 4.5,
+          radius: 10,
+          bevel: 6,
+          glowCol: save.chests > 0 ? '#ffe938' : undefined,
+        });
+        drawBrawlEmoteIcon(ctx, 'starr_chest', 46, 50, 68);
+        drawBrawlText(ctx, '今日胜场', 132, 34, {
+          size: 20,
+          color: '#b8e0ff',
+          strokeW: 5.5,
+        });
+        drawBrawlText(ctx, `${dailyWins}/${DAILY_WIN_CHEST_GOAL}`, 132, 66, {
+          size: 28,
+          color: dailyWins >= DAILY_WIN_CHEST_GOAL ? '#66ff88' : '#ffe942',
+          strokeW: 7,
+        });
+      },
+      { hitRect: [6, 10, 202, 84] },
+    );
+
+    // 2. 右上角：静音快捷钮 + 单一金币胶囊 + 图鉴钮 + 模型质感秒切（彻底去宝石 + 右侧严格留空 x>1255 微信胶囊安全区）
+    this.drawTopCurrenciesA1(save, true, 948, 26, 1, 0, dt);
+    this.drawLookPresetPill(928, 96, 1, 0, dt);
     this.drawRoundModePill(1184, 96, 1, 0, dt);
 
-    // 3. 左侧三枚电光紫四切面大按钮（严格区分真可升级 vs 仅可金币招募！）
-    const unlockedCount = HERO_IDS.filter(id => save.heroes[id]?.unlocked).length;
-    const anyHeroUp = hasAnyHeroUpgradeable(save);
-    const anyHeroRecruit = !anyHeroUp && hasAnyHeroRecruitable(save);
+    // 3. 左侧三枚电光紫四切面大按钮（装扮 / 战令 / 星徽箱）
+    const unlockedCosmetics =
+      HERO_IDS.filter(id => save.heroes[id]?.unlocked).length +
+      EMOTE_IDS.filter(id => save.unlockedEmotes[id]).length +
+      GRAVE_IDS.filter(id => save.unlockedGraves[id]).length;
+    const totalCosmetics = HERO_IDS.length + EMOTE_IDS.length + GRAVE_IDS.length;
+    const anyHeroRecruit = hasAnyHeroRecruitable(save);
     const claimableQuests =
       QUEST_DEFS.filter(q => isQuestClaimable(save, q.id)).length +
       (isPassChestClaimable(save) ? 1 : 0) +
@@ -994,7 +1266,7 @@ export class WormLobby {
         172,
         0,
         0.5,
-        `s0A1v5|${unlockedCount}|${anyHeroUp}|${anyHeroRecruit}`,
+        `s0A1v22|${unlockedCosmetics}|${anyHeroRecruit}`,
         ctx => {
           drawSkewPanel(ctx, 20, 32, 264, 118, {
             skew: -0.22,
@@ -1006,23 +1278,21 @@ export class WormLobby {
             radius: 12,
             bevel: 10,
           });
-          drawBrawlIcon(ctx, 'hero_tab', 84, 90, 118, 0);
-          drawBrawlText(ctx, '英雄', 202, 76, {
+          drawBrawlIcon(ctx, 'hero_tab', 84, 90, 116, 0);
+          drawBrawlText(ctx, '装扮', 202, 76, {
             size: 40,
             color: '#ffffff',
             strokeW: 9.5,
             shadowY: 4.5,
           });
-          drawBrawlText(ctx, `(${unlockedCount}/${HERO_IDS.length})`, 196, 120, {
-            size: 28,
+          drawBrawlText(ctx, `(${unlockedCosmetics}/${totalCosmetics})`, 196, 120, {
+            size: 26,
             color: '#ffffff',
-            strokeW: 7.5,
+            strokeW: 7.2,
             shadowY: 3.5,
           });
-          if (anyHeroUp) {
-            drawSkewBadge(ctx, '可升级', 214, 28, 124, 40, BS_GREEN_TOP, BS_GREEN_BOT, BS_GREEN_LIP, 24, -0.20);
-          } else if (anyHeroRecruit) {
-            drawSkewBadge(ctx, '可招募', 214, 28, 124, 40, BS_ORANGE_TOP, BS_ORANGE_BOT, BS_ORANGE_LIP, 24, -0.20);
+          if (anyHeroRecruit) {
+            drawSkewBadge(ctx, '可解锁', 214, 28, 124, 40, BS_GREEN_TOP, BS_GREEN_BOT, BS_GREEN_LIP, 24, -0.20);
           }
         },
         { scale: 1 - sp0 * 0.04, offsetY: sp0 * 4, hitRect: [12, 24, 280, 138] },
@@ -1040,23 +1310,23 @@ export class WormLobby {
         168,
         0,
         0.5,
-        `s1A1|${claimableQuests}`,
+        `s1A1v22|${claimableQuests}`,
         ctx => {
           drawSkewPanel(ctx, 20, 30, 270, 116, {
             skew: -0.22,
-            topCol: BS_PURPLE_TOP,
-            botCol: BS_PURPLE_BOT,
-            lipCol: BS_PURPLE_LIP,
+            topCol: BS_BLUE_TOP,
+            botCol: BS_BLUE_BOT,
+            lipCol: BS_BLUE_LIP,
             lipH: 11,
             borderW: 5.5,
             radius: 12,
             bevel: 10,
           });
           drawBrawlIcon(ctx, 'pass_ticket', 82, 88, 114, -0.07);
-          drawBrawlText(ctx, '乱斗战令', 204, 90, {
-            size: 33,
+          drawBrawlText(ctx, '战令', 204, 90, {
+            size: 38,
             color: '#ffffff',
-            strokeW: 8.5,
+            strokeW: 9,
             shadowY: 4,
             maxWidth: 142,
           });
@@ -1070,15 +1340,16 @@ export class WormLobby {
 
     {
       const sp2 = this.sideSp[2].step(0, dt);
+      const canDailyAd = !save.dailyAdChestUsed;
       const badgeTxt =
         save.chests > 0
           ? `免费×${save.chests}`
-          : save.coins >= CHEST_COIN_COST
-            ? `${CHEST_COIN_COST}币`
-            : save.gems >= CHEST_GEM_COST
-              ? `${CHEST_GEM_COST}宝石`
+          : canDailyAd
+            ? '广告免费领'
+            : save.coins >= CHEST_COIN_COST
+              ? `${CHEST_COIN_COST}币`
               : '';
-      const isFree = save.chests > 0;
+      const isFree = save.chests > 0 || canDailyAd;
       this.qSides[2].place(
         L,
         vp,
@@ -1088,7 +1359,7 @@ export class WormLobby {
         180,
         0,
         0.5,
-        `s2A1|${badgeTxt}|${isFree}`,
+        `s2A1v22|${badgeTxt}|${isFree}`,
         ctx => {
           drawSkewPanel(ctx, 18, 34, 284, 120, {
             skew: -0.22,
@@ -1100,11 +1371,11 @@ export class WormLobby {
             radius: 12,
             bevel: 10,
           });
-          drawBrawlIcon(ctx, 'star_chest', 86, 94, 124, 0);
-          drawBrawlText(ctx, '爆裂宝箱', 214, 96, {
-            size: 34,
+          drawBrawlEmoteIcon(ctx, 'starr_chest', 86, 94, 120, 0);
+          drawBrawlText(ctx, '星徽箱', 214, 96, {
+            size: 36,
             color: '#ffffff',
-            strokeW: 8.5,
+            strokeW: 8.8,
             shadowY: 4,
             maxWidth: 148,
           });
@@ -1114,12 +1385,12 @@ export class WormLobby {
               badgeTxt,
               224,
               30,
-              140,
+              152,
               40,
               isFree ? BS_GREEN_TOP : BS_YELLOW_TOP,
               isFree ? BS_GREEN_BOT : BS_YELLOW_BOT,
               isFree ? BS_GREEN_LIP : BS_YELLOW_LIP,
-              24,
+              22,
               -0.20,
             );
           }
@@ -1128,23 +1399,20 @@ export class WormLobby {
       );
     }
 
-    // 4. 中央展台下方透视梯形银框金属铭牌（进化星级与 B1 严格统一采用 heroEvoStars）
+    // 4. 中央展台下方纯外观铭牌（0 等级 · 0 数值 · 公平全属性一致）
     const capSpec = HERO_SPECS[save.captainId];
-    const capProg = save.heroes[save.captainId];
-    const evo = heroEvoStars(capProg.level);
-
     this.qHeroPlate.place(
       L,
       vp,
       548,
-      668,
+      676,
       412,
-      118,
+      110,
       0.5,
       1,
-      `plateA1v4|${save.captainId}|${capProg.level}|${evo}`,
+      `plateA1v22|${save.captainId}|${save.equippedGrave}`,
       ctx => {
-        drawSkewPanel(ctx, 20, 28, 372, 74, {
+        drawSkewPanel(ctx, 20, 22, 372, 74, {
           skew: 0,
           chamfer: 8,
           topInsetX: 18,
@@ -1157,36 +1425,16 @@ export class WormLobby {
           innerWhiteRim: 2.0,
           innerRimCol: 'rgba(218, 234, 255, 0.56)',
         });
-
-        const starSpan = evo * 42;
-        const groupStartX = 206 - (starSpan + 86) * 0.5;
-        for (let s = 0; s < evo; s++) {
-          drawBrawlIcon(ctx, 'star', groupStartX + 20 + s * 42, 26, 46);
-        }
-        drawSkewBadge(
-          ctx,
-          `Lv.${capProg.level}`,
-          groupStartX + starSpan + 48,
-          27,
-          82,
-          34,
-          BS_SKY_TOP,
-          BS_SKY_BOT,
-          BS_SKY_LIP,
-          22,
-          -0.14,
-        );
-
-        drawBrawlText(ctx, `${capSpec.name} · ${capSpec.perkName}`, 206, 72, {
-          size: 29,
+        drawBrawlText(ctx, `${capSpec.name} · 公平全属性一致`, 206, 59, {
+          size: 25,
           slant: -0.05,
           color: '#ffffff',
-          strokeW: 7.5,
-          shadowY: 3.5,
-          maxWidth: 320,
+          strokeW: 7,
+          shadowY: 3.2,
+          maxWidth: 336,
         });
       },
-      { hitRect: [24, 24, 364, 84] },
+      { hitRect: [24, 20, 364, 82] },
     );
 
     const lDep = this.arrowLSp.step(0, dt);
@@ -1230,96 +1478,140 @@ export class WormLobby {
       offsetY: rDep * 4,
     });
 
-    // 5. 右下非对称高低阶双联巨钮
-    const evPress = this.evMiniSp.step(0, dt);
-    const curStage = getStageSpec(Math.min(save.selectedStage, save.unlockedStage));
-    const curStars = save.stageStars[curStage.id] ?? 0;
-    const curBoss = getStageSpec(save.selectedBossStage);
+    // 5. 右下联机 C 位核心区（严格对齐 concept_a1_lobby_pvp.jpg：免费试嘲 + 1v1经典匹配卡 + 好友开黑/单人闯关 + 联机开战!）
+    const hasTrial = !!save.trialEmoteId;
+    this.qTrialEmoteBtn.place(
+      L,
+      vp,
+      1230,
+      548,
+      284,
+      74,
+      1,
+      1,
+      `trialBtnA1v22|${hasTrial}|${save.trialEmoteId ?? ''}`,
+      ctx => {
+        drawSkewPanel(ctx, 14, 8, 256, 54, {
+          skew: -0.18,
+          topCol: hasTrial ? BS_GREEN_TOP : '#3be8ff',
+          botCol: hasTrial ? BS_GREEN_BOT : '#0fa3e6',
+          lipCol: hasTrial ? BS_GREEN_LIP : '#065587',
+          lipH: 6,
+          borderW: 4.5,
+          radius: 10,
+          bevel: 6,
+        });
+        drawBrawlEmoteIcon(ctx, hasTrial && save.trialEmoteId ? EMOTE_SPECS[save.trialEmoteId].icon : 'ad_video', 54, 35, 50);
+        drawBrawlText(ctx, hasTrial ? '试嘲已激活!' : '免费试嘲', 166, 35, {
+          size: 25,
+          color: '#ffffff',
+          strokeW: 6.8,
+          maxWidth: 164,
+        });
+      },
+      { hitRect: [10, 6, 264, 62] },
+    );
 
+    const evPress = this.evMiniSp.step(0, dt);
     this.qEventMini.place(
       L,
       vp,
-      748,
-      812,
-      368,
-      192,
+      1066,
+      622,
+      454,
+      140,
       1,
       1,
-      `evMiniA1v4|${save.eventMode}|${curStage.id}|${curStars}|${curBoss.id}|${this.rolledMutators.join(',')}`,
+      `pvpCardA1v22|${save.winStreak ?? 0}`,
       ctx => {
-        const isBrawl = save.eventMode === 'brawl';
-        const isBoss = save.eventMode === 'boss';
-        drawSkewPanel(ctx, 22, 10, 324, 156, {
-          skew: -0.22,
-          topCol: isBoss ? BS_RED_TOP : isBrawl ? BS_PURPLE_TOP : BS_SKY_TOP,
-          botCol: isBoss ? BS_RED_BOT : isBrawl ? BS_PURPLE_BOT : BS_SKY_BOT,
-          lipCol: isBoss ? BS_RED_LIP : isBrawl ? BS_PURPLE_LIP : BS_SKY_LIP,
-          lipH: 14,
-          borderW: 5.5,
+        drawSkewPanel(ctx, 18, 8, 418, 114, {
+          skew: -0.20,
+          topCol: BS_BLUE_TOP,
+          botCol: BS_BLUE_BOT,
+          lipCol: BS_BLUE_LIP,
+          lipH: 11,
+          borderW: 5.2,
           radius: 12,
-          bevel: 11,
+          bevel: 10,
         });
-
-        if (save.eventMode === 'campaign') {
-          drawBrawlText(ctx, `主线第${curStage.id}关`, 190, 42, {
-            size: 28,
-            color: '#ffffff',
-            strokeW: 7.5,
-            shadowY: 3.5,
-          });
-          const cleanStageName = curStage.name.replace(/[·\s]+/g, '');
-          drawBrawlText(ctx, cleanStageName, 184, 86, {
-            size: 34,
-            color: '#ffffff',
-            botColor: '#fff5d6',
-            strokeW: 8.5,
-            shadowY: 4,
-            maxWidth: 276,
-          });
-          for (let s = 0; s < 3; s++) {
-            const sx = 178 + (s - 1) * 44;
-            if (s < curStars) {
-              drawBrawlIcon(ctx, 'star', sx, 134, 44);
-            } else {
-              drawEmptyBrawlStar(ctx, sx, 134, 44);
-            }
-          }
-        } else if (isBrawl) {
-          drawBrawlText(ctx, '爆裂词条乱斗', 190, 44, {
-            size: 29,
-            color: '#ffe94a',
-            strokeW: 7.5,
-          });
-          const mTxt = this.rolledMutators.slice(0, 2).map(m => MUTATOR_TEXT[m].name).join('+');
-          drawBrawlText(ctx, mTxt, 184, 88, {
-            size: 30,
-            color: '#ffffff',
-            maxWidth: 272,
-          });
-          drawBrawlText(ctx, '点击切换赛事', 170, 134, {
-            size: 22,
-            color: '#eedbff',
-          });
-          drawVectorChevron(ctx, 256, 134, 18, 'right', '#eedbff');
-        } else {
-          drawBrawlText(ctx, '首领高难围猎', 190, 44, {
-            size: 29,
-            color: '#ffe94a',
-            strokeW: 7.5,
-          });
-          drawBrawlText(ctx, curBoss.name, 184, 88, {
-            size: 32,
-            color: '#ffffff',
-            maxWidth: 272,
-          });
-          drawBrawlText(ctx, '4人全员齐上', 170, 134, {
-            size: 22,
-            color: '#ffe0db',
-          });
-          drawVectorChevron(ctx, 256, 134, 18, 'right', '#ffe0db');
-        }
+        drawBrawlText(ctx, '1v1 经典匹配', 232, 46, {
+          size: 38,
+          color: '#ffffff',
+          botColor: '#e8f6ff',
+          strokeW: 9.5,
+          shadowY: 4.2,
+        });
+        const streakTxt = (save.winStreak ?? 0) >= 2 ? ` · ${save.winStreak}连胜火热` : '';
+        drawBrawlText(ctx, `公平百战 · 14武器全开${streakTxt}`, 226, 92, {
+          size: 21,
+          color: '#ffe94a',
+          strokeW: 5.8,
+          maxWidth: 368,
+        });
       },
-      { scale: 1 - evPress * 0.04, offsetY: evPress * 5, hitRect: [18, 10, 330, 172] },
+      { scale: 1 - evPress * 0.04, offsetY: evPress * 4, hitRect: [14, 6, 426, 126] },
+    );
+
+    const onPress = this.onlineHomeSp.step(0, dt);
+    this.qQuickFriendBtn.place(
+      L,
+      vp,
+      1064,
+      756,
+      224,
+      82,
+      1,
+      1,
+      'qFriendA1v22',
+      ctx => {
+        drawSkewPanel(ctx, 12, 8, 200, 60, {
+          skew: -0.18,
+          topCol: '#3e5380',
+          botCol: '#1f2b4a',
+          lipCol: '#0d1429',
+          lipH: 7,
+          borderW: 4.6,
+          radius: 10,
+          bevel: 6,
+        });
+        drawBrawlText(ctx, '好友开黑', 112, 38, {
+          size: 28,
+          color: '#ffffff',
+          strokeW: 7.5,
+        });
+      },
+      { scale: 1 - onPress * 0.05, offsetY: onPress * 3, hitRect: [8, 6, 208, 68] },
+    );
+
+    const curStage = getStageSpec(Math.min(save.selectedStage, save.unlockedStage));
+    this.qQuickPveBtn.place(
+      L,
+      vp,
+      1294,
+      756,
+      224,
+      82,
+      1,
+      1,
+      `qPveA1v22|${curStage.id}`,
+      ctx => {
+        drawSkewPanel(ctx, 12, 8, 200, 60, {
+          skew: -0.18,
+          topCol: '#3e5380',
+          botCol: '#1f2b4a',
+          lipCol: '#0d1429',
+          lipH: 7,
+          borderW: 4.6,
+          radius: 10,
+          bevel: 6,
+        });
+        drawBrawlText(ctx, '单人闯关', 112, 38, {
+          size: 28,
+          color: '#ffe980',
+          strokeW: 7.5,
+        });
+      },
+      { hitRect: [8, 6, 208, 68] },
     );
 
     const pPress = this.playSp.step(0, dt);
@@ -1331,82 +1623,42 @@ export class WormLobby {
     this.qPlayBig.place(
       L,
       vp,
-      1052,
-      780,
-      482,
-      222,
+      1048,
+      834,
+      478,
+      178,
       1,
       1,
-      `playBigA1v4|${sweepBucket}`,
+      `playBigA1v22|${sweepBucket}`,
       ctx => {
-        drawSkewPanel(ctx, 24, 10, 434, 184, {
+        drawSkewPanel(ctx, 22, 10, 434, 146, {
           skew: -0.22,
           topCol: '#ffee3b',
           botCol: '#ffa600',
           lipCol: '#c46000',
-          lipH: 18,
+          lipH: 16,
           borderW: 6.0,
           radius: 14,
-          bevel: 14,
+          bevel: 12,
           topGlint: 0.56,
         });
         if (sweepPhase > 0) {
-          drawSweepSheen(ctx, 24, 10, 434, 184, sweepPhase, -0.22, 0.36);
+          drawSweepSheen(ctx, 22, 10, 434, 146, sweepPhase, -0.22, 0.36);
         }
-        drawBrawlText(ctx, '对战出击!', 244, 100, {
-          size: 74,
+        drawBrawlText(ctx, '联机开战!', 242, 84, {
+          size: 66,
           slant: -0.14,
-          tracking: -2.2,
-          fatten: 2.2,
+          tracking: -2.0,
+          fatten: 2.0,
           color: '#ffffff',
           botColor: '#fff2bf',
-          strokeW: 15,
-          shadowY: 8.5,
+          strokeW: 14,
+          shadowY: 7.5,
           shadowX: 3,
           maxWidth: 392,
         });
       },
-      { scale: pulse * (1 - pPress * 0.05), offsetY: pPress * 6, hitRect: [20, 10, 442, 202] },
-    );
-
-    const onPress = this.onlineHomeSp.step(0, dt);
-    this.qOnlineHomeBtn.place(
-      L,
-      vp,
-      1144,
-      632,
-      376,
-      138,
-      1,
-      1,
-      'onlineHomeBtnV19',
-      ctx => {
-        drawSkewPanel(ctx, 18, 12, 340, 108, {
-          skew: -0.20,
-          topCol: '#24e6ff',
-          botCol: '#0e7ae6',
-          lipCol: '#063d82',
-          lipH: 11,
-          borderW: 5.2,
-          radius: 12,
-          bevel: 9,
-        });
-        drawBrawlIcon(ctx, 'swords', 74, 66, 62);
-        drawBrawlText(ctx, '联机对战', 214, 52, {
-          size: 36,
-          color: '#ffffff',
-          botColor: '#e8faff',
-          strokeW: 9,
-          shadowY: 4,
-        });
-        drawBrawlText(ctx, '1v1匹配 · 建房开黑', 214, 92, {
-          size: 20,
-          color: '#ffe94a',
-          strokeW: 5.5,
-          maxWidth: 218,
-        });
-      },
-      { scale: 1 - onPress * 0.05, offsetY: onPress * 4, hitRect: [14, 10, 348, 118] },
+      { scale: pulse * (1 - pPress * 0.05), offsetY: pPress * 6, hitRect: [18, 8, 442, 162] },
     );
   }
 
@@ -1423,13 +1675,11 @@ export class WormLobby {
     const vp = this.vp;
 
     const cPop = this.coinPillSp.step(0, dt);
-    const gPop = this.gemPillSp.step(0, dt);
     const aPop = this.audioSp.step(0, dt);
     const shownCoins = Math.max(0, Math.round(this.dispCoins >= 0 ? this.dispCoins : save.coins));
-    const shownGems = Math.max(0, Math.round(this.dispGems >= 0 ? this.dispGems : save.gems));
     const audioOn = this.actions.isAudioOn ? this.actions.isAudioOn() : true;
 
-    // 音频快捷开关胶囊（位于金币左邻，方便随时一键静音/开启 BGM & 音效）
+    // 音频快捷开关胶囊
     this.qAudioBtn.place(
       L,
       vp,
@@ -1456,18 +1706,19 @@ export class WormLobby {
       { scale: 1 - aPop * 0.06 },
     );
 
+    // 单一金币胶囊（全面去宝石，避免微信个人主体被疑内购）
     this.qCoins.place(
       L,
       vp,
       startX,
       startY,
-      162,
+      174,
       68,
       ax,
       ay,
-      `coinA1v4|${shownCoins}`,
+      `coinA1v22|${shownCoins}`,
       ctx => {
-        drawSkewPanel(ctx, 22, 16, 132, 39, {
+        drawSkewPanel(ctx, 22, 16, 144, 39, {
           skew: -0.22,
           chamfer: 6,
           topCol: '#1f2e54',
@@ -1480,65 +1731,25 @@ export class WormLobby {
           chisel: false,
         });
         drawBrawlIcon(ctx, 'coin', 30, 38, 58);
-        drawBrawlText(ctx, '金币', 92, 15, {
+        drawBrawlText(ctx, '金币', 98, 15, {
           size: 16,
           color: '#ffffff',
           strokeW: 4.8,
           shadowY: 2,
         });
-        drawBrawlText(ctx, shownCoins.toLocaleString(), 96, 38, {
+        drawBrawlText(ctx, shownCoins.toLocaleString(), 102, 38, {
           size: 26,
           color: '#ffffff',
           strokeW: 6.5,
           shadowY: 2.8,
-          maxWidth: 88,
+          maxWidth: 96,
         });
       },
       { scale: 1 + cPop * 0.025 },
     );
 
-    this.qGems.place(
-      L,
-      vp,
-      startX + 164,
-      startY,
-      150,
-      68,
-      ax,
-      ay,
-      `gemA1v4|${shownGems}`,
-      ctx => {
-        drawSkewPanel(ctx, 22, 16, 120, 39, {
-          skew: -0.22,
-          chamfer: 6,
-          topCol: '#1f2e54',
-          botCol: '#121b36',
-          lipCol: '#070b1a',
-          lipH: 5,
-          borderW: 4.5,
-          innerWhiteRim: 1.8,
-          innerRimCol: 'rgba(130, 168, 230, 0.45)',
-          chisel: false,
-        });
-        drawBrawlIcon(ctx, 'gem', 30, 38, 58);
-        drawBrawlText(ctx, '宝石', 88, 15, {
-          size: 16,
-          color: '#ffffff',
-          strokeW: 4.8,
-          shadowY: 2,
-        });
-        drawBrawlText(ctx, `${shownGems}`, 90, 38, {
-          size: 26,
-          color: '#ffffff',
-          strokeW: 6.5,
-          shadowY: 2.8,
-        });
-      },
-      { scale: 1 + gPop * 0.025 },
-    );
-
     if (showGallery) {
-      this.qGallery.place(L, vp, startX + 314, startY, 142, 68, ax, ay, 'galA1v4', ctx => {
+      this.qGallery.place(L, vp, startX + 174, startY, 142, 68, ax, ay, 'galA1v22', ctx => {
         drawSkewPanel(ctx, 18, 15, 114, 41, {
           skew: -0.22,
           chamfer: 7,
@@ -1612,7 +1823,7 @@ export class WormLobby {
     this.drawTopCurrenciesA1(save, false, 1050, 16, 1, 0, dt);
   }
 
-  // ================================================================ B1 英雄小队养成与星徽觉醒页（零 Emoji + 品牌 Logo + 严谨按钮态）
+  // ================================================================ B1 个性装扮厅（鸭鹅外观 | 嘲讽表情 | 阵亡墓碑 · 100% 纯外观 0 数值养成）
   private drawBrawlersB1(save: SaveData, dt: number, _time: number): void {
     const L = this.L;
     const vp = this.vp;
@@ -1620,547 +1831,563 @@ export class WormLobby {
     const hid = this.inspectHeroId;
     const sp = HERO_SPECS[hid];
     const prog = save.heroes[hid];
-    const stats = computeHeroStats(hid, prog.level, save.atkLv, save.hpLv);
-    const evo = heroEvoStars(prog.level);
-    const needCards = heroCardsNeed(prog.level);
-    const needCoins = heroCoinsNeed(prog.level);
-    const canAct = canUpgradeHero(save, hid);
-    const pal = RARITY_PALETTE[sp.rarity] ?? RARITY_PALETTE.starter;
 
-    // 左上角高精 3D 肥鸭头盔《嘎嘎乱炸!》主视觉 Logo 镇场 + 模型圆润秒切对比胶囊！
-    this.qBrandLogo.place(L, vp, 24, 4, 286, 126, 0, 0, 'logoB1', ctx => {
-      drawBrawlFx(ctx, 'logo_gaga', 143, 63, 276, 124);
-    });
-    this.drawRoundModePill(318, 36, 0, 0, dt);
-
-    // 左列：不裁切的硬朗金翼觉醒横幅 + 稀有度定位签
-    this.qBrLeftTop.place(L, vp, 68, 126, 468, 146, 0, 0, `brLTv4|${hid}|${evo}`, ctx => {
-      drawSkewPanel(ctx, 28, 16, 412, 68, {
-        skew: -0.18,
-        topCol: BS_YELLOW_TOP,
-        botCol: BS_YELLOW_BOT,
-        lipCol: BS_YELLOW_LIP,
-        lipH: 7,
-        borderW: 4.8,
-        bevel: 7,
-      });
-      drawBrawlIcon(ctx, 'wing_star', 66, 50, 66);
-      for (let s = 0; s < evo; s++) {
-        drawBrawlIcon(ctx, 'star', 132 + s * 40, 50, 44);
-      }
-      const evoLabel = evo >= 3 ? '究极觉醒' : evo === 2 ? '超级觉醒' : '初阶战力';
-      drawBrawlText(ctx, evoLabel, 316, 50, {
-        size: 34,
-        color: '#fffef0',
-        botColor: '#ffe052',
-        strokeW: 9,
-        shadowY: 4,
-      });
-
-      drawSkewPanel(ctx, 98, 96, 272, 40, {
-        skew: -0.14,
-        topCol: pal.top,
-        botCol: pal.bot,
-        lipCol: pal.lip,
-        lipH: 4,
-        borderW: 4.0,
-        radius: 8,
-        chisel: false,
-      });
-      drawBrawlText(ctx, `${sp.rarityLabel} · ${sp.role}`, 234, 116, {
-        size: 22,
-        color: '#ffffff',
-        strokeW: 6,
-      });
-    });
-
-    // 底部 360° 无裁切透视发光旋转环
-    this.qBrLeftBot.place(L, vp, 152, 816, 316, 172, 0, 1, `brLBv4|${hid}`, ctx => {
-      drawBrawlText(ctx, sp.name, 158, 42, {
-        size: 46,
-        color: '#ffffff',
-        strokeW: 11,
-        shadowY: 5,
-      });
-      ctx.save();
-      ctx.translate(158, 118);
-      for (const [col, lw, oy] of [
-        [BS_INK, 13, 3],
-        ['#2ae0ff', 7, 0],
-      ] as const) {
-        ctx.strokeStyle = col;
-        ctx.lineWidth = lw;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.ellipse(0, oy, 112, 26, 0, 0.25, Math.PI - 0.25);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.ellipse(0, oy, 112, 26, 0, Math.PI + 0.35, Math.PI * 2 - 0.35);
-        ctx.stroke();
-      }
-      ctx.restore();
-      drawVectorChevron(ctx, 52, 108, 22, 'left', '#6affff');
-      drawVectorChevron(ctx, 264, 108, 22, 'right', '#6affff');
-      drawBrawlText(ctx, '360° 拖拽检视', 158, 118, {
-        size: 22,
-        slant: 0,
-        color: '#ffffff',
-        strokeW: 6,
-      });
-    });
-
+    // 左上返回 + 页面标题「个性装扮」 + 右上单一金币（严格对齐 concept_b1_wardrobe_emotes.jpg）
     const bPress = this.backSp.step(0, dt);
-    this.qBrBack.place(
+    this.qTopBack.place(
       L,
       vp,
-      6,
-      892,
-      208,
-      122,
+      18,
+      20,
+      206,
+      78,
       0,
-      1,
-      'brBackB1v4',
+      0,
+      'wardBackB1v22',
       ctx => {
-        drawSkewPanel(ctx, 8, 8, 190, 94, {
-          skew: -0.16,
-          topCol: BS_RED_TOP,
-          botCol: BS_RED_BOT,
-          lipCol: BS_RED_LIP,
-          lipH: 10,
-          borderW: 5.2,
+        drawSkewPanel(ctx, 8, 6, 190, 58, {
+          skew: -0.14,
+          topCol: BS_SKY_TOP,
+          botCol: BS_SKY_BOT,
+          lipCol: BS_SKY_LIP,
+          lipH: 7,
+          borderW: 4.8,
           radius: 12,
-          bevel: 9,
+          bevel: 7,
         });
-        drawVectorChevron(ctx, 50, 55, 28, 'left', '#ffffff');
-        drawBrawlText(ctx, '返回', 118, 55, {
-          size: 36,
-          color: '#ffffff',
-          strokeW: 9,
-        });
+        drawVectorChevron(ctx, 44, 35, 22, 'left', '#ffffff');
+        drawBrawlText(ctx, '返回', 116, 35, { size: 32, color: '#ffffff', strokeW: 8 });
       },
       { scale: 1 - bPress * 0.05, offsetY: bPress * 4 },
     );
 
-    const shownCoins = Math.max(0, Math.round(this.dispCoins >= 0 ? this.dispCoins : save.coins));
-    this.qPageTitle.place(L, vp, 598, 8, 916, 82, 1, 0, `brHeadv4|${shownCoins}`, ctx => {
-      drawSkewPanel(ctx, 14, 12, 888, 56, {
-        skew: -0.18,
-        topCol: '#1b6be0',
-        botCol: '#0d3b94',
-        lipCol: '#071f54',
-        lipH: 6,
-        borderW: 4.8,
-        radius: 10,
-        bevel: 6,
-      });
-      drawBrawlIcon(ctx, 'wing_star', 72, 40, 62);
-      drawBrawlText(ctx, '英雄小队与星徽觉醒', 404, 40, {
-        size: 38,
+    this.qPageTitle.place(L, vp, 232, 16, 360, 84, 0, 0, 'wardTitleB1v22', ctx => {
+      drawBrawlText(ctx, '个性装扮', 148, 44, {
+        size: 52,
         color: '#ffffff',
         botColor: '#e8f4ff',
-        strokeW: 9.5,
-      });
-      drawBrawlIcon(ctx, 'coin', 744, 40, 44);
-      drawBrawlText(ctx, shownCoins.toLocaleString(), 818, 40, {
-        size: 26,
-        color: '#ffe94a',
-        strokeW: 6.5,
+        strokeW: 12,
+        shadowY: 5.5,
       });
     });
 
-    this.qBrDossier.place(
-      L,
-      vp,
-      604,
-      90,
-      914,
-      226,
-      1,
-      0.5,
-      `dosB1v4|${hid}|${prog.unlocked}|${prog.level}|${prog.cards}|${save.atkLv}|${save.hpLv}`,
-      ctx => {
-        drawSkewPanel(ctx, 8, 6, 898, 204, {
-          skew: -0.05,
-          topCol: BS_NAVY_TOP,
-          botCol: BS_NAVY_BOT,
-          lipCol: BS_NAVY_LIP,
-          lipH: 8,
-          borderW: 5.2,
-          radius: 14,
-          bevel: 8,
-        });
+    this.drawTopCurrenciesA1(save, false, 1086, 22, 1, 0, dt);
+    this.drawRoundModePill(20, 106, 0, 0, dt);
 
-        drawBrawlText(
-          ctx,
-          prog.unlocked ? `${sp.name} · Lv.${prog.level}/10` : `${sp.name} · 尚未招募`,
-          38,
-          42,
-          {
-            size: 36,
-            align: 'left',
-            color: '#ffffff',
-            strokeW: 9,
-          },
-        );
-
-        // 绿色生命胶囊（专属立体绿心图标，0 系统 Emoji！）
-        drawSkewPanel(ctx, 32, 72, 212, 50, {
-          skew: -0.10,
-          topCol: BS_GREEN_TOP,
-          botCol: BS_GREEN_BOT,
-          lipCol: BS_GREEN_LIP,
-          lipH: 5,
-          borderW: 4.2,
-          radius: 10,
-          chisel: false,
-        });
-        drawBrawlIcon(ctx, 'stat_heart', 64, 97, 42);
-        drawBrawlText(ctx, `生命 ${stats.maxHp}`, 152, 97, {
-          size: 25,
-          color: '#ffffff',
-          strokeW: 6.5,
-        });
-
-        // 橙色伤害胶囊（专属立体爆炸星芒图标，0 系统 Emoji！）
-        drawSkewPanel(ctx, 256, 72, 236, 50, {
-          skew: -0.10,
-          topCol: BS_ORANGE_TOP,
-          botCol: BS_ORANGE_BOT,
-          lipCol: BS_ORANGE_LIP,
-          lipH: 5,
-          borderW: 4.2,
-          radius: 10,
-          chisel: false,
-        });
-        drawBrawlIcon(ctx, 'stat_burst', 288, 97, 44);
-        drawBrawlText(ctx, `伤害 +${Math.round((stats.dmgMul - 1) * 100)}%`, 388, 97, {
-          size: 25,
-          color: '#ffffff',
-          strokeW: 6.5,
-        });
-
-        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-        ctx.lineWidth = 3;
+    // 左侧 3D 舞台头顶：试播嘲讽漫画气泡（点击试播或表情卡后实时弹出！）
+    const activeBubble = this.wardrobeBubbleEmote;
+    if (activeBubble) {
+      const emSp = EMOTE_SPECS[activeBubble];
+      this.qWardrobeBubble.place(L, vp, 448, 128, 250, 206, 0, 0.5, `wbBub|${activeBubble}`, ctx => {
+        ctx.save();
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = BS_INK;
+        ctx.lineWidth = 7;
+        ctx.lineJoin = 'round';
         ctx.beginPath();
-        ctx.moveTo(508, 26);
-        ctx.lineTo(500, 128);
+        ctx.roundRect(14, 12, 222, 148, 34);
+        ctx.fill();
         ctx.stroke();
-
-        drawSkewPanel(ctx, 524, 34, 86, 86, {
-          skew: -0.08,
-          topCol: BS_YELLOW_TOP,
-          botCol: BS_YELLOW_BOT,
-          lipCol: BS_YELLOW_LIP,
-          lipH: 5,
-          borderW: 4.2,
-          radius: 12,
+        ctx.beginPath();
+        ctx.moveTo(64, 156);
+        ctx.lineTo(36, 194);
+        ctx.lineTo(106, 156);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillRect(58, 148, 52, 12);
+        ctx.restore();
+        drawBrawlEmoteIcon(ctx, emSp.icon, 74, 86, 98);
+        drawBrawlText(ctx, emSp.bubbleText, 168, 86, {
+          size: 32,
+          color: '#1b2640',
+          strokeW: 0,
+          maxWidth: 112,
         });
-        drawWeaponIcon(ctx, sp.favWeapon, 567, 77, 74, false);
+      });
+    }
 
-        drawBrawlText(ctx, `【${sp.perkName}】`, 626, 56, {
-          size: 29,
-          align: 'left',
-          color: '#ffe842',
-          botColor: '#ffaa12',
-          strokeW: 7.5,
-        });
-        drawBrawlText(ctx, sp.perkDesc, 626, 98, {
-          size: 21,
-          align: 'left',
-          color: '#e6f2ff',
-          strokeW: 5.5,
-          maxWidth: 256,
-        });
+    // 左侧底部：公平属性铭牌 + 「试播嘲讽」金钮
+    this.qBrLeftBot.place(L, vp, 58, 818, 540, 82, 0, 1, `brFairTag|${hid}|${save.equippedGrave}`, ctx => {
+      drawSkewPanel(ctx, 16, 10, 508, 56, {
+        skew: -0.06,
+        topCol: '#1b2c59',
+        botCol: '#0d1736',
+        lipCol: '#060c1f',
+        lipH: 6,
+        borderW: 4.5,
+        radius: 14,
+        chisel: false,
+      });
+      drawBrawlText(ctx, `${sp.name} · 公平全属性一致`, 270, 38, {
+        size: 27,
+        color: '#ffffff',
+        strokeW: 7,
+        maxWidth: 472,
+      });
+    });
 
-        drawSkewPanel(ctx, 32, 138, 850, 52, {
-          skew: -0.08,
-          topCol: '#3f2278',
-          botCol: '#24114a',
-          lipCol: '#120829',
-          lipH: 4,
-          borderW: 4.0,
-          radius: 10,
-          chisel: false,
-        });
-        drawBrawlIcon(ctx, 'energy_cards', 68, 164, 54);
-        drawBrawlText(ctx, '能量卡', 148, 164, {
-          size: 24,
-          color: '#ffffff',
-          strokeW: 6.5,
-        });
+    this.qPreviewTauntBtn.place(L, vp, 194, 904, 268, 92, 0, 1, 'previewTauntB1', ctx => {
+      drawSkewPanel(ctx, 12, 10, 244, 66, {
+        skew: -0.14,
+        topCol: BS_YELLOW_TOP,
+        botCol: BS_YELLOW_BOT,
+        lipCol: BS_YELLOW_LIP,
+        lipH: 8,
+        borderW: 4.8,
+        radius: 12,
+        bevel: 7,
+      });
+      drawBrawlEmoteIcon(ctx, 'em_laugh', 58, 43, 52);
+      drawBrawlText(ctx, '试播嘲讽', 162, 43, {
+        size: 29,
+        color: '#ffffff',
+        strokeW: 7.5,
+      });
+    });
 
-        const barRatio = !prog.unlocked ? 0 : prog.level >= 10 ? 1 : Math.min(1, prog.cards / Math.max(1, needCards));
-        drawBrawlProgressBar(ctx, 212, 148, 650, 32, barRatio, '#62f759', '#19bf2e', -0.12);
-        const cardNote = !prog.unlocked
-          ? `${sp.unlockHint}`
-          : prog.level >= 10
-            ? 'MAX 满级究极觉醒!'
-            : `${prog.cards}/${needCards}${prog.cards >= needCards ? ' (能量卡已满 · 可晋升!)' : ' (开补给箱或打战令获取)'}`;
-        drawBrawlText(ctx, cardNote, 537, 164, {
-          size: 22,
-          color: '#ffffff',
-          strokeW: 6.5,
-          maxWidth: 610,
-        });
-      },
-    );
-
-    // 2×3 稀有度高精体素肖像卡片阵列（彻底解决右上星级与角标叠压、未解锁英雄绝不误标升级箭头！）
-    for (let i = 0; i < HERO_IDS.length; i++) {
-      const id = HERO_IDS[i];
-      const hSpec = HERO_SPECS[id];
-      const hProg = save.heroes[id];
-      const col = i % 3;
-      const row = Math.floor(i / 3);
-      const dx = 610 + col * 304;
-      const dy = 320 + row * 270;
-      const selected = id === hid;
-      const isCap = id === save.captainId;
-      const upReady = hProg.unlocked && canUpgradeHero(save, id);
-      const recruitReady = !hProg.unlocked && canUpgradeHero(save, id);
-      const cPal = RARITY_PALETTE[hSpec.rarity] ?? RARITY_PALETTE.starter;
-
-      this.qBrCards[i].place(
+    // 右侧顶部三页签：鸭鹅外观 | 嘲讽表情 | 阵亡墓碑
+    const tabDefs: Array<{ id: WardrobeTab; label: string }> = [
+      { id: 'skins', label: '鸭鹅外观' },
+      { id: 'emotes', label: '嘲讽表情' },
+      { id: 'graves', label: '阵亡墓碑' },
+    ];
+    for (let ti = 0; ti < 3; ti++) {
+      const td = tabDefs[ti];
+      const active = this.wardrobeTab === td.id;
+      this.qWardrobeTabs[ti].place(
         L,
         vp,
-        dx,
-        dy,
-        300,
-        266,
+        740 + ti * 252,
+        118,
+        244,
+        82,
         1,
-        0.5,
-        `hcB1v4|${id}|${hProg.unlocked}|${hProg.level}|${hProg.cards}|${selected}|${isCap}|${upReady}|${recruitReady}`,
+        0,
+        `wTab|${td.id}|${active}`,
         ctx => {
-          drawHeroAvatarCard(ctx, id, 12, 10, 276, 242, {
-            topCol: cPal.top,
-            botCol: cPal.bot,
-            lipCol: cPal.lip,
-            lipH: 8,
-            selected,
-            locked: !hProg.unlocked,
-            borderW: 5.0,
-            radius: 12,
-            skew: -0.04,
-            portraitScale: 0.94,
-            portraitOffsetY: -8,
+          drawSkewPanel(ctx, 8, active ? 4 : 12, 228, active ? 68 : 60, {
+            skew: -0.12,
+            topCol: active ? BS_YELLOW_TOP : '#364d80',
+            botCol: active ? BS_YELLOW_BOT : '#1c2b52',
+            lipCol: active ? BS_YELLOW_LIP : '#0e1730',
+            lipH: active ? 7 : 4,
+            borderW: 4.5,
+            radius: 10,
+            bevel: active ? 7 : 4,
           });
-
-          // 全局统一星级语义：星星专指【星徽觉醒阶数】（1~3星），稀有度由卡框色与左上稀有度签表达！
-          const cardEvoStars = hProg.unlocked ? heroEvoStars(hProg.level) : 1;
-          for (let s = 0; s < cardEvoStars; s++) {
-            drawBrawlIcon(ctx, 'star', 34 + s * 24, 182, 24);
-          }
-
-          if (!hProg.unlocked) {
-            drawBrawlFx(ctx, 'padlock', 248, 166, 58, 58);
-          }
-
-          ctx.save();
-          traceSkewRoundedRect(ctx, 16, 198, 268, 48, 8, -0.04);
-          ctx.fillStyle = 'rgba(8, 13, 28, 0.90)';
-          ctx.fill();
-          ctx.restore();
-
-          drawBrawlText(ctx, hSpec.name, 28, 222, {
-            size: 25,
-            align: 'left',
+          drawBrawlText(ctx, td.label, 122, active ? 38 : 42, {
+            size: 28,
             color: '#ffffff',
-            strokeW: 6.5,
+            strokeW: 7.2,
           });
-
-          if (hProg.unlocked) {
-            drawBrawlText(ctx, `Lv.${hProg.level}`, 272, 222, {
-              size: 25,
-              align: 'right',
-              color: '#ffe942',
-              strokeW: 6.5,
-            });
-          } else {
-            drawBrawlIcon(ctx, 'coin', 184, 222, 28);
-            drawBrawlText(ctx, `${hSpec.unlockCoins}招募`, 274, 222, {
-              size: 20,
-              align: 'right',
-              color: recruitReady ? '#7dff8b' : '#ffd996',
-              strokeW: 5.5,
-            });
-          }
-
-          // 左上金色皇冠【队长】角标，非队长显示稀有度小签
-          if (isCap) {
-            drawSkewPanel(ctx, 14, 9, 116, 36, {
-              skew: -0.14,
-              chamfer: 6,
-              topCol: BS_YELLOW_TOP,
-              botCol: BS_YELLOW_BOT,
-              lipCol: BS_YELLOW_LIP,
-              lipH: 3,
-              borderW: 3.6,
-              chisel: false,
-            });
-            drawBrawlIcon(ctx, 'crown', 36, 27, 32);
-            drawBrawlText(ctx, '队长', 86, 27, { size: 20, color: '#ffffff', strokeW: 5.5 });
-          } else {
-            drawSkewPanel(ctx, 14, 10, 74, 30, {
-              skew: -0.14,
-              chamfer: 5,
-              topCol: cPal.top,
-              botCol: cPal.bot,
-              lipCol: cPal.lip,
-              lipH: 2,
-              borderW: 3.0,
-              chisel: false,
-            });
-            drawBrawlText(ctx, hSpec.rarityLabel, 51, 25, { size: 17, color: '#ffffff', strokeW: 4.8 });
-          }
-
-          // 右上选中矢量绿勾或专属立体升级绿箭头
-          if (selected) {
-            drawSkewPanel(ctx, 240, 8, 48, 38, {
-              skew: -0.12,
-              chamfer: 6,
-              topCol: BS_GREEN_TOP,
-              botCol: BS_GREEN_BOT,
-              lipCol: BS_GREEN_LIP,
-              lipH: 3,
-              borderW: 3.6,
-              chisel: false,
-            });
-            drawVectorCheck(ctx, 264, 27, 24, '#ffffff');
-          } else if (upReady) {
-            drawSkewPanel(ctx, 240, 8, 48, 38, {
-              skew: -0.12,
-              chamfer: 6,
-              topCol: BS_GREEN_TOP,
-              botCol: BS_GREEN_BOT,
-              lipCol: BS_GREEN_LIP,
-              lipH: 3,
-              borderW: 3.6,
-              chisel: false,
-            });
-            drawBrawlIcon(ctx, 'upg_arrow', 264, 27, 34);
-          }
         },
       );
     }
 
-    const eqPress = this.equipSp.step(0, dt);
-    const isAlreadyCap = save.captainId === hid;
-    this.qBrEquip.place(
+    // 右侧主体大面板背板
+    this.qBrDossier.place(
       L,
       vp,
-      620,
-      866,
-      430,
-      142,
+      726,
+      196,
+      790,
+      798,
       1,
-      1,
-      `eqB1v4|${hid}|${isAlreadyCap}|${prog.unlocked}`,
+      0.5,
+      `wPanel|${this.wardrobeTab}`,
       ctx => {
-        const active = prog.unlocked && !isAlreadyCap;
-        drawSkewPanel(ctx, 10, 10, 408, 110, {
-          skew: -0.16,
-          topCol: active ? BS_SKY_TOP : '#49587a',
-          botCol: active ? BS_SKY_BOT : '#2d3852',
-          lipCol: active ? BS_SKY_LIP : '#181f30',
-          lipH: 12,
-          borderW: 5.5,
-          radius: 12,
-          bevel: 10,
+        drawSkewPanel(ctx, 8, 4, 774, 782, {
+          skew: -0.02,
+          topCol: '#1b3166',
+          botCol: '#101e42',
+          lipCol: '#070e24',
+          lipH: 10,
+          borderW: 5.2,
+          radius: 18,
+          bevel: 8,
         });
-        drawBrawlIcon(ctx, 'crown', 74, 64, 58);
-        drawBrawlText(
-          ctx,
-          isAlreadyCap ? '当前首发队长' : prog.unlocked ? '设为首发队长' : '招募后可上阵',
-          244,
-          65,
-          {
-            size: 33,
-            color: '#ffffff',
-            strokeW: 8.5,
-          },
-        );
       },
-      { scale: 1 - eqPress * 0.05, offsetY: eqPress * 4 },
     );
 
-    const upPress = this.upgSp.step(0, dt);
-    this.qBrUpgrade.place(
-      L,
-      vp,
-      1056,
-      866,
-      468,
-      142,
-      1,
-      1,
-      `upB1v4|${hid}|${prog.unlocked}|${prog.level}|${prog.cards}|${save.coins}|${canAct}`,
-      ctx => {
-        drawSkewPanel(ctx, 10, 10, 446, 110, {
-          skew: -0.16,
-          topCol: canAct ? BS_GREEN_TOP : '#4c5b78',
-          botCol: canAct ? BS_GREEN_BOT : '#303b52',
-          lipCol: canAct ? BS_GREEN_LIP : '#1a2130',
-          lipH: 12,
-          borderW: 5.5,
-          radius: 12,
-          bevel: 10,
-        });
+    if (this.wardrobeTab === 'emotes') {
+      this.qWheelBar.place(
+        L,
+        vp,
+        754,
+        214,
+        734,
+        196,
+        1,
+        0.5,
+        `wWheel|${save.equippedEmotes.join(',')}|${this.selectedWheelSlot}`,
+        ctx => {
+          drawSkewPanel(ctx, 6, 4, 722, 184, {
+            skew: 0,
+            topCol: '#14234a',
+            botCol: '#0d1836',
+            lipCol: '#070d20',
+            lipH: 5,
+            borderW: 4,
+            radius: 14,
+            chisel: false,
+          });
+          drawBrawlText(ctx, `局内快捷轮盘 (4/4) · 当前选槽 #${this.selectedWheelSlot + 1}`, 367, 30, {
+            size: 23,
+            color: '#d2ecff',
+            strokeW: 6,
+          });
+          for (let s = 0; s < 4; s++) {
+            const cx = 114 + s * 168;
+            const cy = 116;
+            const sel = s === this.selectedWheelSlot;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+            ctx.fillStyle = sel ? '#1e68d6' : '#14387a';
+            ctx.fill();
+            ctx.lineWidth = sel ? 6 : 4;
+            ctx.strokeStyle = sel ? '#ffe938' : '#35dcff';
+            ctx.stroke();
+            ctx.restore();
+            const eid = save.equippedEmotes[s];
+            if (eid) {
+              drawBrawlEmoteIcon(ctx, EMOTE_SPECS[eid].icon, cx, cy, 92);
+            }
+          }
+        },
+      );
 
-        if (!prog.unlocked) {
-          drawBrawlIcon(ctx, 'coin', 76, 64, 56);
-          const recTxt = canAct ? `招募 ${sp.unlockCoins}金币` : `差 ${sp.unlockCoins - save.coins}币招募`;
-          drawBrawlText(ctx, recTxt, 266, 65, {
-            size: 32,
-            color: canAct ? '#ffffff' : '#dce6f7',
-            strokeW: 8,
-            maxWidth: 320,
-          });
-        } else if (prog.level >= 10) {
-          drawBrawlIcon(ctx, 'star', 76, 64, 56);
-          drawBrawlText(ctx, '已达满级 MAX', 266, 65, {
-            size: 33,
-            color: '#ffe94a',
-            strokeW: 8.5,
-          });
-        } else if (canAct) {
-          drawBrawlIcon(ctx, 'upg_arrow', 72, 64, 54);
-          drawBrawlText(ctx, `升级 ${needCoins}金币`, 266, 65, {
-            size: 34,
-            color: '#ffffff',
-            strokeW: 8.5,
-            maxWidth: 320,
-          });
-        } else if (prog.cards < needCards) {
-          drawBrawlIcon(ctx, 'star_chest', 74, 64, 56);
-          drawBrawlText(ctx, `能量卡 ${prog.cards}/${needCards}`, 268, 50, {
-            size: 28,
-            color: '#ffd996',
-            strokeW: 7,
+      for (let i = 0; i < EMOTE_IDS.length; i++) {
+        const eid = EMOTE_IDS[i];
+        const em = EMOTE_SPECS[eid];
+        const unlocked = !!save.unlockedEmotes[eid];
+        const equipped = save.equippedEmotes.includes(eid);
+        const adProg = save.emoteAdProg[eid] ?? 0;
+        const rar = STARR_TIERS[em.rarity];
+        const col = i % 4;
+        const row = Math.floor(i / 4);
+        const dx = 754 + col * 186;
+        const dy = 426 + row * 268;
+
+        this.qEmoteCards[i].place(
+          L,
+          vp,
+          dx,
+          dy,
+          178,
+          254,
+          1,
+          0.5,
+          `emCard|${eid}|${unlocked}|${equipped}|${adProg}|${this.inspectEmoteId === eid}`,
+          ctx => {
+            drawSkewPanel(ctx, 6, 6, 166, 236, {
+              skew: -0.02,
+              topCol: rar.topHex,
+              botCol: rar.botHex,
+              lipCol: rar.lipHex,
+              lipH: 8,
+              borderW: 4.5,
+              radius: 14,
+              bevel: 6,
+              glowCol: this.inspectEmoteId === eid ? '#ffe938' : undefined,
+            });
+            drawBrawlEmoteIcon(ctx, em.icon, 89, 98, 128);
+            if (!unlocked && em.adUnlockNeed > 0) {
+              drawBrawlEmoteIcon(ctx, 'ad_video', 142, 32, 36);
+            }
+            drawBrawlText(ctx, em.name, 89, 174, {
+              size: 20,
+              color: '#ffffff',
+              strokeW: 5.5,
+              maxWidth: 148,
+            });
+            const tagTxt = equipped
+              ? '已装配'
+              : unlocked
+                ? '点击装配'
+                : em.adUnlockNeed > 0
+                  ? `看广告 ${adProg}/${em.adUnlockNeed}`
+                  : '星徽箱';
+            drawSkewPanel(ctx, 14, 194, 150, 38, {
+              skew: 0,
+              topCol: equipped ? '#14331d' : unlocked ? '#153a6e' : '#2a114d',
+              botCol: '#0c1328',
+              lipH: 3,
+              borderW: 3,
+              radius: 8,
+              chisel: false,
+            });
+            drawBrawlText(ctx, tagTxt, 89, 213, {
+              size: 19,
+              color: equipped ? '#7dff96' : unlocked ? '#8ce8ff' : '#ffe95c',
+              strokeW: 5,
+              maxWidth: 140,
+            });
+          },
+        );
+      }
+    } else if (this.wardrobeTab === 'graves') {
+      for (let i = 0; i < GRAVE_IDS.length; i++) {
+        const gid = GRAVE_IDS[i];
+        const gs = GRAVE_SPECS[gid];
+        const unlocked = !!save.unlockedGraves[gid];
+        const equipped = save.equippedGrave === gid;
+        const adProg = save.graveAdProg[gid] ?? 0;
+        const rar = STARR_TIERS[gs.rarity];
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const dx = 760 + col * 372;
+        const dy = 228 + row * 364;
+
+        this.qGraveCards[i].place(
+          L,
+          vp,
+          dx,
+          dy,
+          356,
+          346,
+          1,
+          0.5,
+          `grCard|${gid}|${unlocked}|${equipped}|${adProg}|${save.coins}`,
+          ctx => {
+            drawSkewPanel(ctx, 8, 8, 340, 322, {
+              skew: -0.02,
+              topCol: rar.topHex,
+              botCol: rar.botHex,
+              lipCol: rar.lipHex,
+              lipH: 9,
+              borderW: 4.8,
+              radius: 16,
+              bevel: 7,
+              glowCol: equipped ? '#ffe938' : undefined,
+            });
+            drawGraveIcon(ctx, gid, 178, 126, 168);
+            drawBrawlText(ctx, gs.name, 178, 224, {
+              size: 28,
+              color: '#ffffff',
+              strokeW: 7,
+            });
+            drawBrawlText(ctx, gs.desc, 178, 258, {
+              size: 17,
+              color: '#eef6ff',
+              strokeW: 4.5,
+              maxWidth: 310,
+            });
+            const tagTxt = equipped
+              ? '当前已装配'
+              : unlocked
+                ? '点击装配墓碑'
+                : gs.adUnlockNeed > 0
+                  ? `看广告解锁 (${adProg}/${gs.adUnlockNeed})`
+                  : `${gs.coinCost} 金币 / 星徽箱`;
+            drawSkewPanel(ctx, 34, 276, 288, 44, {
+              skew: -0.08,
+              topCol: equipped ? BS_GREEN_TOP : unlocked ? BS_SKY_TOP : BS_YELLOW_TOP,
+              botCol: equipped ? BS_GREEN_BOT : unlocked ? BS_SKY_BOT : BS_YELLOW_BOT,
+              lipH: 4,
+              borderW: 3.5,
+              radius: 9,
+              chisel: false,
+            });
+            drawBrawlText(ctx, tagTxt, 178, 298, {
+              size: 21,
+              color: '#ffffff',
+              strokeW: 5.8,
+              maxWidth: 266,
+            });
+          },
+        );
+      }
+    } else {
+      for (let i = 0; i < HERO_IDS.length; i++) {
+        const id = HERO_IDS[i];
+        const hSpec = HERO_SPECS[id];
+        const hProg = save.heroes[id];
+        const col = i % 3;
+        const row = Math.floor(i / 3);
+        const dx = 752 + col * 248;
+        const dy = 216 + row * 298;
+        const selected = id === hid;
+        const isCap = id === save.captainId;
+        const adProg = save.heroAdProg[id] ?? 0;
+        const cPal = RARITY_PALETTE[hSpec.rarity] ?? RARITY_PALETTE.starter;
+
+        this.qBrCards[i].place(
+          L,
+          vp,
+          dx,
+          dy,
+          240,
+          286,
+          1,
+          0.5,
+          `skinCardV22|${id}|${hProg.unlocked}|${selected}|${isCap}|${adProg}|${save.coins}`,
+          ctx => {
+            drawHeroAvatarCard(ctx, id, 8, 8, 224, 264, {
+              topCol: cPal.top,
+              botCol: cPal.bot,
+              lipCol: cPal.lip,
+              lipH: 8,
+              selected,
+              locked: !hProg.unlocked,
+              borderW: 4.6,
+              radius: 12,
+              skew: -0.03,
+              portraitScale: 0.9,
+              portraitOffsetY: -10,
+            });
+            if (!hProg.unlocked) {
+              drawBrawlFx(ctx, 'padlock', 194, 176, 48, 48);
+            }
+            ctx.save();
+            traceSkewRoundedRect(ctx, 12, 212, 216, 54, 8, -0.03);
+            ctx.fillStyle = 'rgba(8, 13, 28, 0.90)';
+            ctx.fill();
+            ctx.restore();
+
+            drawBrawlText(ctx, hSpec.name, 120, 232, {
+              size: 23,
+              color: '#ffffff',
+              strokeW: 6,
+            });
+            const subTxt = isCap
+              ? '当前首发外观'
+              : hProg.unlocked
+                ? '已拥有 · 公平一致'
+                : (hSpec.adUnlockNeed ?? 0) > 0
+                  ? `看广告 ${adProg}/${hSpec.adUnlockNeed}`
+                  : `${hSpec.unlockCoins}币 / 星徽箱`;
+            drawBrawlText(ctx, subTxt, 120, 255, {
+              size: 16,
+              color: isCap ? '#7dff96' : hProg.unlocked ? '#8ce8ff' : '#ffe95c',
+              strokeW: 4.5,
+              maxWidth: 204,
+            });
+
+            if (isCap) {
+              drawSkewPanel(ctx, 10, 8, 92, 32, {
+                skew: -0.12,
+                chamfer: 5,
+                topCol: BS_YELLOW_TOP,
+                botCol: BS_YELLOW_BOT,
+                lipH: 3,
+                borderW: 3,
+                chisel: false,
+              });
+              drawBrawlText(ctx, '队长', 56, 24, { size: 18, color: '#ffffff', strokeW: 5 });
+            }
+            if (selected) {
+              drawSkewPanel(ctx, 190, 8, 40, 34, {
+                skew: -0.1,
+                chamfer: 5,
+                topCol: BS_GREEN_TOP,
+                botCol: BS_GREEN_BOT,
+                lipH: 3,
+                borderW: 3,
+                chisel: false,
+              });
+              drawVectorCheck(ctx, 210, 25, 20, '#ffffff');
+            }
+          },
+        );
+      }
+
+      const eqPress = this.equipSp.step(0, dt);
+      const isAlreadyCap = save.captainId === hid;
+      this.qBrEquip.place(
+        L,
+        vp,
+        754,
+        828,
+        356,
+        134,
+        1,
+        1,
+        `eqB1v22|${hid}|${isAlreadyCap}|${prog.unlocked}`,
+        ctx => {
+          const active = prog.unlocked && !isAlreadyCap;
+          drawSkewPanel(ctx, 8, 10, 340, 104, {
+            skew: -0.14,
+            topCol: active ? BS_SKY_TOP : '#49587a',
+            botCol: active ? BS_SKY_BOT : '#2d3852',
+            lipCol: active ? BS_SKY_LIP : '#181f30',
+            lipH: 10,
+            borderW: 5,
+            radius: 12,
+            bevel: 9,
           });
           drawBrawlText(
             ctx,
-            save.chests > 0 ? `免费开补给箱集卡 (剩${save.chests}箱) >` : '回主厅赢取或开启补给箱 >',
-            268,
-            86,
-            {
-              size: 19,
-              color: '#9ee8ff',
-              strokeW: 5.5,
-              maxWidth: 320,
-            },
+            isAlreadyCap ? '当前首发外观' : prog.unlocked ? '设为首发外观' : '解锁后可穿戴',
+            178,
+            62,
+            { size: 30, color: '#ffffff', strokeW: 8 },
           );
-        } else {
-          drawBrawlIcon(ctx, 'coin', 74, 64, 54);
-          drawBrawlText(ctx, `金币不足 (${save.coins}/${needCoins})`, 266, 65, {
-            size: 28,
-            color: '#ffd996',
-            strokeW: 7,
-            maxWidth: 326,
+        },
+        { scale: 1 - eqPress * 0.05, offsetY: eqPress * 4 },
+      );
+
+      const upPress = this.upgSp.step(0, dt);
+      const canBuy = canUpgradeHero(save, hid);
+      const adNeed = sp.adUnlockNeed ?? 0;
+      const adProg = save.heroAdProg[hid] ?? 0;
+      this.qBrUpgrade.place(
+        L,
+        vp,
+        1126,
+        828,
+        366,
+        134,
+        1,
+        1,
+        `upB1v22|${hid}|${prog.unlocked}|${save.coins}|${adProg}`,
+        ctx => {
+          const canAd = !prog.unlocked && adNeed > 0;
+          drawSkewPanel(ctx, 8, 10, 350, 104, {
+            skew: -0.14,
+            topCol: prog.unlocked ? '#38584a' : canBuy || canAd ? BS_GREEN_TOP : '#4c5b78',
+            botCol: prog.unlocked ? '#22382f' : canBuy || canAd ? BS_GREEN_BOT : '#303b52',
+            lipCol: prog.unlocked ? '#121f19' : canBuy || canAd ? BS_GREEN_LIP : '#1a2130',
+            lipH: 10,
+            borderW: 5,
+            radius: 12,
+            bevel: 9,
           });
-        }
-      },
-      { scale: 1 - upPress * 0.05, offsetY: upPress * 4 },
-    );
+          if (prog.unlocked) {
+            drawBrawlText(ctx, '已拥有 · 公平竞技', 183, 62, {
+              size: 27,
+              color: '#9cffb4',
+              strokeW: 7,
+            });
+          } else if (canBuy) {
+            drawBrawlIcon(ctx, 'coin', 64, 62, 52);
+            drawBrawlText(ctx, `${sp.unlockCoins}金币解锁`, 214, 62, {
+              size: 30,
+              color: '#ffffff',
+              strokeW: 8,
+            });
+          } else if (canAd) {
+            drawBrawlEmoteIcon(ctx, 'ad_video', 64, 62, 52);
+            drawBrawlText(ctx, `看广告解锁 (${adProg}/${adNeed})`, 214, 62, {
+              size: 26,
+              color: '#ffffff',
+              strokeW: 7.5,
+              maxWidth: 244,
+            });
+          } else {
+            drawBrawlEmoteIcon(ctx, 'starr_chest', 64, 62, 52);
+            drawBrawlText(ctx, `星徽箱 / ${sp.unlockCoins}币`, 214, 62, {
+              size: 25,
+              color: '#ffe980',
+              strokeW: 7,
+              maxWidth: 244,
+            });
+          }
+        },
+        { scale: 1 - upPress * 0.05, offsetY: upPress * 4 },
+      );
+    }
   }
 
   // ================================================================ B2 三大赛事与三转轮词条老虎机页（明亮晴空蓝底 + 独立视觉识别）
@@ -2237,7 +2464,7 @@ export class WormLobby {
 
           const headTitle =
             i === 0 ? '主线征程 · 闯关夺星' : i === 1 ? '爆裂乱斗 · 今日怪规' : '首领围猎 · 限时讨伐';
-          const headIcon: BrawlIconId = i === 0 ? 'crown' : i === 1 ? 'energy_cards' : 'crest_goose';
+          const headIcon: BrawlIconId = i === 0 ? 'crown' : i === 1 ? 'dice' : 'crest_goose';
           drawBrawlIcon(ctx, headIcon, 60, 44, 52);
           drawBrawlText(ctx, headTitle, 274, 44, {
             size: 27,
@@ -2313,76 +2540,58 @@ export class WormLobby {
             });
             drawVectorChevron(ctx, 428, footY + 79, 22, 'right', '#ffffff');
           } else if (i === 1) {
-            // 覆盖老虎机原画上的静态图案，直接在上方黄金滚筒视窗实时滚动真实词条图标！
+            // 微信合规改造：彻底去除三滚轮老虎机视觉，换为 3 张明快战术卡翻牌展示！
+            drawSkewPanel(ctx, 34, artY + 18, 436, 360, {
+              skew: -0.02,
+              topCol: '#301b6e',
+              botCol: '#170c3d',
+              lipCol: '#0c0521',
+              lipH: 6,
+              borderW: 4,
+              radius: 14,
+              chisel: false,
+            });
+            drawBrawlText(ctx, '本局三张随机战术卡', 252, artY + 46, {
+              size: 23,
+              color: '#ffe95c',
+              strokeW: 6,
+            });
             for (let mIdx = 0; mIdx < 3; mIdx++) {
-              const rw = 82;
-              const rh = 112;
-              const rx = 114 + mIdx * 96;
-              const ry = artY + 124;
+              const mw = 132;
+              const mh = 266;
+              const mx = 46 + mIdx * 139;
+              const my = artY + 74;
               const spinning = this.reelSpinLeft[mIdx] > 0;
-              ctx.save();
-              traceSkewRoundedRect(ctx, rx, ry, rw, rh, 8, -0.02);
-              const reelGrad = ctx.createLinearGradient(0, ry, 0, ry + rh);
-              reelGrad.addColorStop(0, '#cfd6eb');
-              reelGrad.addColorStop(0.25, '#fffdf5');
-              reelGrad.addColorStop(0.75, '#fff9e8');
-              reelGrad.addColorStop(1, '#b8c2de');
-              ctx.fillStyle = reelGrad;
-              ctx.fill();
-              ctx.lineWidth = 3;
-              ctx.strokeStyle = '#6e4212';
-              ctx.stroke();
-              ctx.clip();
-              if (spinning) {
-                const scroll = (this.reelPhase * 1.3 + mIdx * 2.1) % MUTATOR_IDS.length;
-                const bIdx = Math.floor(scroll);
-                const frac = scroll - bIdx;
-                for (const off of [-1, 0, 1]) {
-                  const cand = MUTATOR_IDS[(bIdx + off + MUTATOR_IDS.length) % MUTATOR_IDS.length];
-                  drawBrawlIcon(ctx, MUTATOR_ICON_MAP[cand], rx + rw * 0.5, ry + rh * 0.5 + (off - frac) * 74, 64);
-                }
-              } else {
-                const mid = this.rolledMutators[mIdx] ?? 'twin';
-                drawBrawlIcon(ctx, MUTATOR_ICON_MAP[mid], rx + rw * 0.5, ry + rh * 0.5, 68);
-              }
-              ctx.restore();
-            }
-
-            // 下方三格展示锁定词条标题与简短规则，避免与上方转轮重复画两遍相同图标！
-            for (let mIdx = 0; mIdx < 3; mIdx++) {
-              const mw = 136;
-              const mh = 104;
-              const mx = 42 + mIdx * 142;
-              const my = artY + artH - 118;
-              const spinning = this.reelSpinLeft[mIdx] > 0;
+              const mid = this.rolledMutators[mIdx] ?? 'twin';
 
               drawSkewPanel(ctx, mx, my, mw, mh, {
-                skew: -0.04,
-                topCol: spinning ? '#6e2be0' : '#3a1675',
-                botCol: '#1b083b',
-                lipCol: '#0d0320',
-                lipH: 5,
-                borderW: 4.0,
+                skew: -0.03,
+                topCol: spinning ? '#5a2be0' : '#26449e',
+                botCol: spinning ? '#2c1075' : '#122259',
+                lipCol: '#091233',
+                lipH: 6,
+                borderW: 4,
                 borderCol: spinning ? '#ffe938' : BS_INK,
-                radius: 10,
+                radius: 12,
                 chisel: false,
               });
 
               if (spinning) {
-                drawBrawlText(ctx, '摇奖中...', mx + mw * 0.5, my + 52, {
-                  size: 21,
+                drawBrawlIcon(ctx, 'dice', mx + mw * 0.5, my + 112, 74, this.reelPhase * 0.4);
+                drawBrawlText(ctx, '翻牌中...', mx + mw * 0.5, my + 196, {
+                  size: 20,
                   color: '#ffe94a',
                   strokeW: 5.5,
                 });
               } else {
-                const mid = this.rolledMutators[mIdx] ?? 'twin';
-                drawBrawlText(ctx, MUTATOR_TEXT[mid].name, mx + mw * 0.5, my + 34, {
-                  size: 22,
+                drawBrawlIcon(ctx, MUTATOR_ICON_MAP[mid], mx + mw * 0.5, my + 84, 92);
+                drawBrawlText(ctx, MUTATOR_TEXT[mid].name, mx + mw * 0.5, my + 168, {
+                  size: 21,
                   color: '#ffe84d',
                   strokeW: 6,
-                  maxWidth: mw - 14,
+                  maxWidth: mw - 12,
                 });
-                drawBrawlText(ctx, MUTATOR_TEXT[mid].short, mx + mw * 0.5, my + 72, {
+                drawBrawlText(ctx, MUTATOR_TEXT[mid].short, mx + mw * 0.5, my + 216, {
                   size: 16,
                   color: '#dce8ff',
                   strokeW: 4.5,
@@ -2415,9 +2624,9 @@ export class WormLobby {
               radius: 10,
               bevel: 6,
             });
-            drawBrawlIcon(ctx, 'dice', 176, footY + 79, 48);
-            drawBrawlText(ctx, spinningBucket >= 0 ? '转轮锁定中...' : '摇词条', 290, footY + 79, {
-              size: 29,
+            drawBrawlIcon(ctx, 'dice', 164, footY + 79, 46);
+            drawBrawlText(ctx, spinningBucket >= 0 ? '翻牌切换中...' : '重抽战术卡', 286, footY + 79, {
+              size: 27,
               color: '#ffffff',
               strokeW: 7.5,
             });
@@ -2710,20 +2919,18 @@ export class WormLobby {
               19,
               -0.12,
             );
+          } else if (td.emoteId) {
+            drawBrawlEmoteIcon(ctx, EMOTE_SPECS[td.emoteId].icon, curX + cw * 0.5, cy + 108, 124);
+          } else if (td.graveId) {
+            drawGraveIcon(ctx, td.graveId, curX + cw * 0.5, cy + 108, 124);
+          } else if (td.kind === 'chest') {
+            drawBrawlEmoteIcon(ctx, 'starr_chest', curX + cw * 0.5, cy + 108, 124);
           } else {
-            const ic: BrawlIconId =
-              td.kind === 'chest'
-                ? 'star_chest'
-                : td.kind === 'gems'
-                  ? 'gem'
-                  : td.kind === 'cards'
-                    ? 'energy_cards'
-                    : 'coin';
-            drawBrawlIcon(ctx, ic, curX + cw * 0.5, cy + 108, 124);
+            drawBrawlIcon(ctx, 'coin', curX + cw * 0.5, cy + 108, 124);
           }
 
           const heroAlreadyOwned = !!(td.heroId && save.heroes[td.heroId]?.unlocked && !claimed);
-          const itemLabel = heroAlreadyOwned ? '已拥有 → 能量卡 ×24' : td.label;
+          const itemLabel = heroAlreadyOwned ? '已拥有 → 金币 ×260' : td.label;
           drawBrawlText(ctx, itemLabel, curX + cw * 0.5, cy + 198, {
             size: 21,
             color: heroAlreadyOwned ? '#ffe94a' : '#ffffff',
@@ -2911,7 +3118,7 @@ export class WormLobby {
     }
   }
 
-  // ================================================================ B4 三连点爆裂开箱演出页（防吞箱 + 逐件弹入战利品仪式感）
+  // ================================================================ B4 Supercell 标准 5 档 4 击星徽箱演出页（含 i 概率公示弹窗 + 每日广告加赠）
   private drawChestB4(
     save: SaveData,
     dt: number,
@@ -2920,7 +3127,9 @@ export class WormLobby {
       | {
           opened: boolean;
           tapCount: number;
-          visualTier: 'common' | 'rare' | 'epic';
+          maxTaps?: number;
+          lastUpgraded?: boolean;
+          visualTier: CosmeticRarity;
           result: ChestRewardResult | null;
         }
       | undefined,
@@ -2929,8 +3138,11 @@ export class WormLobby {
     const vp = this.vp;
     const opened = !!chestState?.opened;
     const res = chestState?.result ?? null;
-    const vTier = chestState?.visualTier ?? 'common';
-    const tapsLeft = Math.max(1, 3 - (chestState?.tapCount ?? 0));
+    const vTier: CosmeticRarity = chestState?.visualTier ?? 'rare';
+    const tierSpec = STARR_TIERS[vTier];
+    const maxTaps = chestState?.maxTaps ?? 4;
+    const tapCount = chestState?.tapCount ?? 0;
+    const tapsLeft = Math.max(0, maxTaps - tapCount);
 
     if (opened) {
       this.chestRevealAge += Math.min(0.05, Math.max(0, dt));
@@ -2945,7 +3157,21 @@ export class WormLobby {
       drawBrawlFx(ctx, 'loot_confetti', 170, 145, 310, 260, 0.35);
     });
 
-    // 仅在开箱结算完成后才展示左上返回按钮，彻底杜绝扣费后未开箱误触丢失！
+    // 右上角：微信合规强制透明「i 概率公示」按钮（随时可查 50/28/15/5/2 掉率）
+    this.qChestOddsBtn.place(L, vp, 1140, 18, 170, 66, 1, 0, 'chestOddsBtnV22', ctx => {
+      drawSkewPanel(ctx, 8, 6, 154, 52, {
+        skew: -0.14,
+        topCol: '#2458c2',
+        botCol: '#13317a',
+        lipCol: '#091840',
+        lipH: 5,
+        borderW: 4,
+        radius: 10,
+        chisel: false,
+      });
+      drawBrawlText(ctx, 'i 概率公示', 85, 32, { size: 22, color: '#ffffff', strokeW: 6 });
+    });
+
     if (opened) {
       const bPress = this.backSp.step(0, dt);
       this.qTopBack.place(
@@ -2957,7 +3183,7 @@ export class WormLobby {
         70,
         0,
         0,
-        'chestBackB4v4',
+        'chestBackB4v22',
         ctx => {
           drawSkewPanel(ctx, 8, 6, 200, 52, {
             skew: -0.18,
@@ -2976,86 +3202,83 @@ export class WormLobby {
       );
     }
 
-    const starCount = vTier === 'epic' ? 3 : vTier === 'rare' ? 2 : 1;
+    const starCount = STARR_TIER_ORDER.indexOf(vTier) + 1;
     this.qChestRibbon.place(
       L,
       vp,
-      286,
+      250,
       8,
-      964,
-      188,
+      880,
+      204,
       0.5,
       0,
-      `chRibB4v4|${opened}|${vTier}|${tapsLeft}|${res?.tierLabel ?? ''}`,
+      `chRibB4v22|${opened}|${vTier}|${tapCount}|${!!chestState?.lastUpgraded}|${res?.tierLabel ?? ''}`,
       ctx => {
-        drawSkewPanel(ctx, 26, 48, 140, 96, {
-          skew: -0.22,
-          topCol: BS_YELLOW_TOP,
-          botCol: BS_YELLOW_BOT,
-          lipCol: BS_YELLOW_LIP,
-          lipH: 8,
-          borderW: 4.8,
-          radius: 10,
-        });
-        drawSkewPanel(ctx, 798, 48, 140, 96, {
-          skew: -0.22,
-          topCol: BS_YELLOW_TOP,
-          botCol: BS_YELLOW_BOT,
-          lipCol: BS_YELLOW_LIP,
-          lipH: 8,
-          borderW: 4.8,
-          radius: 10,
-        });
-
-        const topC = vTier === 'epic' ? '#ffb82e' : vTier === 'rare' ? '#9c3dff' : '#268dff';
-        const botC = vTier === 'epic' ? '#d45a08' : vTier === 'rare' ? '#5412b5' : '#124fb5';
-        drawSkewPanel(ctx, 92, 16, 780, 132, {
+        drawSkewPanel(ctx, 48, 14, 784, 134, {
           skew: -0.14,
-          topCol: topC,
-          botCol: botC,
-          lipCol: '#290766',
+          topCol: tierSpec.topHex,
+          botCol: tierSpec.botHex,
+          lipCol: tierSpec.lipHex,
           lipH: 11,
           borderW: 5.5,
           radius: 14,
           bevel: 10,
-          glowCol: vTier === 'epic' ? '#ffe938' : undefined,
+          glowCol: vTier === 'legendary' || vTier === 'mythic' ? '#ffe938' : undefined,
         });
 
         for (let s = 0; s < starCount; s++) {
-          drawBrawlIcon(ctx, 'star', 168 + s * 66, 78, 78);
+          drawBrawlIcon(ctx, 'star', 116 + s * 46, 76, 52);
         }
         const mainTxt =
           opened && res
             ? `${res.tierLabel}大爆!`
-            : vTier === 'epic'
-              ? '史诗金箱跃迁!'
-              : vTier === 'rare'
-                ? '稀有紫箱蓄能!'
-                : '爆裂补给箱!';
-        drawBrawlText(ctx, mainTxt, 574, 68, {
-          size: 56,
+            : tapCount === 0
+              ? '星徽宝箱 · 准备!'
+              : chestState?.lastUpgraded
+                ? `升阶! ${tierSpec.label}!`
+                : `${tierSpec.label} 蓄能!`;
+        drawBrawlText(ctx, mainTxt, 520, 66, {
+          size: 48,
           color: '#ffee42',
           botColor: '#ffffff',
-          strokeW: 13,
-          shadowY: 6.5,
-          maxWidth: 500,
+          strokeW: 12,
+          shadowY: 6,
+          maxWidth: 460,
         });
         const subTxt = opened
-          ? '战利品已自动入库!'
-          : `点击屏幕任意处猛敲宝箱跃迁品阶! (剩余敲击 ${tapsLeft} 次)`;
-        drawBrawlText(ctx, subTxt, 520, 128, {
-          size: 26,
+          ? '纯外观奖励已入库 · 公平零数值加成'
+          : tapsLeft > 0
+            ? `点击屏幕猛敲充能，有机会跃迁稀有度! (剩 ${tapsLeft} 击)`
+            : '充能完毕! 再点一下立即掀盖开奖!';
+        drawBrawlText(ctx, subTxt, 440, 124, {
+          size: 24,
           color: '#ffffff',
-          strokeW: 7,
+          strokeW: 6.5,
         });
+
+        // 4 颗 Supercell 能量击点指示器
+        if (!opened) {
+          for (let k = 0; k < maxTaps; k++) {
+            const cx = 350 + k * 60;
+            const cy = 176;
+            const lit = k < tapCount;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+            ctx.fillStyle = lit ? '#ffe842' : 'rgba(12, 20, 48, 0.72)';
+            ctx.fill();
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = BS_INK;
+            ctx.stroke();
+          }
+        }
       },
     );
 
     if (opened && res) {
       const pop = Math.max(0.1, this.chestPopSp.step(1, dt));
-      const hSpec = HERO_SPECS[res.heroId];
-      const lootStep = Math.min(3, Math.floor(this.chestRevealAge / 0.14));
+      const lootStep = Math.min(2, Math.floor(this.chestRevealAge / 0.14));
 
+      // 左侧战利品主卡（按掉落类型展示：鸭鹅外观 / 嘲讽表情 / 阵亡墓碑 / 大额金币）
       this.qChestHeroCard.place(
         L,
         vp,
@@ -3065,117 +3288,100 @@ export class WormLobby {
         466,
         0,
         0.5,
-        `chHeroB4v4|${res.heroId}|${res.unlockedNew}`,
+        `chDropB4v22|${res.rewardKind}|${res.heroId}|${res.emoteId ?? ''}|${res.graveId ?? ''}|${res.coinsAdded}`,
         ctx => {
-          drawHeroAvatarCard(ctx, res.heroId, 24, 42, 372, 396, {
-            topCol: BS_YELLOW_TOP,
-            botCol: BS_YELLOW_BOT,
-            lipCol: BS_YELLOW_LIP,
+          drawSkewPanel(ctx, 20, 32, 380, 412, {
+            skew: -0.06,
+            topCol: tierSpec.topHex,
+            botCol: tierSpec.botHex,
+            lipCol: tierSpec.lipHex,
             lipH: 12,
-            selected: true,
             borderW: 5.5,
-            radius: 16,
-            skew: -0.09,
-            portraitScale: 0.96,
-            portraitOffsetY: 8,
+            radius: 18,
+            bevel: 10,
+            glowCol: '#ffe938',
           });
-          drawBrawlIcon(ctx, 'crown', 92, 40, 84, -0.22);
-          drawBrawlText(ctx, res.unlockedNew ? '解锁全新英雄!' : '英雄碎片突破!', 218, 86, {
-            size: 34,
-            color: '#ffffff',
-            strokeW: 9,
-          });
-          drawSkewPanel(ctx, 44, 358, 332, 66, {
-            skew: -0.09,
-            topCol: BS_YELLOW_TOP,
-            botCol: BS_YELLOW_BOT,
-            lipCol: BS_YELLOW_LIP,
-            lipH: 7,
-            borderW: 4.8,
-            radius: 10,
-            bevel: 6,
-          });
-          drawBrawlText(ctx, `【${hSpec.name}】`, 210, 391, {
-            size: 34,
+          drawBrawlIcon(ctx, 'crown', 84, 34, 78, -0.2);
+          drawBrawlText(ctx, res.unlockedNew ? '解锁全新装扮!' : '星徽金币大礼!', 218, 82, {
+            size: 32,
             color: '#ffffff',
             strokeW: 8.5,
+          });
+          if (res.rewardKind === 'emote' && res.emoteId) {
+            drawBrawlEmoteIcon(ctx, EMOTE_SPECS[res.emoteId].icon, 210, 224, 196);
+          } else if (res.rewardKind === 'grave' && res.graveId) {
+            drawGraveIcon(ctx, res.graveId, 210, 224, 196);
+          } else if (res.rewardKind === 'hero') {
+            drawHeroPortrait(ctx, res.heroId, 210, 224, 210);
+          } else {
+            drawBrawlIcon(ctx, 'coin', 210, 224, 186);
+          }
+          drawSkewPanel(ctx, 38, 356, 344, 68, {
+            skew: -0.08,
+            topCol: BS_NAVY_TOP,
+            botCol: BS_NAVY_BOT,
+            lipCol: BS_NAVY_LIP,
+            lipH: 6,
+            borderW: 4.5,
+            radius: 12,
+          });
+          drawBrawlText(ctx, res.rewardTitle, 210, 390, {
+            size: 27,
+            color: '#ffe94a',
+            strokeW: 7.5,
+            maxWidth: 312,
           });
         },
         { scale: pop },
       );
 
-      // 右侧三联战利品按时间阶梯依次弹入揭示！
+      // 右侧战利品卡（纯金币 + 装扮入库提示，零宝石、零能量卡！）
       this.qChestLootStack.place(
         L,
         vp,
         1066,
-        278,
+        304,
         444,
-        476,
+        320,
         1,
         0.5,
-        `chLootB4v4|${res.cardsAdded}|${res.coinsAdded}|${res.gemsAdded}|${lootStep}`,
+        `chLootB4v22|${res.coinsAdded}|${res.rewardTitle}|${lootStep}`,
         ctx => {
           if (lootStep >= 1) {
-            drawSkewPanel(ctx, 18, 16, 408, 178, {
-              skew: -0.12,
-              topCol: BS_SKY_TOP,
-              botCol: BS_SKY_BOT,
-              lipCol: BS_SKY_LIP,
-              lipH: 10,
-              borderW: 5.2,
-              radius: 14,
-              bevel: 9,
-            });
-            drawBrawlIcon(ctx, 'energy_cards', 112, 105, 142);
-            drawBrawlText(ctx, '英雄能量卡', 292, 64, {
-              size: 30,
-              color: '#ffffff',
-              strokeW: 8,
-            });
-            drawBrawlText(ctx, `+${res.cardsAdded}`, 288, 134, {
-              size: 62,
-              color: '#ffee42',
-              botColor: '#ffa80a',
-              strokeW: 13,
-            });
-          }
-
-          if (lootStep >= 2) {
-            drawSkewPanel(ctx, 32, 220, 384, 102, {
-              skew: -0.12,
+            drawSkewPanel(ctx, 24, 24, 396, 118, {
+              skew: -0.10,
               topCol: BS_YELLOW_TOP,
               botCol: BS_YELLOW_BOT,
               lipCol: BS_YELLOW_LIP,
-              lipH: 8,
-              borderW: 4.8,
-              radius: 12,
+              lipH: 9,
+              borderW: 5,
+              radius: 14,
               bevel: 8,
             });
-            drawBrawlIcon(ctx, 'coin', 98, 271, 92);
-            drawBrawlText(ctx, `金币 +${res.coinsAdded}`, 266, 271, {
-              size: 38,
+            drawBrawlIcon(ctx, 'coin', 96, 83, 94);
+            drawBrawlText(ctx, `金币 +${res.coinsAdded}`, 268, 83, {
+              size: 40,
               color: '#ffffff',
               strokeW: 9.5,
             });
           }
-
-          if (lootStep >= 3) {
-            drawSkewPanel(ctx, 32, 342, 384, 102, {
-              skew: -0.12,
-              topCol: '#36f0db',
-              botCol: '#0ea3ba',
-              lipCol: '#065a6e',
-              lipH: 8,
-              borderW: 4.8,
-              radius: 12,
+          if (lootStep >= 2) {
+            drawSkewPanel(ctx, 24, 168, 396, 116, {
+              skew: -0.10,
+              topCol: BS_SKY_TOP,
+              botCol: BS_SKY_BOT,
+              lipCol: BS_SKY_LIP,
+              lipH: 9,
+              borderW: 5,
+              radius: 14,
               bevel: 8,
             });
-            drawBrawlIcon(ctx, 'gem', 98, 393, 92);
-            drawBrawlText(ctx, `宝石 +${res.gemsAdded}`, 266, 393, {
-              size: 38,
+            drawBrawlEmoteIcon(ctx, 'starr_chest', 96, 226, 88);
+            drawBrawlText(ctx, res.unlockedNew ? '已入库个性装扮厅' : '可兑换心仪装扮', 268, 226, {
+              size: 26,
               color: '#ffffff',
-              strokeW: 9.5,
+              strokeW: 7,
+              maxWidth: 256,
             });
           }
         },
@@ -3190,74 +3396,155 @@ export class WormLobby {
       this.qChestClaimBtn.place(
         L,
         vp,
-        208,
-        862,
-        506,
-        146,
+        156,
+        864,
+        420,
+        142,
         0.5,
         1,
-        `chClaimB4v4|${Math.round(sweepPhase * 16)}`,
+        `chClaimB4v22|${Math.round(sweepPhase * 16)}`,
         ctx => {
-          drawSkewPanel(ctx, 14, 10, 478, 112, {
+          drawSkewPanel(ctx, 12, 10, 396, 108, {
             skew: -0.16,
             topCol: BS_GREEN_TOP,
             botCol: BS_GREEN_BOT,
             lipCol: BS_GREEN_LIP,
-            lipH: 13,
-            borderW: 5.5,
+            lipH: 12,
+            borderW: 5.2,
             radius: 14,
-            bevel: 11,
+            bevel: 10,
           });
-          if (sweepPhase > 0) drawSweepSheen(ctx, 14, 10, 478, 112, sweepPhase, -0.16, 0.32);
-          drawBrawlText(ctx, '收下奖励!', 253, 66, {
-            size: 46,
+          if (sweepPhase > 0) drawSweepSheen(ctx, 12, 10, 396, 108, sweepPhase, -0.16, 0.32);
+          drawBrawlText(ctx, '收下奖励!', 210, 64, {
+            size: 42,
             color: '#ffffff',
-            strokeW: 11,
-            shadowY: 5.5,
+            strokeW: 10,
+            shadowY: 5,
           });
         },
         { scale: 1 - clPress * 0.05, offsetY: clPress * 5 },
       );
+
+      if (!save.dailyAdChestUsed) {
+        this.qChestAdBtn.place(L, vp, 594, 864, 386, 142, 0.5, 1, 'chAdBtnV22', ctx => {
+          drawSkewPanel(ctx, 10, 10, 366, 108, {
+            skew: -0.16,
+            topCol: BS_SKY_TOP,
+            botCol: BS_SKY_BOT,
+            lipCol: BS_SKY_LIP,
+            lipH: 12,
+            borderW: 5.2,
+            radius: 14,
+            bevel: 10,
+          });
+          drawBrawlEmoteIcon(ctx, 'ad_video', 72, 64, 62);
+          drawBrawlText(ctx, '广告再领1箱', 228, 64, {
+            size: 32,
+            color: '#ffffff',
+            strokeW: 8.5,
+          });
+        });
+      }
 
       const againTxt =
         save.chests > 0
           ? `再开一箱 (免费×${save.chests})`
           : save.coins >= CHEST_COIN_COST
             ? `再开一箱 (${CHEST_COIN_COST}币)`
-            : save.gems >= CHEST_GEM_COST
-              ? `再开一箱 (${CHEST_GEM_COST}宝石)`
-              : '返回大厅';
+            : '返回大厅';
       this.qChestAgainBtn.place(
         L,
         vp,
-        754,
-        862,
-        566,
-        146,
+        save.dailyAdChestUsed ? 640 : 996,
+        864,
+        420,
+        142,
         0.5,
         1,
-        `chAgainB4v4|${againTxt}`,
+        `chAgainB4v22|${againTxt}|${save.dailyAdChestUsed}`,
         ctx => {
-          drawSkewPanel(ctx, 14, 10, 538, 112, {
+          drawSkewPanel(ctx, 12, 10, 396, 108, {
             skew: -0.16,
             topCol: BS_YELLOW_TOP,
             botCol: BS_YELLOW_BOT,
             lipCol: BS_YELLOW_LIP,
-            lipH: 13,
-            borderW: 5.5,
+            lipH: 12,
+            borderW: 5.2,
             radius: 14,
-            bevel: 11,
+            bevel: 10,
           });
-          drawBrawlText(ctx, againTxt, 283, 66, {
-            size: 40,
+          drawBrawlText(ctx, againTxt, 210, 64, {
+            size: 33,
             color: '#ffffff',
-            strokeW: 10,
-            shadowY: 5,
-            maxWidth: 486,
+            strokeW: 8.5,
+            maxWidth: 360,
           });
         },
         { scale: 1 - agPress * 0.05, offsetY: agPress * 5 },
       );
+    }
+
+    // 合规概率公示弹窗（点击右上 i 按钮展开，点任意处关闭）
+    if (this.chestOddsOpen) {
+      this.qChestOddsModal.place(L, vp, 298, 180, 940, 660, 0.5, 0.5, 'chestOddsModalV22', ctx => {
+        drawSkewPanel(ctx, 12, 12, 916, 632, {
+          skew: -0.02,
+          topCol: '#1b2e5e',
+          botCol: '#0d1838',
+          lipCol: '#060c1f',
+          lipH: 10,
+          borderW: 5.5,
+          radius: 18,
+          bevel: 8,
+          glowCol: '#38d9ff',
+        });
+        drawBrawlText(ctx, '星徽宝箱概率公示 (全免费 · 零数值加成)', 470, 64, {
+          size: 32,
+          color: '#ffe94a',
+          strokeW: 8,
+        });
+        drawBrawlText(ctx, '通过每日 3 胜、荣誉进度、战令或观看激励视频免费获取，无付费入口', 470, 108, {
+          size: 20,
+          color: '#c8e4ff',
+          strokeW: 5,
+        });
+        for (let i = 0; i < STARR_TIER_ORDER.length; i++) {
+          const tid = STARR_TIER_ORDER[i];
+          const ts = STARR_TIERS[tid];
+          const ry = 148 + i * 86;
+          drawSkewPanel(ctx, 42, ry, 856, 72, {
+            skew: -0.04,
+            topCol: '#13224a',
+            botCol: '#0c1633',
+            lipH: 4,
+            borderW: 3.5,
+            borderCol: ts.colorHex,
+            radius: 10,
+            chisel: false,
+          });
+          drawBrawlText(ctx, `${ts.label}`, 152, ry + 36, {
+            size: 26,
+            color: ts.colorHex,
+            strokeW: 6.5,
+          });
+          drawBrawlText(ctx, `${ts.probPct}%`, 316, ry + 36, {
+            size: 30,
+            color: '#ffffff',
+            strokeW: 7.5,
+          });
+          drawBrawlText(ctx, ts.poolDesc, 620, ry + 36, {
+            size: 21,
+            color: '#e6f2ff',
+            strokeW: 5.5,
+            maxWidth: 480,
+          });
+        }
+        drawBrawlText(ctx, '点击任意处关闭', 470, 602, {
+          size: 22,
+          color: '#8ce8ff',
+          strokeW: 5.5,
+        });
+      });
     }
   }
 

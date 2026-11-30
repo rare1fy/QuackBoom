@@ -1,8 +1,20 @@
-// 《嘎嘎乱炸》Supercell（荒野乱斗 × 爆裂小队）级元系统与单人闯关配置：
-// 1. 6 名可收集养成与星徽觉醒的鹅鸭小队英雄（4 战术肥鸭 + 2 投诚恶霸鹅），每位自带专属定位、招牌武器与星徽被动
-// 2. 荣誉征程之路（Trophy Road）与 15 阶真实乱斗战令轨道（Brawl Pass Track，定点解锁史诗白霸与传奇狮王）
-// 3. 严谨经济闭环：三连点升级宝箱预掷点数防刷币（金币转换英雄能量卡/新英雄，支持宝石开箱消耗出口）
+// 《嘎嘎乱炸》worm-22 联机公平竞技 × 纯外观装扮 × Supercell 4 击星徽箱 × 公平 IAA 存档核心：
+// 1. 6 名全属性一致的纯外观鹅鸭炮手（彻底去数值养成，100% 公平竞技 + 微信个人主体合规）
+// 2. 8 款局内嘲讽气泡表情（4 格快捷轮盘）+ 4 款阵亡墓碑（黄金咸鱼/黄金马桶/鸭皇冠座）
+// 3. Supercell 标准 4 击星徽箱（50/28/15/5/2 透明掉率 + 每日 3 胜免费领 + 每日广告加赠）
 // 4. 跨端持久化：同时兼容浏览器 localStorage 与微信小游戏 wx.getStorageSync / wx.setStorageSync + 双槽备份防丢档
+import {
+  DEFAULT_EQUIPPED_EMOTES,
+  EMOTE_IDS,
+  EMOTE_SPECS,
+  GRAVE_IDS,
+  GRAVE_SPECS,
+  STARR_TIERS,
+  rollStarrChestPlan,
+  type CosmeticRarity,
+  type EmoteId,
+  type GraveId,
+} from './cosmetics';
 import { WEAPON_IDS, type BiomeId, type BirdKind, type MutatorId, type WeaponId } from './data';
 import { Rng } from './rng';
 
@@ -306,6 +318,8 @@ export interface HeroSpec {
   perkDesc: string;
   unlockHint: string;
   unlockCoins: number;
+  /** 看激励视频直接解锁外观所需次数（0 表示仅星徽箱/荣誉/金币） */
+  adUnlockNeed?: number;
 }
 
 export const HERO_IDS: HeroId[] = [
@@ -321,53 +335,55 @@ export const HERO_SPECS: Record<HeroId, HeroSpec> = {
   snowball: {
     id: 'snowball',
     name: '雪球队长',
-    role: '均衡爆破手',
+    role: '经典军盔鸭',
     rarity: 'starter',
-    rarityLabel: '初始英雄',
+    rarityLabel: '默认外观',
     rarityColor: 0x56b4ff,
     rarityHex: '#84d0ff',
     bird: 'duck',
     slot: 0,
     hat: 0,
     favWeapon: 'bazooka',
-    baseHp: 105,
-    baseAtkMul: 1.06,
-    blastMul: 1.12,
-    knockMul: 1.04,
+    baseHp: 110,
+    baseAtkMul: 1.0,
+    blastMul: 1.0,
+    knockMul: 1.0,
     knockResist: 1.0,
     bodyScale: 1.0,
-    perkName: '高爆气浪',
-    perkDesc: '爆炸半径 +12%，Lv.3 觉醒后爆炸伤害再 +8%',
-    unlockHint: '初始参战',
+    perkName: '公平竞技',
+    perkDesc: '全员属性完全一致，纯拼风偏算角与走位操作！',
+    unlockHint: '初始自带',
     unlockCoins: 0,
+    adUnlockNeed: 0,
   },
   squeaky: {
     id: 'squeaky',
     name: '尖叫小黄',
-    role: '散射奇袭手',
+    role: '风镜香蕉鸭',
     rarity: 'starter',
-    rarityLabel: '初始英雄',
+    rarityLabel: '默认外观',
     rarityColor: 0x56b4ff,
     rarityHex: '#84d0ff',
     bird: 'duck',
     slot: 1,
     hat: 1,
     favWeapon: 'banana',
-    baseHp: 98,
-    baseAtkMul: 1.12,
-    blastMul: 1.04,
-    knockMul: 1.18,
+    baseHp: 110,
+    baseAtkMul: 1.0,
+    blastMul: 1.0,
+    knockMul: 1.0,
     knockResist: 1.0,
     bodyScale: 1.0,
-    perkName: '香蕉狂热',
-    perkDesc: '爆炸击飞力 +18%，擅长一发轰敌落海',
-    unlockHint: '初始参战',
+    perkName: '公平竞技',
+    perkDesc: '全员属性完全一致，高饱和亮黄风镜潮玩造型！',
+    unlockHint: '初始自带',
     unlockCoins: 0,
+    adUnlockNeed: 0,
   },
   mallard: {
     id: 'mallard',
     name: '绿头猛男',
-    role: '重火突击手',
+    role: '武道头带鸭',
     rarity: 'rare',
     rarityLabel: '稀有',
     rarityColor: 0x45d46b,
@@ -376,21 +392,22 @@ export const HERO_SPECS: Record<HeroId, HeroSpec> = {
     slot: 2,
     hat: 2,
     favWeapon: 'shotgun',
-    baseHp: 112,
-    baseAtkMul: 1.18,
-    blastMul: 1.05,
-    knockMul: 1.14,
-    knockResist: 0.94,
-    bodyScale: 1.02,
-    perkName: '双管猛轰',
-    perkDesc: '全武器直击伤害 +18%，近身火力凶猛',
-    unlockHint: '初始三人小队 / 补给箱强化',
+    baseHp: 110,
+    baseAtkMul: 1.0,
+    blastMul: 1.0,
+    knockMul: 1.0,
+    knockResist: 1.0,
+    bodyScale: 1.0,
+    perkName: '公平竞技',
+    perkDesc: '全员属性完全一致，红头带双飘带个性外观！',
+    unlockHint: '初始三人小队',
     unlockCoins: 220,
+    adUnlockNeed: 0,
   },
   chonker: {
     id: 'chonker',
     name: '铁锅墩墩',
-    role: '重装铁桶卫',
+    role: '大檐舰长鸭',
     rarity: 'super_rare',
     rarityLabel: '超稀有',
     rarityColor: 0x3b8eff,
@@ -399,21 +416,22 @@ export const HERO_SPECS: Record<HeroId, HeroSpec> = {
     slot: 3,
     hat: 3,
     favWeapon: 'bat',
-    baseHp: 136,
-    baseAtkMul: 1.08,
-    blastMul: 1.04,
-    knockMul: 1.16,
-    knockResist: 0.75,
-    bodyScale: 1.06,
-    perkName: '铁桶肥膘',
-    perkDesc: '高额生命且受爆炸击飞大幅减轻 25%',
-    unlockHint: '征程 120 杯免费领 / 340币招募',
+    baseHp: 110,
+    baseAtkMul: 1.0,
+    blastMul: 1.0,
+    knockMul: 1.0,
+    knockResist: 1.0,
+    bodyScale: 1.0,
+    perkName: '公平竞技',
+    perkDesc: '全员属性完全一致，绯红大檐帽与金肩装扮！',
+    unlockHint: '看广告 2 次 / 征程 120 杯 / 星徽箱',
     unlockCoins: 340,
+    adUnlockNeed: 2,
   },
   white_boss: {
     id: 'white_boss',
     name: '叛逆白霸',
-    role: '投诚村口鹅',
+    role: '蓝甲莫西干鹅',
     rarity: 'epic',
     rarityLabel: '史诗',
     rarityColor: 0xb85cff,
@@ -422,21 +440,22 @@ export const HERO_SPECS: Record<HeroId, HeroSpec> = {
     slot: 0,
     hat: 0,
     favWeapon: 'grenade',
-    baseHp: 128,
-    baseAtkMul: 1.18,
-    blastMul: 1.15,
-    knockMul: 1.15,
-    knockResist: 0.88,
-    bodyScale: 1.04,
-    perkName: '恶霸哈气',
-    perkDesc: '村霸大白鹅加入我方！爆炸范围与击飞 +15%',
-    unlockHint: '战令 Lv.5 或征程 340 杯免费领',
+    baseHp: 110,
+    baseAtkMul: 1.0,
+    blastMul: 1.0,
+    knockMul: 1.0,
+    knockResist: 1.0,
+    bodyScale: 1.0,
+    perkName: '公平竞技',
+    perkDesc: '全员属性完全一致，长脖钴蓝装甲个性外观！',
+    unlockHint: '看广告 3 次 / 战令 Lv.5 / 星徽箱',
     unlockCoins: 520,
+    adUnlockNeed: 3,
   },
   lion_king: {
     id: 'lion_king',
     name: '潮汕狮王',
-    role: '传奇鹅鸭统帅',
+    role: '传奇狮鬃鹅',
     rarity: 'legendary',
     rarityLabel: '传奇',
     rarityColor: 0xffb82e,
@@ -445,16 +464,17 @@ export const HERO_SPECS: Record<HeroId, HeroSpec> = {
     slot: 1,
     hat: 1,
     favWeapon: 'airstrike',
-    baseHp: 146,
-    baseAtkMul: 1.24,
-    blastMul: 1.16,
-    knockMul: 1.18,
-    knockResist: 0.82,
-    bodyScale: 1.1,
-    perkName: '狮吼震地',
-    perkDesc: '传奇狮头鹅友军！高血高伤高抗性全能王牌',
-    unlockHint: '战令 Lv.10 或征程 650 杯免费领',
+    baseHp: 110,
+    baseAtkMul: 1.0,
+    blastMul: 1.0,
+    knockMul: 1.0,
+    knockResist: 1.0,
+    bodyScale: 1.0,
+    perkName: '公平竞技',
+    perkDesc: '全员属性完全一致，棕鬃赤冠传奇限定装扮！',
+    unlockHint: '战令 Lv.10 / 征程 650 杯 / 星徽箱',
     unlockCoins: 780,
+    adUnlockNeed: 0,
   },
 };
 
@@ -495,79 +515,80 @@ export function heroEvoStars(level: number): 1 | 2 | 3 {
   return 1;
 }
 
-export function computeHeroStats(heroId: HeroId, level: number, campAtkLv = 1, campHpLv = 1): SquadDeployUnit {
+/** 彻底去数值化：全员严格 100% 公平一致属性（仅区分外观与名称，无任何局外数值加成！） */
+export function computeHeroStats(heroId: HeroId, _level = 1, _campAtkLv = 1, _campHpLv = 1): SquadDeployUnit {
   const sp = HERO_SPECS[heroId];
-  const lv = Math.max(1, Math.min(10, level));
-  const evo = heroEvoStars(lv);
-  const lvHpBonus = (lv - 1) * 14 + Math.max(0, campHpLv - 1) * 8;
-  const lvAtkBonus = 1 + (lv - 1) * 0.06 + Math.max(0, campAtkLv - 1) * 0.04 + (evo >= 2 ? 0.06 : 0);
   return {
     heroId,
     name: sp.name,
     bird: sp.bird,
     slot: sp.slot,
     hat: sp.hat,
-    maxHp: Math.round(sp.baseHp + lvHpBonus),
-    dmgMul: +(sp.baseAtkMul * lvAtkBonus).toFixed(3),
-    blastMul: +(sp.blastMul * (evo >= 3 ? 1.06 : 1)).toFixed(3),
-    knockMul: +(sp.knockMul * (evo >= 2 ? 1.05 : 1)).toFixed(3),
-    knockResist: sp.knockResist,
-    bodyScale: sp.bodyScale,
+    maxHp: 110,
+    dmgMul: 1.0,
+    blastMul: 1.0,
+    knockMul: 1.0,
+    knockResist: 1.0,
+    bodyScale: 1.0,
   };
 }
 
-// ================================================================ 荣誉征程之路、15 阶真实战令轨道与悬赏任务
+// ================================================================ 荣誉征程之路、15 阶真实战令轨道与悬赏任务（零宝石 · 零数值卡）
 
 export interface JourneyNode {
   id: number;
   trophies: number;
   title: string;
-  kind: 'hero' | 'chest' | 'coins' | 'gems';
+  kind: 'hero' | 'chest' | 'coins' | 'emote' | 'grave';
   heroId?: HeroId;
+  emoteId?: EmoteId;
+  graveId?: GraveId;
   chests?: number;
   coins?: number;
   gems?: number;
 }
 
 export const JOURNEY_ROAD: JourneyNode[] = [
-  { id: 1, trophies: 50, title: '爆裂补给箱 ×1 + 120 金币', kind: 'chest', chests: 1, coins: 120 },
-  { id: 2, trophies: 120, title: '解锁超稀有【铁锅墩墩】', kind: 'hero', heroId: 'chonker', coins: 150 },
-  { id: 3, trophies: 220, title: '25 宝石 + 200 金币', kind: 'gems', gems: 25, coins: 200 },
-  { id: 4, trophies: 340, title: '解锁史诗大鹅【叛逆白霸】', kind: 'hero', heroId: 'white_boss', coins: 220 },
-  { id: 5, trophies: 480, title: '爆裂补给箱 ×2 + 300 金币', kind: 'chest', chests: 2, coins: 300 },
-  { id: 6, trophies: 650, title: '解锁传奇鹅王【潮汕狮王】', kind: 'hero', heroId: 'lion_king', coins: 320 },
-  { id: 7, trophies: 850, title: '50 宝石 + 600 金币', kind: 'gems', gems: 50, coins: 600 },
+  { id: 1, trophies: 50, title: '星徽宝箱 ×1 + 120 金币', kind: 'chest', chests: 1, coins: 120 },
+  { id: 2, trophies: 120, title: '解锁外观【铁锅墩墩】', kind: 'hero', heroId: 'chonker', coins: 150 },
+  { id: 3, trophies: 220, title: '嘲讽表情【闹钟催促】+ 200 金币', kind: 'emote', emoteId: 'yawn', coins: 200 },
+  { id: 4, trophies: 340, title: '解锁外观【叛逆白霸】', kind: 'hero', heroId: 'white_boss', coins: 220 },
+  { id: 5, trophies: 480, title: '星徽宝箱 ×2 + 黄金咸鱼墓碑', kind: 'grave', graveId: 'salted_fish', chests: 2, coins: 260 },
+  { id: 6, trophies: 650, title: '解锁传奇外观【潮汕狮王】', kind: 'hero', heroId: 'lion_king', coins: 320 },
+  { id: 7, trophies: 850, title: '星徽宝箱 ×3 + 鸭皇冠座墓碑', kind: 'grave', graveId: 'crown_duck', chests: 3, coins: 500 },
 ];
 
 export interface PassTierDef {
   tier: number;
   label: string;
-  kind: 'coins' | 'chest' | 'gems' | 'cards' | 'hero';
+  kind: 'coins' | 'chest' | 'emote' | 'grave' | 'hero';
   coins?: number;
   gems?: number;
   chests?: number;
   cards?: number;
   heroId?: HeroId;
+  emoteId?: EmoteId;
+  graveId?: GraveId;
   grand?: boolean;
 }
 
-/** 15 阶真实固定战令奖励轨道（绝不虚假平移终点！） */
+/** 15 阶纯外观/星徽箱公平战令轨道（零宝石、零数值养成卡） */
 export const PASS_TIERS: PassTierDef[] = [
-  { tier: 1, label: '爆裂补给箱 ×1', kind: 'chest', chests: 1 },
+  { tier: 1, label: '星徽宝箱 ×1', kind: 'chest', chests: 1 },
   { tier: 2, label: '金币 ×160', kind: 'coins', coins: 160 },
-  { tier: 3, label: '英雄能量卡 ×20', kind: 'cards', cards: 20 },
-  { tier: 4, label: '宝石 ×20', kind: 'gems', gems: 20 },
-  { tier: 5, label: '史诗英雄【叛逆白霸】', kind: 'hero', heroId: 'white_boss', grand: true },
+  { tier: 3, label: '嘲讽表情【落海送别】', kind: 'emote', emoteId: 'bye' },
+  { tier: 4, label: '星徽宝箱 ×1', kind: 'chest', chests: 1 },
+  { tier: 5, label: '史诗外观【叛逆白霸】', kind: 'hero', heroId: 'white_boss', grand: true },
   { tier: 6, label: '金币 ×220', kind: 'coins', coins: 220 },
-  { tier: 7, label: '爆裂补给箱 ×1', kind: 'chest', chests: 1 },
-  { tier: 8, label: '英雄能量卡 ×30', kind: 'cards', cards: 30 },
-  { tier: 9, label: '宝石 ×30', kind: 'gems', gems: 30 },
-  { tier: 10, label: '传奇统帅【潮汕狮王】', kind: 'hero', heroId: 'lion_king', grand: true },
+  { tier: 7, label: '星徽宝箱 ×1', kind: 'chest', chests: 1 },
+  { tier: 8, label: '嘲讽表情【军盔敬礼】', kind: 'emote', emoteId: 'salute' },
+  { tier: 9, label: '黄金咸鱼墓碑', kind: 'grave', graveId: 'salted_fish' },
+  { tier: 10, label: '传奇外观【潮汕狮王】', kind: 'hero', heroId: 'lion_king', grand: true },
   { tier: 11, label: '金币 ×300', kind: 'coins', coins: 300 },
-  { tier: 12, label: '爆裂补给箱 ×2', kind: 'chest', chests: 2 },
-  { tier: 13, label: '英雄能量卡 ×45', kind: 'cards', cards: 45 },
-  { tier: 14, label: '宝石 ×45', kind: 'gems', gems: 45 },
-  { tier: 15, label: '终极王冠礼盒 +500币', kind: 'chest', chests: 2, coins: 500, grand: true },
+  { tier: 12, label: '星徽宝箱 ×2', kind: 'chest', chests: 2 },
+  { tier: 13, label: '神话表情【烤鸭晕星】', kind: 'emote', emoteId: 'dizzy' },
+  { tier: 14, label: '黄金马桶墓碑', kind: 'grave', graveId: 'gold_toilet' },
+  { tier: 15, label: '星徽宝箱 ×3 + 500币', kind: 'chest', chests: 3, coins: 500, grand: true },
 ];
 
 export type QuestId = 'drown_geese' | 'deal_damage' | 'win_battles' | 'fire_shots';
@@ -594,9 +615,14 @@ export type LobbyEventMode = 'campaign' | 'brawl' | 'boss';
 
 export const BOSS_STAGE_IDS = [3, 6, 10] as const;
 
+export const DAILY_AD_SHIELD_MAX = 2;
+export const DAILY_AD_DOUBLE_MAX = 3;
+export const DAILY_WIN_CHEST_GOAL = 3;
+
 export interface SaveData {
   playerName?: string;
   coins: number;
+  /** 保留旧字段防读档报错，UI 与商业化全面去宝石 */
   gems: number;
   trophies: number;
   chests: number;
@@ -618,6 +644,25 @@ export interface SaveData {
   chestNonce?: number;
   brawlWinsCount?: number;
   brawlWinsDay?: number;
+  // ---- worm-22 纯外观装扮（嘲讽表情 + 阵亡墓碑）与公平 IAA 状态 ----
+  unlockedEmotes: Record<EmoteId, boolean>;
+  equippedEmotes: [EmoteId, EmoteId, EmoteId, EmoteId];
+  emoteAdProg: Partial<Record<EmoteId, number>>;
+  unlockedGraves: Record<GraveId, boolean>;
+  equippedGrave: GraveId;
+  graveAdProg: Partial<Record<GraveId, number>>;
+  heroAdProg: Partial<Record<HeroId, number>>;
+  /** 匹配前通过 IAA 免费试用的单局稀有表情 */
+  trialEmoteId?: EmoteId | null;
+  /** Supercell 每日 3 胜领星徽箱与每日 IAA 次数重置日 */
+  dailyDay?: number;
+  dailyWins?: number;
+  dailyAdChestUsed?: boolean;
+  dailyAdShieldUsed?: number;
+  dailyAdDoubleUsed?: number;
+  winStreak?: number;
+  /** 好友开黑房高级整活规则包（三词条/双盲）解锁截止时间戳 ms */
+  friendBrawlUnlockUntil?: number;
 }
 
 export const COMMANDER_PREFIXES = [
@@ -682,25 +727,87 @@ function storageSetRaw(key: string, val: string): void {
   }
 }
 
+export function todayDayKey(): number {
+  return Math.floor((Date.now() + 8 * 3600 * 1000) / 86400000);
+}
+
+export function syncDailyCounters(s: SaveData): void {
+  const day = todayDayKey();
+  if (s.dailyDay !== day) {
+    s.dailyDay = day;
+    s.dailyWins = 0;
+    s.dailyAdChestUsed = false;
+    s.dailyAdShieldUsed = 0;
+    s.dailyAdDoubleUsed = 0;
+  }
+}
+
+export function getTodayDailyWins(s: SaveData): number {
+  syncDailyCounters(s);
+  return Math.min(DAILY_WIN_CHEST_GOAL, s.dailyWins ?? 0);
+}
+
+/** 记录一次胜场：Supercell 每日 3 胜内每次胜利免费赠 1 个星徽箱！返回本次是否获赠星徽箱 */
+export function recordDailyWin(s: SaveData): boolean {
+  syncDailyCounters(s);
+  const cur = s.dailyWins ?? 0;
+  if (cur < DAILY_WIN_CHEST_GOAL) {
+    s.dailyWins = cur + 1;
+    s.chests += 1;
+    return true;
+  }
+  return false;
+}
+
+export function isFriendBrawlUnlocked(s: SaveData): boolean {
+  return (s.friendBrawlUnlockUntil ?? 0) > Date.now();
+}
+
+export function unlockFriendBrawlFor30Min(s: SaveData): void {
+  s.friendBrawlUnlockUntil = Date.now() + 30 * 60 * 1000;
+}
+
+export function canUseAdShield(s: SaveData): boolean {
+  syncDailyCounters(s);
+  return (s.dailyAdShieldUsed ?? 0) < DAILY_AD_SHIELD_MAX;
+}
+
+export function canUseAdDouble(s: SaveData): boolean {
+  syncDailyCounters(s);
+  return (s.dailyAdDoubleUsed ?? 0) < DAILY_AD_DOUBLE_MAX;
+}
+
+export function defaultUnlockedEmotes(): Record<EmoteId, boolean> {
+  const rec = {} as Record<EmoteId, boolean>;
+  for (const id of EMOTE_IDS) rec[id] = EMOTE_SPECS[id].freeDefault;
+  return rec;
+}
+
+export function defaultUnlockedGraves(): Record<GraveId, boolean> {
+  const rec = {} as Record<GraveId, boolean>;
+  for (const id of GRAVE_IDS) rec[id] = GRAVE_SPECS[id].freeDefault;
+  return rec;
+}
+
 export function defaultSave(): SaveData {
   return {
     playerName: rollCommanderName(),
-    coins: 180,
-    gems: 30,
+    coins: 200,
+    gems: 0,
     trophies: 0,
     chests: 1,
     passTokens: 40,
     passTierClaimed: 0,
     unlockedStage: 1,
     selectedStage: 1,
-    selectedBossStage: 10, // 默认高难悬赏指向终局【吞天鹅皇】，避免与左卡前期关卡雷同
+    selectedBossStage: 10,
     eventMode: 'campaign',
     captainId: 'snowball',
     stageStars: {},
     heroes: {
-      snowball: { unlocked: true, level: 1, cards: 12 },
-      squeaky: { unlocked: true, level: 1, cards: 6 },
-      mallard: { unlocked: true, level: 1, cards: 4 },
+      snowball: { unlocked: true, level: 1, cards: 0 },
+      squeaky: { unlocked: true, level: 1, cards: 0 },
+      mallard: { unlocked: true, level: 1, cards: 0 },
       chonker: { unlocked: false, level: 1, cards: 0 },
       white_boss: { unlocked: false, level: 1, cards: 0 },
       lion_king: { unlocked: false, level: 1, cards: 0 },
@@ -721,6 +828,21 @@ export function defaultSave(): SaveData {
     atkLv: 1,
     hpLv: 1,
     tutorialDone: false,
+    unlockedEmotes: defaultUnlockedEmotes(),
+    equippedEmotes: [...DEFAULT_EQUIPPED_EMOTES] as [EmoteId, EmoteId, EmoteId, EmoteId],
+    emoteAdProg: {},
+    unlockedGraves: defaultUnlockedGraves(),
+    equippedGrave: 'classic',
+    graveAdProg: {},
+    heroAdProg: {},
+    trialEmoteId: null,
+    dailyDay: todayDayKey(),
+    dailyWins: 0,
+    dailyAdChestUsed: false,
+    dailyAdShieldUsed: 0,
+    dailyAdDoubleUsed: 0,
+    winStreak: 0,
+    friendBrawlUnlockUntil: 0,
   };
 }
 
@@ -752,13 +874,38 @@ function parseSaveJson(raw: string, def: SaveData): SaveData {
   let starSum = 0;
   for (const st of CAMPAIGN_STAGES) starSum += stageStars[st.id] ?? 0;
 
-  return {
+  const unlockedEmotes = defaultUnlockedEmotes();
+  if (p.unlockedEmotes && typeof p.unlockedEmotes === 'object') {
+    for (const eid of EMOTE_IDS) {
+      if (p.unlockedEmotes[eid]) unlockedEmotes[eid] = true;
+    }
+  }
+  const equippedEmotes: [EmoteId, EmoteId, EmoteId, EmoteId] = [...DEFAULT_EQUIPPED_EMOTES];
+  if (Array.isArray(p.equippedEmotes) && p.equippedEmotes.length >= 4) {
+    for (let i = 0; i < 4; i++) {
+      const cand = p.equippedEmotes[i] as EmoteId;
+      if (EMOTE_IDS.includes(cand) && unlockedEmotes[cand]) equippedEmotes[i] = cand;
+    }
+  }
+
+  const unlockedGraves = defaultUnlockedGraves();
+  if (p.unlockedGraves && typeof p.unlockedGraves === 'object') {
+    for (const gid of GRAVE_IDS) {
+      if (p.unlockedGraves[gid]) unlockedGraves[gid] = true;
+    }
+  }
+  const equippedGrave: GraveId =
+    p.equippedGrave && GRAVE_IDS.includes(p.equippedGrave) && unlockedGraves[p.equippedGrave]
+      ? p.equippedGrave
+      : 'classic';
+
+  const saved: SaveData = {
     playerName:
       typeof p.playerName === 'string' && p.playerName.trim().length > 0
         ? p.playerName.trim().slice(0, 12)
         : def.playerName,
     coins: typeof p.coins === 'number' && p.coins >= 0 ? Math.floor(p.coins) : def.coins,
-    gems: typeof p.gems === 'number' && p.gems >= 0 ? Math.floor(p.gems) : def.gems,
+    gems: 0,
     trophies:
       typeof p.trophies === 'number' && p.trophies >= 0
         ? Math.floor(p.trophies)
@@ -788,13 +935,32 @@ function parseSaveJson(raw: string, def: SaveData): SaveData {
     journeyClaimed: p.journeyClaimed && typeof p.journeyClaimed === 'object' ? p.journeyClaimed : {},
     questProg: p.questProg && typeof p.questProg === 'object' ? { ...def.questProg, ...p.questProg } : def.questProg,
     questTier: p.questTier && typeof p.questTier === 'object' ? { ...def.questTier, ...p.questTier } : def.questTier,
-    atkLv: typeof p.atkLv === 'number' ? Math.max(1, Math.min(12, Math.floor(p.atkLv))) : 1,
-    hpLv: typeof p.hpLv === 'number' ? Math.max(1, Math.min(12, Math.floor(p.hpLv))) : 1,
+    atkLv: 1,
+    hpLv: 1,
     tutorialDone: !!p.tutorialDone,
     chestNonce: typeof p.chestNonce === 'number' ? Math.max(0, Math.floor(p.chestNonce)) : 0,
     brawlWinsCount: typeof p.brawlWinsCount === 'number' ? Math.max(0, Math.floor(p.brawlWinsCount)) : 0,
     brawlWinsDay: typeof p.brawlWinsDay === 'number' ? Math.max(0, Math.floor(p.brawlWinsDay)) : 0,
+    unlockedEmotes,
+    equippedEmotes,
+    emoteAdProg: p.emoteAdProg && typeof p.emoteAdProg === 'object' ? { ...p.emoteAdProg } : {},
+    unlockedGraves,
+    equippedGrave,
+    graveAdProg: p.graveAdProg && typeof p.graveAdProg === 'object' ? { ...p.graveAdProg } : {},
+    heroAdProg: p.heroAdProg && typeof p.heroAdProg === 'object' ? { ...p.heroAdProg } : {},
+    trialEmoteId:
+      p.trialEmoteId && EMOTE_IDS.includes(p.trialEmoteId) ? p.trialEmoteId : null,
+    dailyDay: typeof p.dailyDay === 'number' ? Math.floor(p.dailyDay) : todayDayKey(),
+    dailyWins: typeof p.dailyWins === 'number' ? Math.max(0, Math.floor(p.dailyWins)) : 0,
+    dailyAdChestUsed: !!p.dailyAdChestUsed,
+    dailyAdShieldUsed: typeof p.dailyAdShieldUsed === 'number' ? Math.max(0, Math.floor(p.dailyAdShieldUsed)) : 0,
+    dailyAdDoubleUsed: typeof p.dailyAdDoubleUsed === 'number' ? Math.max(0, Math.floor(p.dailyAdDoubleUsed)) : 0,
+    winStreak: typeof p.winStreak === 'number' ? Math.max(0, Math.floor(p.winStreak)) : 0,
+    friendBrawlUnlockUntil:
+      typeof p.friendBrawlUnlockUntil === 'number' ? Math.max(0, Math.floor(p.friendBrawlUnlockUntil)) : 0,
   };
+  syncDailyCounters(saved);
+  return saved;
 }
 
 /** 获取今日乱斗已拿全额首胜场次（跨自然日自动清零重置，保障每日活跃全额收益！） */
@@ -833,21 +999,72 @@ export function totalStarsEarned(s: SaveData): number {
 }
 
 export function canUpgradeHero(s: SaveData, hid: HeroId): boolean {
+  // 去数值养成：仅判断未解锁外观能否用金币直接兑换
   const hp = s.heroes[hid];
-  if (!hp) return false;
-  if (!hp.unlocked) {
-    return s.coins >= HERO_SPECS[hid].unlockCoins && HERO_SPECS[hid].unlockCoins > 0;
-  }
-  if (hp.level >= 10) return false;
-  return hp.cards >= heroCardsNeed(hp.level) && s.coins >= heroCoinsNeed(hp.level);
+  if (!hp || hp.unlocked) return false;
+  return s.coins >= HERO_SPECS[hid].unlockCoins && HERO_SPECS[hid].unlockCoins > 0;
 }
 
-export function hasAnyHeroUpgradeable(s: SaveData): boolean {
-  return HERO_IDS.some(id => s.heroes[id]?.unlocked && canUpgradeHero(s, id));
+export function hasAnyHeroUpgradeable(_s: SaveData): boolean {
+  return false;
 }
 
 export function hasAnyHeroRecruitable(s: SaveData): boolean {
   return HERO_IDS.some(id => !s.heroes[id]?.unlocked && canUpgradeHero(s, id));
+}
+
+export function equipEmoteToSlot(s: SaveData, emoteId: EmoteId, slotIdx: number): boolean {
+  if (!s.unlockedEmotes[emoteId]) return false;
+  const idx = Math.max(0, Math.min(3, Math.floor(slotIdx)));
+  const existing = s.equippedEmotes.indexOf(emoteId);
+  if (existing >= 0 && existing !== idx) {
+    const prev = s.equippedEmotes[idx];
+    s.equippedEmotes[idx] = emoteId;
+    s.equippedEmotes[existing] = prev;
+  } else {
+    s.equippedEmotes[idx] = emoteId;
+  }
+  return true;
+}
+
+/** 推进外观/表情/墓碑的广告直领进度；达到目标自动解锁并返回 true */
+export function advanceCosmeticAd(
+  s: SaveData,
+  kind: 'hero' | 'emote' | 'grave',
+  id: string,
+): { unlockedNow: boolean; prog: number; need: number } {
+  if (kind === 'emote') {
+    const eid = id as EmoteId;
+    const need = Math.max(1, EMOTE_SPECS[eid].adUnlockNeed || 2);
+    const prog = Math.min(need, (s.emoteAdProg[eid] ?? 0) + 1);
+    s.emoteAdProg[eid] = prog;
+    if (prog >= need) {
+      s.unlockedEmotes[eid] = true;
+      return { unlockedNow: true, prog, need };
+    }
+    return { unlockedNow: false, prog, need };
+  }
+  if (kind === 'grave') {
+    const gid = id as GraveId;
+    const need = Math.max(1, GRAVE_SPECS[gid].adUnlockNeed || 2);
+    const prog = Math.min(need, (s.graveAdProg[gid] ?? 0) + 1);
+    s.graveAdProg[gid] = prog;
+    if (prog >= need) {
+      s.unlockedGraves[gid] = true;
+      s.equippedGrave = gid;
+      return { unlockedNow: true, prog, need };
+    }
+    return { unlockedNow: false, prog, need };
+  }
+  const hid = id as HeroId;
+  const need = Math.max(1, HERO_SPECS[hid].adUnlockNeed || 2);
+  const prog = Math.min(need, (s.heroAdProg[hid] ?? 0) + 1);
+  s.heroAdProg[hid] = prog;
+  if (prog >= need) {
+    s.heroes[hid].unlocked = true;
+    return { unlockedNow: true, prog, need };
+  }
+  return { unlockedNow: false, prog, need };
 }
 
 export function nextClaimableJourney(s: SaveData): JourneyNode | null {
@@ -882,29 +1099,26 @@ export function isPassChestClaimable(s: SaveData): boolean {
   return currentUnlockedPassTier(s) > s.passTierClaimed && s.passTierClaimed < PASS_TIERS.length;
 }
 
-/** 领取下一阶已达标的真实战令轨道节点奖励 */
+/** 领取下一阶已达标的真实战令轨道节点奖励（纯外观/表情/墓碑/星徽箱/金币，零宝石） */
 export function claimNextPassTier(s: SaveData): PassTierDef | null {
   if (!isPassChestClaimable(s)) return null;
   const def = PASS_TIERS[s.passTierClaimed];
   if (!def) return null;
   s.passTierClaimed++;
   if (def.coins) s.coins += def.coins;
-  if (def.gems) s.gems += def.gems;
   if (def.chests) s.chests += def.chests;
-  if (def.cards) {
-    const rng = new Rng(0x51a700 + s.passTierClaimed * 7919);
-    const unlocked = HERO_IDS.filter(id => s.heroes[id]?.unlocked);
-    const pick = unlocked[rng.int(0, Math.max(0, unlocked.length - 1))] ?? 'snowball';
-    s.heroes[pick].cards += def.cards;
+  if (def.emoteId) {
+    if (!s.unlockedEmotes[def.emoteId]) s.unlockedEmotes[def.emoteId] = true;
+    else s.coins += 180;
+  }
+  if (def.graveId) {
+    if (!s.unlockedGraves[def.graveId]) s.unlockedGraves[def.graveId] = true;
+    else s.coins += 220;
   }
   if (def.heroId) {
     const hp = s.heroes[def.heroId];
-    if (!hp.unlocked) {
-      hp.unlocked = true;
-      hp.cards += 8;
-    } else {
-      hp.cards += 24;
-    }
+    if (!hp.unlocked) hp.unlocked = true;
+    else s.coins += 260;
   }
   return def;
 }
@@ -967,101 +1181,151 @@ export function buildSquadFromHeroOrder(
   return res;
 }
 
+export type RewardDropKind = 'coins' | 'hero' | 'emote' | 'grave';
+
 export interface ChestRewardResult {
-  tier: 'common' | 'rare' | 'epic';
+  tier: CosmeticRarity;
   tierLabel: string;
   tierColor: number;
+  rewardKind: RewardDropKind;
+  rewardTitle: string;
   heroId: HeroId;
+  emoteId?: EmoteId;
+  graveId?: GraveId;
   unlockedNew: boolean;
   cardsAdded: number;
   coinsAdded: number;
   gemsAdded: number;
 }
 
-export const CHEST_COIN_COST = 120;
-export const CHEST_GEM_COST = 15;
+export const CHEST_COIN_COST = 160;
+export const CHEST_GEM_COST = 0;
 
-/** 决定三连点宝箱的目标终阶与每一击的品阶演出序列（确定性 Mulberry32：55% 普通蓝箱 / 32% 稀有紫箱 / 13% 史诗金箱） */
+/** 兼容旧调用的 3 阶接口 + 新的 Supercell 5 档 4 击计划导出 */
+export { rollStarrChestPlan };
+
 export function rollSupplyChestPlan(
-  forcedTier?: 'common' | 'rare' | 'epic',
+  forcedTier?: CosmeticRarity,
   seedVal?: number,
-): {
-  finalTier: 'common' | 'rare' | 'epic';
-  tapTiers: ['common' | 'rare' | 'epic', 'common' | 'rare' | 'epic', 'common' | 'rare' | 'epic'];
-} {
-  const rng = new Rng((seedVal ?? Math.floor(Math.random() * 0x7fffffff)) ^ 0x9e3779b9);
-  const r = rng.next();
-  const finalTier: 'common' | 'rare' | 'epic' =
-    forcedTier ?? (r < 0.13 ? 'epic' : r < 0.45 ? 'rare' : 'common');
-  if (finalTier === 'epic') {
-    return { finalTier, tapTiers: ['rare', 'epic', 'epic'] };
-  }
-  if (finalTier === 'rare') {
-    return { finalTier, tapTiers: ['common', 'rare', 'rare'] };
-  }
-  return { finalTier, tapTiers: ['common', 'common', 'common'] };
+) {
+  return rollStarrChestPlan(forcedTier, seedVal);
 }
 
-/** 原子化执行三连点宝箱开奖写入（Mulberry32 确定性防篡改，普通箱限制不直接爆传奇，且金币返还期望 ~41 < 120 售价） */
+/** Supercell 标准 5 档 4 击星徽箱原子开奖（50%稀有/28%超稀有/15%史诗/5%神话/2%传奇；仅掉落纯外观/嘲讽表情/墓碑/金币，零数值） */
 export function rollAndApplySupplyChest(
   s: SaveData,
-  forcedTier?: 'common' | 'rare' | 'epic',
+  forcedTier?: CosmeticRarity,
 ): ChestRewardResult {
   const nonce = (s.chestNonce ?? 0) + 1;
   s.chestNonce = nonce;
   const rng = new Rng(((s.coins * 31 + s.trophies * 17 + nonce * 104729) | 0) ^ 0x6c8e9cf5);
-  const tier = forcedTier ?? rollSupplyChestPlan(undefined, nonce * 2654435761).finalTier;
-  const tierLabel = tier === 'epic' ? '史诗金箱' : tier === 'rare' ? '稀有紫箱' : '普通蓝箱';
-  const tierColor = tier === 'epic' ? 0xffb82e : tier === 'rare' ? 0xb85cff : 0x3b9eff;
+  const tier: CosmeticRarity = forcedTier ?? rollStarrChestPlan(undefined, nonce * 2654435761).finalTier;
+  const spec = STARR_TIERS[tier];
 
-  // 按宝箱档位约束可解锁英雄稀有度（普通箱不爆史诗/传奇，稀有箱不爆传奇，史诗箱可爆全池！）
-  const lockedPool = HERO_IDS.filter(id => {
-    if (s.heroes[id].unlocked) return false;
-    const rar = HERO_SPECS[id].rarity;
-    if (tier === 'common') return rar === 'starter' || rar === 'rare';
-    if (tier === 'rare') return rar !== 'legendary';
-    return true;
-  });
-  const unlockedPool = HERO_IDS.filter(id => s.heroes[id].unlocked);
+  // 根据星徽档位筛出尚未拥有的纯外观奖池（表情 / 墓碑 / 鸭鹅皮肤）
+  type PoolItem =
+    | { kind: 'emote'; id: EmoteId; label: string }
+    | { kind: 'grave'; id: GraveId; label: string }
+    | { kind: 'hero'; id: HeroId; label: string };
+  const pool: PoolItem[] = [];
+  const allowRarities: CosmeticRarity[] =
+    tier === 'rare'
+      ? ['rare']
+      : tier === 'super_rare'
+        ? ['rare', 'super_rare']
+        : tier === 'epic'
+          ? ['super_rare', 'epic']
+          : tier === 'mythic'
+            ? ['epic', 'mythic']
+            : ['epic', 'mythic', 'legendary'];
 
-  const unlockChance = tier === 'epic' ? 0.55 : tier === 'rare' ? 0.22 : 0.08;
-  if (lockedPool.length > 0 && rng.next() < unlockChance) {
-    const pickLocked = lockedPool[0];
-    s.heroes[pickLocked].unlocked = true;
-    s.heroes[pickLocked].cards += 8;
-    const coinsAdded = tier === 'epic' ? 65 : 40;
-    const gemsAdded = tier === 'epic' ? 8 : 4;
-    s.coins += coinsAdded;
-    s.gems += gemsAdded;
+  for (const eid of EMOTE_IDS) {
+    if (!s.unlockedEmotes[eid] && allowRarities.includes(EMOTE_SPECS[eid].rarity)) {
+      pool.push({ kind: 'emote', id: eid, label: `嘲讽表情【${EMOTE_SPECS[eid].name}】` });
+    }
+  }
+  for (const gid of GRAVE_IDS) {
+    if (!s.unlockedGraves[gid] && allowRarities.includes(GRAVE_SPECS[gid].rarity)) {
+      pool.push({ kind: 'grave', id: gid, label: `阵亡墓碑【${GRAVE_SPECS[gid].name}】` });
+    }
+  }
+  for (const hid of HERO_IDS) {
+    if (!s.heroes[hid].unlocked) {
+      const hr = HERO_SPECS[hid].rarity;
+      const mapped: CosmeticRarity = hr === 'starter' ? 'rare' : hr;
+      if (allowRarities.includes(mapped)) {
+        pool.push({ kind: 'hero', id: hid, label: `鸭鹅外观【${HERO_SPECS[hid].name}】` });
+      }
+    }
+  }
+
+  const cosmeticChance =
+    tier === 'legendary' ? 0.92 : tier === 'mythic' ? 0.72 : tier === 'epic' ? 0.52 : tier === 'super_rare' ? 0.30 : 0.08;
+
+  if (pool.length > 0 && rng.next() < cosmeticChance) {
+    const pick = pool[rng.int(0, pool.length - 1)];
+    const bonusCoins = Math.round(spec.coinMin * 0.45);
+    s.coins += bonusCoins;
+    if (pick.kind === 'emote') {
+      s.unlockedEmotes[pick.id] = true;
+      return {
+        tier,
+        tierLabel: spec.label,
+        tierColor: spec.colorNum,
+        rewardKind: 'emote',
+        rewardTitle: pick.label,
+        heroId: s.captainId,
+        emoteId: pick.id,
+        unlockedNew: true,
+        cardsAdded: 0,
+        coinsAdded: bonusCoins,
+        gemsAdded: 0,
+      };
+    }
+    if (pick.kind === 'grave') {
+      s.unlockedGraves[pick.id] = true;
+      return {
+        tier,
+        tierLabel: spec.label,
+        tierColor: spec.colorNum,
+        rewardKind: 'grave',
+        rewardTitle: pick.label,
+        heroId: s.captainId,
+        graveId: pick.id,
+        unlockedNew: true,
+        cardsAdded: 0,
+        coinsAdded: bonusCoins,
+        gemsAdded: 0,
+      };
+    }
+    s.heroes[pick.id].unlocked = true;
     return {
       tier,
-      tierLabel,
-      tierColor,
-      heroId: pickLocked,
+      tierLabel: spec.label,
+      tierColor: spec.colorNum,
+      rewardKind: 'hero',
+      rewardTitle: pick.label,
+      heroId: pick.id,
       unlockedNew: true,
-      cardsAdded: 8,
-      coinsAdded,
-      gemsAdded,
+      cardsAdded: 0,
+      coinsAdded: bonusCoins,
+      gemsAdded: 0,
     };
   }
 
-  const targetHero = unlockedPool[rng.int(0, Math.max(0, unlockedPool.length - 1))] ?? 'snowball';
-  const cardsAdded = tier === 'epic' ? 24 : tier === 'rare' ? 14 : 9;
-  const coinsAdded = tier === 'epic' ? 75 : tier === 'rare' ? 48 : 30;
-  const gemsAdded = tier === 'epic' ? 8 : tier === 'rare' ? 4 : 2;
-
-  s.heroes[targetHero].cards += cardsAdded;
+  const coinsAdded = rng.int(spec.coinMin, spec.coinMax);
   s.coins += coinsAdded;
-  s.gems += gemsAdded;
   return {
     tier,
-    tierLabel,
-    tierColor,
-    heroId: targetHero,
+    tierLabel: spec.label,
+    tierColor: spec.colorNum,
+    rewardKind: 'coins',
+    rewardTitle: `金币 ×${coinsAdded}`,
+    heroId: s.captainId,
     unlockedNew: false,
-    cardsAdded,
+    cardsAdded: 0,
     coinsAdded,
-    gemsAdded,
+    gemsAdded: 0,
   };
 }
 
@@ -1069,12 +1333,12 @@ export function upgradeCost(curLv: number): number {
   return 80 + Math.max(0, curLv - 1) * 65;
 }
 
-export function playerAtkMultiplier(atkLv: number): number {
-  return 1 + Math.max(0, atkLv - 1) * 0.1;
+export function playerAtkMultiplier(_atkLv: number): number {
+  return 1;
 }
 
-export function playerDuckMaxHp(hpLv: number): number {
-  return 100 + Math.max(0, hpLv - 1) * 16;
+export function playerDuckMaxHp(_hpLv: number): number {
+  return 110;
 }
 
 export function totalSquadPower(s: SaveData): number {

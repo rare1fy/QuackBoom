@@ -12,9 +12,16 @@ import {
   ACTOR_ROUND,
   applyBiomePbrEnv,
   cycleActorRoundMode,
+  cycleRenderLook,
   getActorRoundLabel,
+  getRenderLookLabel,
+  onRenderLookChange,
+  RENDER_LOOK,
+  RENDER_LOOK_IDS,
   setActorRoundMode,
+  setRenderLook,
   type ActorRoundMode,
+  type RenderLookId,
 } from '../look/pbr';
 import { UiLayer } from '../ui3d/layer';
 import {
@@ -41,16 +48,19 @@ import { dh } from '../../debug/dh';
 import {
   CAMPAIGN_STAGES,
   CHEST_COIN_COST,
-  CHEST_GEM_COST,
+  DAILY_AD_DOUBLE_MAX,
+  DAILY_AD_SHIELD_MAX,
   HERO_IDS,
   HERO_SPECS,
   QUEST_DEFS,
+  advanceCosmeticAd,
   buildSquadDeployList,
   canUpgradeHero,
+  canUseAdDouble,
+  canUseAdShield,
   claimNextPassTier,
+  equipEmoteToSlot,
   getStageSpec,
-  heroCardsNeed,
-  heroCoinsNeed,
   isPassChestClaimable,
   isQuestClaimable,
   loadSave,
@@ -58,8 +68,11 @@ import {
   playerAtkMultiplier,
   playerDuckMaxHp,
   questTarget,
+  recordDailyWin,
   rollAndApplySupplyChest,
   rollCommanderName,
+  syncDailyCounters,
+  unlockFriendBrawlFor30Min,
   upgradeCost,
   writeSave,
   type HeroId,
@@ -68,6 +81,14 @@ import {
   type SaveData,
   type StageSpec,
 } from '../../core/worm/campaign';
+import {
+  EMOTE_IDS,
+  EMOTE_SPECS,
+  GRAVE_SPECS,
+  type EmoteId,
+  type GraveId,
+} from '../../core/worm/cosmetics';
+import { AD } from '../../platform/ad';
 import type {
   CarveEntry,
   MatchStartPayload,
@@ -118,14 +139,20 @@ import { buildArenaView, type ArenaView } from './arenaView';
 import { WormActor, AimGuide, type SlingPullVisual } from './wormActor';
 import { WormHud } from './hud';
 import {
+  BS_GREEN_BOT,
+  BS_GREEN_LIP,
+  BS_GREEN_TOP,
   BS_NAVY_BOT,
   BS_NAVY_LIP,
   BS_NAVY_TOP,
   BrawlQuad,
+  drawBrawlEmoteIcon,
+  drawBrawlProgressBar,
   drawBrawlText,
   drawSkewPanel,
   getBrawlCanvasCreatedCount,
   initBrawlUiAssets,
+  makeUiViewport,
   warmAllHeroPortraits,
 } from './brawlUiKit';
 import { WormLobby, type LobbySubScreen } from './lobby3d';
@@ -367,6 +394,13 @@ export class WormShow {
   private endT = -1;
 
   private qBanner!: BrawlQuad;
+  private qAdOverlay!: BrawlQuad;
+  private emoteMuted = false;
+  private pveAimUnlocked = false;
+  private pveDropUsed = false;
+  private pveReviveUsed = false;
+  private lastPvpLostTrophies = 0;
+  private lastPvpLostStreak = 0;
   private banner = {
     text: '',
     sub: '',
@@ -379,6 +413,7 @@ export class WormShow {
   constructor(private platform: Platform, getPerfText?: () => string) {
     initBrawlUiAssets(this.platform);
     this.qBanner = new BrawlQuad(this.L.text.scene, 29);
+    this.qAdOverlay = new BrawlQuad(this.L.text.scene, 42);
     this.plaza = new PlazaStage();
     this.net = new NetClient(() => this.save, {
       onRoomError: msg => {
@@ -393,6 +428,10 @@ export class WormShow {
       },
       onStateTick: (_tick, snap, events) => {
         this.onOnlineStateTick(snap, events);
+      },
+      onEmote: (team, emoteId, wormId) => {
+        if (team !== this.myTeam() && this.emoteMuted) return;
+        this.playBattleEmote(wormId, emoteId);
       },
       onPeerStatus: (team, online, aiTakeover) => {
         if (!this.onlineMatch || team === this.onlineMatch.info.myTeam) return;
@@ -448,6 +487,20 @@ export class WormShow {
         this.save.playerName = rollCommanderName();
         writeSave(this.save);
       },
+      onUnlockFriendBrawlAd: targetRule => {
+        AD.showRewarded(
+          'friend_brawl',
+          '解锁 30 分钟好友房整活规则包',
+          '包含三词条乱斗与双盲齐射，整间房好友共享畅玩',
+        ).then(res => {
+          if (!res.completed) return;
+          unlockFriendBrawlFor30Min(this.save);
+          writeSave(this.save);
+          this.sfx.uiReward(true);
+          this.net.updateRoom({ config: { rule: targetRule } });
+          this.onlineView?.showToast('已解锁 30 分钟整活规则包!', 2.6);
+        });
+      },
     });
     this.lobby = new WormLobby(this.L, {
       onSelectStage: stageId => {
@@ -485,6 +538,106 @@ export class WormShow {
       onUpgradeOrUnlockHero: (heroId: HeroId) => {
         return this.tryUpgradeOrUnlockHero(heroId);
       },
+      onUnlockCosmeticAd: (kind, id) => {
+        const label =
+          kind === 'emote'
+            ? `嘲讽表情【${EMOTE_SPECS[id as EmoteId].name}】`
+            : kind === 'grave'
+              ? `阵亡墓碑【${GRAVE_SPECS[id as GraveId].name}】`
+              : `鸭鹅外观【${HERO_SPECS[id as HeroId].name}】`;
+        AD.showRewarded('cosmetic_unlock', `广告直领进度：${label}`, '累计看够次数永久免费解锁').then(res => {
+          if (!res.completed) return;
+          const step = advanceCosmeticAd(this.save, kind, id);
+          writeSave(this.save);
+          this.plaza.syncRoster(this.save);
+          this.plaza.syncGravePreview(this.save.equippedGrave);
+          this.sfx.uiReward(step.unlockedNow);
+          if (step.unlockedNow) {
+            this.say(`永久解锁 ${label}!`, '纯外观已入库个性装扮厅', 2.2, '#7ef59a');
+          } else {
+            this.say(`解锁进度 ${step.prog}/${step.need}`, `再看 ${step.need - step.prog} 次即永久领取`, 1.8, '#ffe978', true);
+          }
+        });
+      },
+      onEquipEmote: (emoteId, slotIdx) => {
+        if (equipEmoteToSlot(this.save, emoteId, slotIdx)) {
+          writeSave(this.save);
+          this.sfx.uiTap(1.24, 0.42);
+        }
+      },
+      onSelectGrave: graveId => {
+        if (this.save.unlockedGraves[graveId]) {
+          this.save.equippedGrave = graveId;
+          writeSave(this.save);
+          this.plaza.syncGravePreview(graveId);
+          this.sfx.uiTap(1.22, 0.42);
+        }
+      },
+      onPreviewGrave: graveId => {
+        this.plaza.syncGravePreview(graveId);
+        this.sfx.uiTap(1.12, 0.35);
+      },
+      onUnlockGraveCoin: graveId => {
+        const cost = GRAVE_SPECS[graveId].coinCost;
+        if (cost > 0 && this.save.coins >= cost && !this.save.unlockedGraves[graveId]) {
+          this.save.coins -= cost;
+          this.save.unlockedGraves[graveId] = true;
+          this.save.equippedGrave = graveId;
+          writeSave(this.save);
+          this.plaza.syncGravePreview(graveId);
+          this.sfx.uiReward(true);
+        }
+      },
+      onUnlockEmoteCoin: emoteId => {
+        const cost = EMOTE_SPECS[emoteId].coinCost;
+        if (cost > 0 && this.save.coins >= cost && !this.save.unlockedEmotes[emoteId]) {
+          this.save.coins -= cost;
+          this.save.unlockedEmotes[emoteId] = true;
+          writeSave(this.save);
+          this.sfx.uiReward(true);
+        }
+      },
+      onTrialEmoteAd: () => {
+        const locked = EMOTE_IDS.filter(e => !this.save.unlockedEmotes[e]);
+        const pick: EmoteId = locked.length > 0 ? locked[Math.floor(Math.random() * locked.length)] : 'dizzy';
+        const spec = EMOTE_SPECS[pick];
+        AD.showRewarded('trial_emote', `免费试嘲：【${spec.name}】`, '本局快捷轮盘第 4 格立即生效，尽情嘲讽对手！').then(
+          res => {
+            if (!res.completed) return;
+            this.save.trialEmoteId = pick;
+            writeSave(this.save);
+            this.plaza.triggerHeroEmote(pick);
+            this.sfx.emote(pick);
+            this.say(`本局已激活免费试嘲【${spec.name}】!`, '快开一局 1v1 秀给对手看!', 2.2, '#7ef59a');
+          },
+        );
+      },
+      onDailyAdChest: () => {
+        syncDailyCounters(this.save);
+        if (this.save.dailyAdChestUsed) {
+          this.say('今日广告加赠星徽箱已领取', '明天再来或赢取每日 3 胜免费领!', 1.8, '#ffe978', true);
+          return;
+        }
+        AD.showRewarded('daily_chest', '免费领取每日星徽箱 ×1', 'Supercell 4 击升阶，最高传奇外观/嘲讽！').then(res => {
+          if (!res.completed) return;
+          this.save.dailyAdChestUsed = true;
+          this.save.chests += 1;
+          writeSave(this.save);
+          this.sfx.uiReward(true);
+          if (this.tryBeginSupplyChest()) {
+            this.lobby.setMode('chest');
+          }
+        });
+      },
+      onQuickMatch: () => {
+        this.sfx.equip(1.36);
+        this.net.ensureConnected();
+        this.net.joinQuickQueue();
+      },
+      onOpenFriendRoom: () => {
+        this.sfx.equip(1.28);
+        this.net.ensureConnected();
+      },
       onClaimJourney: () => {
         return this.tryClaimJourneyNode();
       },
@@ -500,16 +653,22 @@ export class WormShow {
       onTapChest: () => {
         const state = this.plaza.tapChest();
         if (state === 'opened') {
-          this.sfx.chestBurst(this.plaza.chestVisualTier);
+          this.sfx.starrTap(4, true);
           this.plaza.syncRoster(this.save);
-        } else if (state === 'tapped') {
-          this.sfx.chestTap(this.plaza.chestTapCount, this.plaza.chestVisualTier);
+          this.plaza.syncGravePreview(this.save.equippedGrave);
+        } else if (state === 'upgraded' || state === 'tapped') {
+          this.sfx.starrTap(Math.max(0, this.plaza.chestTapCount - 1), state === 'upgraded');
         }
       },
-      onHeroEmote: () => {
-        this.plaza.triggerHeroEmote();
-        const hid = this.lobby.mode === 'brawlers' ? this.lobby.inspectHeroId : this.save.captainId;
-        this.sfx.lobbyHeroEmote(HERO_SPECS[hid].bird);
+      onHeroEmote: emoteId => {
+        const em = emoteId ?? 'laugh';
+        this.plaza.triggerHeroEmote(em);
+        if (emoteId) {
+          this.sfx.emote(emoteId);
+        } else {
+          const hid = this.lobby.mode === 'brawlers' ? this.lobby.inspectHeroId : this.save.captainId;
+          this.sfx.lobbyHeroEmote(HERO_SPECS[hid].bird);
+        }
       },
       onHeroRotate: (dYaw: number) => {
         this.plaza.heroYaw += dYaw;
@@ -568,6 +727,59 @@ export class WormShow {
       },
       onToggleOverview: () => {
         this.setOverview(!this.overviewOn);
+      },
+      onCycleLook: () => {
+        const p = cycleRenderLook();
+        this.sfx.uiTap(1.08, 0.4);
+        this.say(`画风：${p.label}`, p.desc, 1.8, '#ffe978', true);
+      },
+      onSendEmote: emoteId => {
+        if (!this.sim || this.sim.phase === 'over') return;
+        const myT = this.myTeam();
+        const act = this.sim.activeWorm;
+        const speaker =
+          act && act.team === myT && act.alive
+            ? act
+            : this.sim.worms.find(w => w.team === myT && w.alive);
+        if (!speaker) return;
+        if (this.onlineMatch) {
+          this.net.sendEmote(emoteId, speaker.id);
+        } else {
+          this.playBattleEmote(speaker.id, emoteId);
+        }
+      },
+      onToggleMuteEmote: () => {
+        this.emoteMuted = !this.emoteMuted;
+        this.sfx.uiTap(this.emoteMuted ? 0.8 : 1.2, 0.38);
+        this.say(this.emoteMuted ? '已屏蔽对手表情' : '已开启对手表情', '', 1.4, '#b8e8ff', true);
+      },
+      onRequestPveAimAd: () => {
+        if (this.onlineMatch || this.pveAimUnlocked) return;
+        AD.showRewarded(
+          'pve_aim',
+          '本局开启【风偏全弹道精准瞄准仪】',
+          '实时显示风偏与弧面反弹 42 球精准落点，仅限单人闯关',
+        ).then(res => {
+          if (!res.completed) return;
+          this.pveAimUnlocked = true;
+          this.sfx.uiReward(true);
+          this.say('风偏精准瞄准仪已激活!', '本局全程显示真实风偏弹道落点', 2.0, '#7ef59a');
+        });
+      },
+      onRequestPveAirdropAd: () => {
+        if (this.onlineMatch || this.pveDropUsed || !this.sim) return;
+        AD.showRewarded(
+          'pve_airdrop',
+          '呼叫 PVE 紧急空投支援',
+          '立即空投 1 个急救箱 + 1 发强力重武器（圣光蛋/空袭/香蕉弹）',
+        ).then(res => {
+          if (!res.completed || !this.sim) return;
+          if (this.sim.spawnEmergencyAirdrop(0)) {
+            this.pveDropUsed = true;
+            this.sfx.uiReward(true);
+            this.say('紧急空投已送达!', '急救箱与重武器正从高空飘落!', 2.0, '#ffe978');
+          }
+        });
       },
       onTogglePause: () => {
         this.setPaused(!this.hud.paused);
@@ -673,6 +885,15 @@ export class WormShow {
     this.gallery = new WormGallery(this.L, () => {
       this.sfx.uiTap(0.96, 0.35);
       this.openLobby();
+    });
+    onRenderLookChange((_id, preset) => {
+      this.applyLookGrade();
+      this.plaza?.applyRenderLook(preset);
+      this.gallery?.applyRenderLook(preset);
+      if (this.arenaView && this.sim) {
+        this.arenaView.refreshLook(this.sim);
+      }
+      refreshWormTune();
     });
     this.windMotes = new WindMotes();
 
@@ -784,6 +1005,13 @@ export class WormShow {
         {
           label: () => `核心玩法：${RULE_TEXT[this.labRule].name}`,
           run: () => this.cyclePlayRule(),
+        },
+        {
+          label: () => `渲染画风：${getRenderLookLabel(RENDER_LOOK.id)}`,
+          run: () => {
+            const p = cycleRenderLook();
+            this.say(`画风：${p.label}`, p.desc, 1.8, '#ffe978', true);
+          },
         },
         {
           label: () => `模型圆润：${getActorRoundLabel(ACTOR_ROUND.mode)}`,
@@ -950,11 +1178,17 @@ export class WormShow {
       this.plaza.closeChestSession();
     }
     this.plaza.syncRoster(this.save);
+    this.plaza.syncGravePreview(this.save.equippedGrave);
+    this.hud.clearEmoteBubbles();
     this.appScreen = 'lobby';
     this.lobby.inspectHeroId = this.save.captainId;
+    this.lobby.inspectGraveId = this.save.equippedGrave;
     this.lobby.setMode(sub);
     this.sfx.setBgm('lobby');
     this.snapPlazaCameraNow();
+    if (!initialBoot) {
+      AD.maybeShowInterstitial();
+    }
     if (initialBoot) {
       this.prewarmAllShaders();
     }
@@ -1118,23 +1352,15 @@ export class WormShow {
   tryUpgradeOrUnlockHero(heroId: HeroId): boolean {
     const sp = HERO_SPECS[heroId];
     const prog = this.save.heroes[heroId];
-    if (!prog || !canUpgradeHero(this.save, heroId)) {
+    if (!prog || prog.unlocked || !canUpgradeHero(this.save, heroId)) {
       this.sfx.uiTap(0.68, 0.35);
       return false;
     }
-    if (!prog.unlocked) {
-      this.save.coins -= sp.unlockCoins;
-      prog.unlocked = true;
-    } else {
-      const needC = heroCardsNeed(prog.level);
-      const needG = heroCoinsNeed(prog.level);
-      prog.cards -= needC;
-      this.save.coins -= needG;
-      prog.level++;
-    }
+    this.save.coins -= sp.unlockCoins;
+    prog.unlocked = true;
     writeSave(this.save);
     this.plaza.syncRoster(this.save, heroId);
-    this.plaza.triggerHeroEmote();
+    this.plaza.triggerHeroEmote('laugh');
     this.sfx.uiReward(true);
     this.sfx.lobbyHeroEmote(sp.bird);
     return true;
@@ -1145,20 +1371,24 @@ export class WormShow {
     if (!node) return false;
     this.save.journeyClaimed[node.id] = true;
     if (node.coins) this.save.coins += node.coins;
-    if (node.gems) this.save.gems += node.gems;
     if (node.chests) this.save.chests += node.chests;
+    if (node.emoteId) {
+      if (!this.save.unlockedEmotes[node.emoteId]) this.save.unlockedEmotes[node.emoteId] = true;
+      else this.save.coins += 180;
+    }
+    if (node.graveId) {
+      if (!this.save.unlockedGraves[node.graveId]) this.save.unlockedGraves[node.graveId] = true;
+      else this.save.coins += 220;
+    }
     if (node.heroId) {
       const hp = this.save.heroes[node.heroId];
-      if (!hp.unlocked) {
-        hp.unlocked = true;
-        hp.cards += 6;
-      } else {
-        hp.cards += 18;
-      }
+      if (!hp.unlocked) hp.unlocked = true;
+      else this.save.coins += 240;
     }
     writeSave(this.save);
     this.plaza.syncRoster(this.save);
-    this.plaza.triggerHeroEmote();
+    this.plaza.syncGravePreview(this.save.equippedGrave);
+    this.plaza.triggerHeroEmote('salute');
     this.sfx.uiReward(true);
     return true;
   }
@@ -1191,13 +1421,11 @@ export class WormShow {
       this.save.chests--;
     } else if (this.save.coins >= CHEST_COIN_COST) {
       this.save.coins -= CHEST_COIN_COST;
-    } else if (this.save.gems >= CHEST_GEM_COST) {
-      this.save.gems -= CHEST_GEM_COST;
     } else {
       this.sfx.uiTap(0.68, 0.35);
       return false;
     }
-    // 原子化事务：扣费同时立即用确定性种子结算开箱奖励并落盘保存，中途来电或杀进程绝不吞箱！
+    // Supercell 标准原子开奖：先锁 50/28/15/5/2 终阶并落盘，前端 4 击阶梯升阶绝不吞箱！
     const committed = rollAndApplySupplyChest(this.save);
     writeSave(this.save);
     this.plaza.startChestSession(committed);
@@ -1334,7 +1562,11 @@ export class WormShow {
     const myInfo = match.players[match.myTeam];
     const oppInfo = match.players[match.myTeam === 0 ? 1 : 0];
     const biomeTitle = BIOME_NAME[this.sim.terrain.biome] ?? '';
-    const subTag = `${biomeTitle} · ${match.fair ? '公平竞技 Lv.5' : '自由养成'} · ${match.myTeam === 0 ? '我方先手' : '对手先手'}`;
+    const subTag = `${biomeTitle} · 100%公平百战 · ${match.myTeam === 0 ? '我方先手' : '对手先手'}`;
+    this.pveAimUnlocked = false;
+    this.pveDropUsed = false;
+    this.pveReviveUsed = false;
+    this.hud.clearEmoteBubbles();
     this.say(
       isSync ? '断线重连 · 重返战场!' : `${myInfo.nick} VS ${oppInfo.nick}`,
       subTag,
@@ -1461,7 +1693,15 @@ export class WormShow {
     }
 
     syncSim();
-    this.sim = new Sim(this.seed, effectiveMode, simOpts);
+    const mergedOpts: SimOpts = {
+      ...simOpts,
+      teamGraves: simOpts?.teamGraves ?? [this.save.equippedGrave, 'classic'],
+    };
+    this.sim = new Sim(this.seed, effectiveMode, mergedOpts);
+    this.pveAimUnlocked = false;
+    this.pveDropUsed = false;
+    this.pveReviveUsed = false;
+    this.hud.clearEmoteBubbles();
     this.lastTerrainVer = this.sim.terrain.version;
     this.lastReward = undefined;
     this.matchShotsFired = 0;
@@ -1643,19 +1883,22 @@ export class WormShow {
   }
 
   private applyLookGrade(): void {
-    // 1:1 肖像级卡通体素渲染调色：醒目深靛黑漫画外描边 + 高饱和干净色阶 + 克制辉光
-    GRADE.vig = 0.07;
-    PX.vig = 0.04;
-    GRADE.ink = 0.95;
+    // 实时同步五套渲染画风预设的后处理调色参数（默认全线 0 全局黑描边，杜绝脏线污染）
+    const g = RENDER_LOOK.preset.grade;
+    GRADE.vig = g.vig;
+    PX.vig = Math.min(0.05, g.vig);
+    GRADE.ink = g.ink;
     GRADE.inkCol.setRGB(0.06, 0.04, 0.11);
-    GRADE.exposure = 1.04;
-    GRADE.sat = 1.15;
-    GRADE.curve = 0.06;
+    GRADE.exposure = g.exposure;
+    GRADE.sat = g.sat;
+    GRADE.curve = g.curve;
     GRADE.lift.setRGB(0, 0, 0);
-    GRADE.gain.setRGB(1.01, 1.005, 0.995);
-    GRADE.bloomStrength = 0.20;
-    GRADE.bloomRadius = 0.40;
-    GRADE.bloomThreshold = 1.32;
+    GRADE.gain.setRGB(g.gain[0], g.gain[1], g.gain[2]);
+    GRADE.shTint.setRGB(g.shTint[0], g.shTint[1], g.shTint[2]);
+    GRADE.hiTint.setRGB(g.hiTint[0], g.hiTint[1], g.hiTint[2]);
+    GRADE.bloomStrength = g.bloomStrength;
+    GRADE.bloomRadius = g.bloomRadius;
+    GRADE.bloomThreshold = g.bloomThreshold;
 
     UI_LOOK.bandStrength = 0;
     UI_LOOK.bandDesaturation = 0;
@@ -1817,6 +2060,14 @@ export class WormShow {
     y: number,
     raw?: PointerEvent,
   ): void {
+    // 模拟激励视频演示播放期间拦截底层点击（点右上「跳过演示」提前取消不发奖）
+    if (AD.isBusy()) {
+      const ov = AD.getOverlay();
+      if (ov.active && type === 'down' && x > this.L.w * 0.72 && y < this.L.h * 0.24) {
+        AD.cancelSimulated();
+      }
+      return;
+    }
     if (this.appScreen === 'gallery') {
       this.gallery.pointer(type, id, x, y);
       return;
@@ -1864,14 +2115,16 @@ export class WormShow {
     if (this.endT >= 0) {
       if (type === 'down') {
         const act = this.result.hitAction(x, y);
-        if (act === 'lobby') {
+        if (act === 'iaa') {
+          this.handleResultIaaAction();
+        } else if (act === 'lobby') {
           this.sfx.uiTap(1.05, 0.5);
           if (this.onlineMatch) {
             this.net.leaveRoom();
             this.onlineMatch = null;
             this.openLobby(false, 'online');
           } else {
-            this.openLobby(false, this.sim?.winner === 0 ? 'home' : 'brawlers');
+            this.openLobby(false, 'home');
           }
         } else if (act === 'primary') {
           this.sfx.uiTap(1.22, 0.55);
@@ -2426,6 +2679,11 @@ export class WormShow {
     if (won) {
       this.save.questProg.win_battles = (this.save.questProg.win_battles ?? 0) + 1;
     }
+    const dailyChestAwarded = won ? recordDailyWin(this.save) : false;
+    // 本局免费试嘲用完自动清零
+    if (this.save.trialEmoteId) {
+      this.save.trialEmoteId = null;
+    }
 
     if (sim.stage) {
       if (sim.winner === 0) {
@@ -2433,7 +2691,6 @@ export class WormShow {
         const prevStars = this.save.stageStars[sim.stage.id] ?? 0;
         const firstClear = prevStars === 0;
         const deltaStars = Math.max(0, stars - prevStars);
-        // 首通发全额赏金+首通大奖；已通老关复刷按 40% 衰减，维持健康经济梯度
         const clearCoins = firstClear
           ? sim.stage.rewardCoins + sim.stage.firstClearBonus
           : Math.round(sim.stage.rewardCoins * 0.4);
@@ -2459,9 +2716,11 @@ export class WormShow {
           tokensAdded,
           firstClear,
           hasNextStage: sim.stage.id < CAMPAIGN_STAGES.length,
+          dailyChestAwarded,
         };
       }
       writeSave(this.save);
+      const canRevive = !this.pveReviveUsed && sim.worms.some(w => w.team === 0 && !w.alive);
       return {
         stars: 0,
         coinsAdded: matchLoot,
@@ -2469,18 +2728,53 @@ export class WormShow {
         tokensAdded,
         firstClear: false,
         hasNextStage: false,
+        iaaAction: canRevive
+          ? {
+              kind: 'pve_revive',
+              label: '看广告 · 复活 1 只肥鸭续战',
+              subLabel: '保留敌方剩余血量与弹坑，一炮翻盘!',
+            }
+          : null,
       };
     }
 
-    // 联机对战与乱斗模式执行前 3 胜全额（联机 95币/32杯，乱斗 85币/30杯）、后续复刷 35% 收益递减
+    // 联机对战与乱斗模式：记录连胜与败局扣杯，提供公平 IAA（败局保杯/保连胜 · 胜局双倍奖励）
     const bonus = won ? (brawlFull ? (isOnline ? 95 : 85) : 32) : 0;
     const trophiesAdded = won ? (brawlFull ? (isOnline ? 32 : 30) : 12) : 0;
-    if (won) this.save.brawlWinsCount = brawlWins + 1;
+    this.lastPvpLostTrophies = 0;
+    this.lastPvpLostStreak = 0;
+    if (won) {
+      this.save.brawlWinsCount = brawlWins + 1;
+      if (isOnline) this.save.winStreak = (this.save.winStreak ?? 0) + 1;
+    } else if (isOnline && sim.winner !== 2) {
+      const loss = Math.min(this.save.trophies, 16);
+      this.lastPvpLostTrophies = loss;
+      this.lastPvpLostStreak = this.save.winStreak ?? 0;
+      this.save.trophies = Math.max(0, this.save.trophies - loss);
+      this.save.winStreak = 0;
+    }
     this.save.coins += bonus;
     this.save.trophies += trophiesAdded;
     writeSave(this.save);
     if (isOnline) {
       this.net.syncProfile();
+    }
+    let iaaAction: ResultRewardView['iaaAction'] = null;
+    if (isOnline && won && canUseAdDouble(this.save)) {
+      const rem = DAILY_AD_DOUBLE_MAX - (this.save.dailyAdDoubleUsed ?? 0);
+      iaaAction = {
+        kind: 'pvp_double',
+        label: '看广告 · 奖杯 & 金币双倍!',
+        subLabel: `额外 +${bonus + matchLoot}币 +${trophiesAdded}杯 (今日剩 ${rem}/${DAILY_AD_DOUBLE_MAX} 次)`,
+      };
+    } else if (isOnline && !won && sim.winner !== 2 && canUseAdShield(this.save)) {
+      const rem = DAILY_AD_SHIELD_MAX - (this.save.dailyAdShieldUsed ?? 0);
+      const streakNote = this.lastPvpLostStreak >= 2 ? `并保住 ${this.lastPvpLostStreak} 连胜!` : '返还本局全部段位杯!';
+      iaaAction = {
+        kind: 'pvp_shield',
+        label: '看广告 · 本局保杯护航!',
+        subLabel: `${streakNote} (今日剩 ${rem}/${DAILY_AD_SHIELD_MAX} 次)`,
+      };
     }
     return {
       stars: won ? 3 : 0,
@@ -2492,7 +2786,129 @@ export class WormShow {
       myTeam,
       isOnline,
       rematchVoted: this.onlineMatch ? this.onlineMatch.rematchVotes[myTeam] : false,
+      iaaAction,
+      dailyChestAwarded,
     };
+  }
+
+  /** 执行结算页公平 IAA 激励操作：PVP 保杯/保连胜、PVP 双倍奖励、PVE 复活 1 只肥鸭继续打 */
+  private handleResultIaaAction(): void {
+    const rw = this.lastReward;
+    const iaa = rw?.iaaAction;
+    if (!rw || !iaa || iaa.used) return;
+    if (iaa.kind === 'pvp_shield') {
+      AD.showRewarded('pvp_shield', '排位保杯 · 守护连胜', '返还本局扣除奖杯并恢复连胜火苗').then(res => {
+        if (!res.completed || !this.lastReward?.iaaAction) return;
+        syncDailyCounters(this.save);
+        this.save.dailyAdShieldUsed = (this.save.dailyAdShieldUsed ?? 0) + 1;
+        this.save.trophies += this.lastPvpLostTrophies;
+        this.save.winStreak = this.lastPvpLostStreak;
+        this.lastReward.iaaAction.used = true;
+        this.lastReward.iaaAction.subLabel = '奖杯与连胜已全额保护!';
+        writeSave(this.save);
+        this.net.syncProfile();
+        this.sfx.uiReward(true);
+        this.say('排位保杯成功!', '本局未掉杯，继续冲击高段位!', 2.0, '#7ef59a');
+      });
+    } else if (iaa.kind === 'pvp_double') {
+      AD.showRewarded('pvp_double', '胜场奖励双倍领取', '本局奖杯与金币收益立即翻倍').then(res => {
+        if (!res.completed || !this.lastReward?.iaaAction) return;
+        syncDailyCounters(this.save);
+        this.save.dailyAdDoubleUsed = (this.save.dailyAdDoubleUsed ?? 0) + 1;
+        this.save.coins += this.lastReward.coinsAdded;
+        this.save.trophies += this.lastReward.trophiesAdded ?? 0;
+        this.lastReward.coinsAdded *= 2;
+        this.lastReward.trophiesAdded = (this.lastReward.trophiesAdded ?? 0) * 2;
+        this.lastReward.iaaAction.used = true;
+        this.lastReward.iaaAction.subLabel = '双倍奖励已全部入账!';
+        writeSave(this.save);
+        this.net.syncProfile();
+        this.sfx.uiReward(true);
+      });
+    } else if (iaa.kind === 'pve_revive' && this.sim) {
+      AD.showRewarded('pve_revive', '复活 1 只肥鸭重返战场', '保留敌方剩余血量与全部弹坑，立刻反击').then(res => {
+        if (!res.completed || !this.sim) return;
+        if (this.sim.reviveOneUnit(0)) {
+          this.pveReviveUsed = true;
+          this.endT = -1;
+          this.lastReward = undefined;
+          this.result.hide();
+          this.hud.on = true;
+          this.sfx.uiReward(true);
+          this.say('肥鸭复活归队!', '趁敌方残血一炮翻盘!', 2.0, '#7ef59a');
+        }
+      });
+    }
+  }
+
+  /** 在战场上同步播放指定角色的 3D 嘲讽动作 + 卡通漫画气泡 + 魔性鸭鹅配音 */
+  private playBattleEmote(wormId: number, emoteId: EmoteId): void {
+    const actor = this.actors.get(wormId);
+    actor?.triggerEmote(emoteId);
+    this.hud.showEmoteBubble(wormId, emoteId);
+    this.sfx.emote(emoteId);
+  }
+
+  /** 渲染 Web 端模拟激励视频演示覆盖层（微信正式配置流量主 adUnitId 后自动切原生视频） */
+  private drawAdOverlay(): void {
+    const ov = AD.getOverlay();
+    if (!ov.active) {
+      this.qAdOverlay.hide();
+      return;
+    }
+    const vp = makeUiViewport(this.L.w, this.L.h);
+    const remSec = Math.max(0, Math.ceil(ov.duration - ov.elapsed));
+    const prog = Math.min(1, ov.elapsed / Math.max(0.1, ov.duration));
+    this.qAdOverlay.place(
+      this.L,
+      vp,
+      318,
+      244,
+      900,
+      536,
+      0.5,
+      0.5,
+      `adOv|${ov.title}|${Math.round(prog * 30)}`,
+      ctx => {
+        drawSkewPanel(ctx, 14, 14, 872, 504, {
+          skew: -0.02,
+          topCol: '#182b5c',
+          botCol: '#0b1433',
+          lipCol: '#05091a',
+          lipH: 10,
+          borderW: 5.5,
+          radius: 20,
+          bevel: 8,
+          glowCol: '#38e8ff',
+        });
+        drawBrawlEmoteIcon(ctx, 'ad_video', 450, 128, 128);
+        drawBrawlText(ctx, ov.title, 450, 232, {
+          size: 34,
+          color: '#ffe94a',
+          strokeW: 8.5,
+          maxWidth: 800,
+        });
+        drawBrawlText(ctx, ov.subtitle, 450, 286, {
+          size: 23,
+          color: '#dceeff',
+          strokeW: 6,
+          maxWidth: 780,
+        });
+        drawBrawlProgressBar(ctx, 110, 344, 680, 38, prog, BS_GREEN_TOP, BS_GREEN_BOT, -0.10);
+        drawBrawlText(
+          ctx,
+          remSec > 0 ? `激励视频模拟演示中… ${remSec} 秒后自动发奖` : '奖励已发放!',
+          450,
+          363,
+          { size: 22, color: '#ffffff', strokeW: 6 },
+        );
+        drawBrawlText(ctx, '微信正式版将自动拉起 wx.createRewardedVideoAd 原生广告', 450, 444, {
+          size: 19,
+          color: '#88c4ff',
+          strokeW: 4.8,
+        });
+      },
+    );
   }
 
   private buildHudOnlineInfo() {
@@ -2512,9 +2928,19 @@ export class WormShow {
   private frame(dt: number, rdt: number): void {
     const sim = this.sim;
     if (!sim) return;
+    AD.tick(rdt);
+    this.drawAdOverlay();
 
     syncSim();
     this.inp.poll(this.hud.stickSize * 0.5, !!(sim.activeWorm && sim.activeWorm.alive && sim.activeWorm.jetpack));
+
+    if (this.inp.lookPressed && !this.hud.paused) {
+      const p = cycleRenderLook();
+      this.sfx.uiTap(1.08, 0.4);
+      if (this.appScreen === 'play') {
+        this.say(`画风：${p.label}`, p.desc, 1.8, '#ffe978', true);
+      }
+    }
 
     if (this.inp.galleryPressed && !this.hud.paused && !this.onlineMatch) {
       if (this.appScreen === 'gallery') {
@@ -2571,6 +2997,8 @@ export class WormShow {
       this.lobby.draw(this.save, rdt, clock.rtime, {
         opened: this.plaza.chestOpened,
         tapCount: this.plaza.chestTapCount,
+        maxTaps: this.plaza.chestMaxTaps,
+        lastUpgraded: this.plaza.chestLastUpgraded,
         visualTier: this.plaza.chestVisualTier,
         result: this.plaza.chestResult,
       });
@@ -2738,7 +3166,13 @@ export class WormShow {
     this.sfx.setListener(this.camX, this.camY, this.overviewOn);
     this.arenaView.sync(sim, clock.time, this.camX, this.camY);
     this.windMotes.sync(sim.wind, sim.terrain.biome, this.camX, this.camY, rdt, clock.time);
-    this.aimGuide.sync(sim, clock.time, this.buildSlingVisual(), this.isHumanTurn());
+    this.aimGuide.sync(
+      sim,
+      clock.time,
+      this.buildSlingVisual(),
+      this.isHumanTurn(),
+      !this.onlineMatch && this.pveAimUnlocked,
+    );
 
     GRADE.flash = Math.max(0, GRADE.flash - rdt * 2.4);
 
@@ -2777,6 +3211,12 @@ export class WormShow {
         chargePct: Math.round(curCharge * 100),
         chargeCancel: !!this.inp.stick.fireCancel,
         lastShotPct: Math.round(lastMem * 100),
+        equippedEmotes: this.save.equippedEmotes,
+        trialEmoteId: this.save.trialEmoteId ?? null,
+        emoteMuted: this.emoteMuted,
+        isPveMode: !this.onlineMatch && sim.mode === 'ai',
+        pveAimUnlocked: this.pveAimUnlocked,
+        pveDropUsed: this.pveDropUsed,
         sling: this.slingDragging
           ? {
               active: true,
@@ -3408,6 +3848,18 @@ export class WormShow {
               rise: 0.55,
             });
             sp.renderOrder = 47;
+            // PVE 电脑大鹅按战况自动发表情嘲讽/求饶，增加单局喜剧互动感！
+            if (!this.onlineMatch && w.team === 1 && w.alive && !this.emoteMuted && Math.random() < 0.55) {
+              const aiEm: EmoteId | null =
+                e.kind === 'kill'
+                  ? 'laugh'
+                  : e.kind === 'bigHurt' || e.kind === 'nearWater'
+                    ? 'sweat'
+                    : e.kind === 'miss'
+                      ? 'question'
+                      : null;
+              if (aiEm) this.playBattleEmote(w.id, aiEm);
+            }
           }
           break;
         }
@@ -3866,6 +4318,35 @@ export class WormShow {
         if (res === 'opened') this.plaza.syncRoster(this.save);
         return { res, opened: this.plaza.chestOpened, result: this.plaza.chestResult };
       },
+      b1Tab: (tab: 'skins' | 'emotes' | 'graves') => {
+        this.openLobby(false, 'brawlers');
+        this.lobby.wardrobeTab = tab;
+        this.plaza.syncGravePreview(tab === 'graves' ? this.save.equippedGrave : null);
+        this.snapPlazaCameraNow();
+        return this.lobby.wardrobeTab;
+      },
+      previewEmote: (id: EmoteId) => {
+        this.plaza.triggerHeroEmote(id);
+        this.lobby.triggerEmotePreview(id);
+        return id;
+      },
+      chestOdds: (on: boolean) => {
+        this.lobby.chestOddsOpen = on;
+        return this.lobby.chestOddsOpen;
+      },
+      emoteWheel: (open: boolean) => {
+        this.hud.emoteWheelOpen = open;
+        return this.hud.emoteWheelOpen;
+      },
+      fireEmote: (id: EmoteId) => {
+        this.triggerLocalEmote(id);
+        return id;
+      },
+      perf: () => ({
+        calls: R.info.render.calls,
+        tris: R.info.render.triangles,
+        geoms: R.info.memory.geometries,
+      }),
       upgradeHero: (hid: HeroId) => {
         return this.tryUpgradeOrUnlockHero(hid);
       },
@@ -3882,6 +4363,14 @@ export class WormShow {
           return setActorRoundMode(m);
         }
         return cycleActorRoundMode();
+      },
+      look: (id?: RenderLookId) => {
+        if (id && (RENDER_LOOK_IDS as readonly string[]).includes(id)) {
+          const p = setRenderLook(id);
+          return { id: p.id, label: p.label, desc: p.desc };
+        }
+        const p = cycleRenderLook();
+        return { id: p.id, label: p.label, desc: p.desc };
       },
       startStage: (stageId = 1) => {
         const st = this.startCampaignStage(stageId);

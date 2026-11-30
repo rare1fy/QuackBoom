@@ -67,7 +67,7 @@ const OLIVE_HI = 0x6b9050;
 const OLIVE_DARK = 0x344a28;
 const CRIMSON = 0xd92b2b;
 const CRIMSON_HI = 0xf44842;
-const BROW_COL = 0x16121c;
+const BROW_COL = 0x241d28;
 
 let sharedBrowWorldMat: THREE.Material | null = null;
 let sharedBrowUiMat: THREE.Material | null = null;
@@ -239,10 +239,11 @@ function appendBoxesIntoVoxGeo(
         newVox[(vOff + i) * 2 + 1] = buv ? buv[i * 2 + 1] : 0.5;
       }
       if (newOpen) {
-        newOpen[(vOff + i) * 4] = 1;
-        newOpen[(vOff + i) * 4 + 1] = 1;
-        newOpen[(vOff + i) * 4 + 2] = 1;
-        newOpen[(vOff + i) * 4 + 3] = 1;
+        // 眼白保持光洁柔润，绝不在眼眶周圈画体素外凸描边线
+        newOpen[(vOff + i) * 4] = 0;
+        newOpen[(vOff + i) * 4 + 1] = 0;
+        newOpen[(vOff + i) * 4 + 2] = 0;
+        newOpen[(vOff + i) * 4 + 3] = 0;
       }
       if (newSize) {
         newSize[(vOff + i) * 2] = 1;
