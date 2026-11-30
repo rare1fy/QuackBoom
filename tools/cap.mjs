@@ -14,7 +14,7 @@
 //   {"fps":true}                                            real frames per second (rAF ticks in real mode, stepped frames in vt mode)
 // The log (console errors / warnings / exceptions + eval results) is written to <out>/log.txt.
 import { spawn } from 'node:child_process';
-import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fixDuration } from './webmdur.mjs';
 
@@ -22,12 +22,16 @@ const [, , url, outDir, actionsArg = '[]', size = '412x860', dprArg = '1', mode 
 const actions = JSON.parse(actionsArg.trim().startsWith('[') ? actionsArg : readFileSync(actionsArg, 'utf8'));
 mkdirSync(outDir, { recursive: true });
 const [W, H] = size.split('x').map(Number), DPR = +dprArg, mobile = H > W, VT = mode === 'vt', STEP = 1000 / 60;
-const CH = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const isWin = process.platform === 'win32';
+const CH = process.env.CHROME_BIN || (isWin ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : 'chromium-browser'));
 const port = 9300 + Math.floor(Math.random() * 600);
-const prof = `${process.env.TEMP || '.'}/dhcap_prof_${port}`;
-const chrome = spawn(CH, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`, '--hide-scrollbars', `--window-size=${W + 20},${H + 40}`, '--no-first-run',
-  // (CAP_SW=1: software rendering — leaves the GPU's memory to something else running on it, e.g. the voice renders; slow, use with vt)
-  ...(process.env.CAP_SW ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu']), '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
+const prof = `${process.env.TEMP || process.env.TMPDIR || '/tmp'}/dhcap_prof_${port}`;
+const gpuFlags = (process.env.CAP_SW || !isWin)
+  ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-webgl']
+  : ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu'];
+const linuxFlags = isWin ? [] : ['--no-sandbox', '--disable-dev-shm-usage'];
+const chrome = spawn(CH, ['--headless=new', ...linuxFlags, `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`, '--hide-scrollbars', `--window-size=${W + 20},${H + 40}`, '--no-first-run',
+  ...gpuFlags, '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
 const logs = [], t0 = Date.now(); const log = s => { logs.push(((Date.now() - t0) / 1000).toFixed(1) + 's ' + s); };
 
 // ---------------------------------------------------------------- the virtual clock (injected before any page script)

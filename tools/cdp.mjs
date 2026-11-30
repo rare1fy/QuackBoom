@@ -1,16 +1,18 @@
 // cdp.mjs — tiny headless-Chrome driver over the DevTools protocol (no deps; Node >= 22 has WebSocket). Used by bake-font and QA.
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-export const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const isWin = process.platform === 'win32';
+export const CHROME = process.env.CHROME || (isWin ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : 'chromium-browser'));
 export async function launch({ width = 1300, height = 900, headless = true } = {}) {
   const port = 9300 + Math.floor(Math.random() * 600), prof = path.join(os.tmpdir(), 'pxui-chrome-' + port + '-' + Date.now());
   mkdirSync(prof, { recursive: true });
-  const proc = spawn(CHROME, [headless ? '--headless=new' : '', `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`, '--hide-scrollbars', `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check',
-    '--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required', 'about:blank'].filter(Boolean), { stdio: 'ignore' });
+  const extra = isWin ? ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu'] : ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader'];
+  const proc = spawn(CHROME, [headless ? '--headless=new' : '', ...extra, `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`, '--hide-scrollbars', `--window-size=${width},${height}`, '--no-first-run', '--no-default-browser-check',
+    '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required', 'about:blank'].filter(Boolean), { stdio: 'ignore' });
   let ver = null; for (let i = 0; i < 80 && !ver; i++) { try { ver = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); } catch (e) { await sleep(150); } }
   if (!ver) throw new Error('chrome did not start');
   const browser = { port, proc, prof,

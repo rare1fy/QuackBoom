@@ -26,6 +26,7 @@ import {
   CAMPAIGN_STAGES,
   CHEST_COIN_COST,
   CHEST_GEM_COST,
+  HERO_IDS,
   HERO_SPECS,
   QUEST_DEFS,
   buildSquadDeployList,
@@ -42,6 +43,7 @@ import {
   playerDuckMaxHp,
   questTarget,
   rollAndApplySupplyChest,
+  rollCommanderName,
   upgradeCost,
   writeSave,
   type HeroId,
@@ -50,6 +52,11 @@ import {
   type SaveData,
   type StageSpec,
 } from '../../core/worm/campaign';
+import type {
+  CarveEntry,
+  MatchStartPayload,
+  SimSnapshot,
+} from '../../core/net/protocol';
 import {
   HALF_W,
   MOVE_STYLES,
@@ -86,6 +93,7 @@ import {
   type Proj,
   type ProjKind,
 } from '../../core/worm/sim';
+import { NetClient, detectInitialRoomCode } from '../../platform/net';
 
 import { buildProjMesh } from './weapons3d';
 import { buildArenaView, type ArenaView } from './arenaView';
@@ -103,6 +111,7 @@ import {
   warmAllHeroPortraits,
 } from './brawlUiKit';
 import { WormLobby, type LobbySubScreen } from './lobby3d';
+import { OnlineLobbyView } from './onlineLobby3d';
 import { PLAZA_Y, PlazaStage } from './plaza3d';
 import { WormGallery } from './gallery3d';
 import { WormResult, type ResultRewardView } from './result';
@@ -223,6 +232,8 @@ export class WormShow {
   inp = new WormInput();
   sfx = new WormSfx();
   lobby: WormLobby;
+  net: NetClient;
+  onlineView: OnlineLobbyView;
   plaza: PlazaStage;
   gallery: WormGallery;
   hud: WormHud;
@@ -244,6 +255,20 @@ export class WormShow {
   private lastTerrainVer = -1;
   private activeBrawlMutators: MutatorId[] = [];
   private lastReward: ResultRewardView | undefined;
+  private onlineMatch: {
+    info: MatchStartPayload;
+    peerOnline: boolean;
+    aiTakeover: boolean;
+    rematchVotes: [boolean, boolean];
+    lastIntentSendMs: number;
+    lastAimTouchMs: number;
+    lastContinuousSent: {
+      moveX: number;
+      aimY: number;
+      charging: boolean;
+      chargeLevel: number;
+    };
+  } | null = null;
 
   // 局内暂存任务统计（仅在对局真正结算完成时写入存档，防止中途退出无限刷币/刷任务！）
   private matchShotsFired = 0;
@@ -330,6 +355,75 @@ export class WormShow {
     initBrawlUiAssets(this.platform);
     this.qBanner = new BrawlQuad(this.L.text.scene, 29);
     this.plaza = new PlazaStage();
+    this.net = new NetClient(() => this.save, {
+      onRoomError: msg => {
+        this.onlineView?.showToast(msg, 2.8);
+        this.sfx.uiTap(0.72, 0.38);
+      },
+      onMatchStart: (match, snap) => {
+        this.startOnlineMatch(match, [], snap, false);
+      },
+      onMatchSync: (match, carveLog, snap) => {
+        this.startOnlineMatch(match, carveLog, snap, true);
+      },
+      onStateTick: (_tick, snap, events) => {
+        this.onOnlineStateTick(snap, events);
+      },
+      onPeerStatus: (team, online, aiTakeover) => {
+        if (!this.onlineMatch || team === this.onlineMatch.info.myTeam) return;
+        this.onlineMatch.peerOnline = online;
+        this.onlineMatch.aiTakeover = aiTakeover;
+        if (online) {
+          this.say('对手已重返战场', '', 1.6, '#7ef59a', true);
+        } else if (aiTakeover) {
+          this.say('对手暂离 · 智能代打接管', '重连后立即归还指挥权', 2.0, '#ffd86b', true);
+        } else {
+          this.say('对手网络波动重连中…', '', 1.6, '#ffb86b', true);
+        }
+      },
+      onRematchState: votes => {
+        if (!this.onlineMatch) return;
+        this.onlineMatch.rematchVotes = votes;
+        if (this.lastReward) {
+          this.lastReward.rematchVoted = votes[this.onlineMatch.info.myTeam];
+        }
+      },
+      onMatchOver: (winner, reason) => {
+        if (!this.onlineMatch || !this.sim) return;
+        if (this.sim.phase !== 'over') {
+          this.sim.winner = winner;
+          this.sim.phase = 'over';
+        }
+        if (reason === 'surrender' && winner === this.onlineMatch.info.myTeam) {
+          this.say('对手认输退场 · 大获全胜!', '', 2.2, '#7ef59a');
+        }
+      },
+      onExternalJoinCode: code => {
+        this.onlineMatch = null;
+        this.openLobby(false, 'online');
+        this.onlineView.codeInput = code;
+        this.net.ensureConnected();
+        this.net.joinRoom(code);
+      },
+    });
+    this.onlineView = new OnlineLobbyView(this.L, this.net, {
+      onTapSfx: (pitch = 1.16) => this.sfx.uiTap(pitch, 0.38),
+      onCycleCaptain: dir => {
+        const unlocked = HERO_IDS.filter(h => this.save.heroes[h]?.unlocked);
+        if (unlocked.length <= 1) return;
+        const cur = Math.max(0, unlocked.indexOf(this.save.captainId));
+        const next = unlocked[(cur + dir + unlocked.length) % unlocked.length];
+        this.save.captainId = next;
+        writeSave(this.save);
+        this.plaza.syncRoster(this.save, next);
+        this.plaza.triggerHeroEmote();
+        this.sfx.lobbyHeroEmote(HERO_SPECS[next].bird);
+      },
+      onRollNewNick: () => {
+        this.save.playerName = rollCommanderName();
+        writeSave(this.save);
+      },
+    });
     this.lobby = new WormLobby(this.L, {
       onSelectStage: stageId => {
         this.save.selectedStage = stageId;
@@ -353,6 +447,7 @@ export class WormShow {
           this.plaza.syncRoster(this.save, heroId);
           this.plaza.triggerHeroEmote();
           this.sfx.lobbyHeroEmote(HERO_SPECS[heroId].bird);
+          this.net.syncProfile();
         } else {
           this.sfx.uiTap(0.75, 0.3);
         }
@@ -406,6 +501,15 @@ export class WormShow {
         this.sfx.equip(1.24);
         this.openGallery();
       },
+      onOpenOnline: () => {
+        this.sfx.equip(1.3);
+        this.net.ensureConnected();
+      },
+      onLeaveOnline: () => {
+        if (this.net.queueStatus === 'searching') {
+          this.net.leaveQuickQueue();
+        }
+      },
       onPullSlot: () => {
         this.sfx.equip(1.42);
       },
@@ -426,6 +530,7 @@ export class WormShow {
         this.startChaosBrawl(muts);
       },
     });
+    this.lobby.attachOnlineView(this.onlineView);
 
     this.hud = new WormHud(this.L, {
       onSelectWeapon: w => {
@@ -446,6 +551,7 @@ export class WormShow {
         this.setPaused(false);
       },
       onRestartBattle: () => {
+        if (this.onlineMatch) return;
         this.setPaused(false);
         this.sfx.equip(1.25);
         if (this.sim?.stage) {
@@ -459,6 +565,13 @@ export class WormShow {
       onReturnLobby: () => {
         this.setPaused(false);
         this.sfx.uiTap(0.96, 0.42);
+        if (this.onlineMatch) {
+          this.net.surrenderMatch();
+          this.net.leaveRoom();
+          this.onlineMatch = null;
+          this.openLobby(false, 'online');
+          return;
+        }
         this.openLobby();
       },
       onToggleMusic: () => {
@@ -473,6 +586,7 @@ export class WormShow {
       isMusicOn: () => this.sfx.musicEnabled,
       isSfxOn: () => this.sfx.sfxEnabled,
       onOpenSlot: () => {
+        if (this.onlineMatch) return;
         this.sfx.crateToggle(true);
         this.openSlotMachine();
       },
@@ -506,6 +620,7 @@ export class WormShow {
       onSetAim: (aimRad, facing) => {
         const clamped = clamp(aimRad, -1.22, 1.48);
         this.pendingDirectAim = { aim: clamped, facing };
+        if (this.onlineMatch) this.onlineMatch.lastAimTouchMs = performance.now();
         const w = this.sim?.activeWorm;
         if (w && w.alive && this.isHumanTurn() && this.sim.phase === 'turn') {
           w.aim = clamped;
@@ -519,6 +634,7 @@ export class WormShow {
           const next = clamp(w.aim + (deltaDeg * Math.PI) / 180, -1.22, 1.48);
           w.aim = next;
           this.pendingDirectAim = { aim: next };
+          if (this.onlineMatch) this.onlineMatch.lastAimTouchMs = performance.now();
           this.panActive = false;
           this.sfx.uiTap(deltaDeg > 0 ? 1.28 : 1.12, 0.22);
         }
@@ -584,10 +700,17 @@ export class WormShow {
           { passive: false },
         );
       }
-      window.addEventListener('keydown', unlockOnce);
+      window.addEventListener('keydown', e => {
+        unlockOnce();
+        if (this.appScreen === 'lobby' && this.lobby.mode === 'online') {
+          if (this.onlineView.handleKeyDown(e.key)) {
+            e.preventDefault();
+          }
+        }
+      });
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', () => {
-          if (document.hidden && this.appScreen === 'play' && this.endT < 0) {
+          if (!this.onlineMatch && document.hidden && this.appScreen === 'play' && this.endT < 0) {
             this.setPaused(true);
           }
         });
@@ -617,7 +740,7 @@ export class WormShow {
     const wxRootApi = (globalThis as any).wx;
     if (wxRootApi && typeof wxRootApi.onHide === 'function') {
       wxRootApi.onHide(() => {
-        if (this.appScreen === 'play' && this.endT < 0) {
+        if (!this.onlineMatch && this.appScreen === 'play' && this.endT < 0) {
           this.setPaused(true);
         }
       });
@@ -703,6 +826,8 @@ export class WormShow {
     this.layout();
 
     const qs = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+    const initRoomCode = detectInitialRoomCode();
+    const wantOnlineTab = !!qs?.has('online');
     const seedParam = qs?.get('seed');
     const stageParam = qs?.get('stage');
     const spParam = qs?.get('species') as SpeciesId | null;
@@ -714,7 +839,15 @@ export class WormShow {
     if (qs?.has('hotseat')) this.humanMode = 'hotseat';
     this.botOn = !!qs?.has('bot');
 
-    if (qs?.has('gallery')) {
+    if (initRoomCode) {
+      this.openLobby(true, 'online');
+      this.onlineView.codeInput = initRoomCode;
+      this.net.ensureConnected();
+      this.net.joinRoom(initRoomCode);
+    } else if (wantOnlineTab) {
+      this.openLobby(true, 'online');
+      this.net.ensureConnected();
+    } else if (qs?.has('gallery')) {
       this.openLobby(true);
       this.openGallery();
     } else if (stageParam && /^\d+$/.test(stageParam)) {
@@ -741,7 +874,12 @@ export class WormShow {
   }
 
   private setPaused(on: boolean): void {
-    PAUSE.on = on;
+    // 联机对战时绝不冻结全局时钟，仅弹出设置/认输面板
+    if (!this.onlineMatch) {
+      PAUSE.on = on;
+    } else {
+      PAUSE.on = false;
+    }
     PAUSE.menu = on;
     this.hud.paused = on;
     if (on) {
@@ -765,6 +903,7 @@ export class WormShow {
     PAUSE.menu = false;
     this.hud.paused = false;
     this.botOn = false;
+    this.onlineMatch = null;
     this.endT = -1;
     this.gallery.hide();
     this.result.hide();
@@ -834,6 +973,7 @@ export class WormShow {
     PAUSE.on = false;
     PAUSE.menu = false;
     this.hud.paused = false;
+    this.onlineMatch = null;
     this.endT = -1;
     this.result.hide();
     this.hud.toggleCrate(false);
@@ -894,6 +1034,7 @@ export class WormShow {
   startCampaignStage(stageId: number): StageSpec {
     PAUSE.on = false;
     PAUSE.menu = false;
+    this.onlineMatch = null;
     const st = getStageSpec(stageId);
     this.save.selectedStage = st.id;
     writeSave(this.save);
@@ -919,6 +1060,7 @@ export class WormShow {
   startChaosBrawl(mutators?: MutatorId[]): MutatorId[] {
     PAUSE.on = false;
     PAUSE.menu = false;
+    this.onlineMatch = null;
     const picked: MutatorId[] =
       mutators && mutators.length > 0
         ? mutators
@@ -1057,11 +1199,12 @@ export class WormShow {
   start(seed: number, mode?: Mode): void {
     PAUSE.on = false;
     PAUSE.menu = false;
+    this.onlineMatch = null;
     this.seed = Math.max(1, Math.floor(seed));
     if (mode) {
       if (mode === 'bot') {
         this.botOn = true;
-      } else {
+      } else if (mode === 'ai' || mode === 'hotseat') {
         this.botOn = false;
         this.humanMode = mode;
       }
@@ -1089,6 +1232,174 @@ export class WormShow {
     const subTag = `${biomeTitle} · ${TEAM_NAMES[0]} vs ${TEAM_NAMES[1]}`;
     this.say(TITLE, subTag, 2.6, '#fff5dc');
     refreshWormTune();
+  }
+
+  /** 启动或断线重连恢复一场服务器权威联机对战 */
+  private startOnlineMatch(
+    match: MatchStartPayload,
+    carveLog: CarveEntry[],
+    snap: SimSnapshot,
+    isSync: boolean,
+  ): void {
+    PAUSE.on = false;
+    PAUSE.menu = false;
+    this.hud.paused = false;
+    this.botOn = false;
+    this.onlineMatch = {
+      info: match,
+      peerOnline: true,
+      aiTakeover: false,
+      rematchVotes: [false, false],
+      lastIntentSendMs: 0,
+      lastAimTouchMs: 0,
+      lastContinuousSent: {
+        moveX: 0,
+        aimY: 0,
+        charging: false,
+        chargeLevel: 0,
+      },
+    };
+    this.activeBrawlMutators = [...match.mutators];
+    this.appScreen = 'play';
+    this.plaza.root.visible = false;
+    this.gallery.hide();
+    this.lobby.setMode('hidden');
+
+    this.rebuildWorldForSim(match.seed, 'online', {
+      biome: match.biome,
+      moveStyle: 'walk',
+      playRule: match.playRule === 'wego' ? 'wego' : 'classic',
+      mutators: match.mutators.length > 0 ? match.mutators : undefined,
+      squad: match.squad0,
+      squad1: match.squad1,
+      turnSecOverride: match.turnSec,
+    });
+
+    if (carveLog.length > 0) {
+      for (const c of carveLog) {
+        this.sim.terrain.carve(c.x, c.y, c.r);
+      }
+      this.arenaView.rebuildTerrain(this.sim.terrain);
+      this.lastTerrainVer = this.sim.terrain.version;
+    }
+
+    this.sim.applySnapshot(snap, {
+      localTeam: match.myTeam,
+      smoothAlpha: 1,
+    });
+    this.syncActors(0);
+    this.syncProjectiles(0);
+
+    const dual = this.computeDualFrameTarget();
+    this.camX = dual.x;
+    this.camY = dual.y;
+    this.camZ = dual.z;
+    this.applyCameraImmediate();
+    this.syncCameraMatrixNow();
+    this.arenaView.sync(this.sim, clock.time, this.camX, this.camY);
+    this.windMotes.sync(this.sim.wind, this.sim.terrain.biome, this.camX, this.camY, 0, clock.time);
+    this.aimGuide.sync(this.sim, clock.time, undefined, this.isHumanTurn());
+
+    this.setWorldArenaVisible(true);
+    this.aimGuide.root.visible = true;
+    this.sfx.setBgm('battle');
+    this.sfx.equip(1.36);
+
+    const myInfo = match.players[match.myTeam];
+    const oppInfo = match.players[match.myTeam === 0 ? 1 : 0];
+    const biomeTitle = BIOME_NAME[this.sim.terrain.biome] ?? '';
+    const subTag = `${biomeTitle} · ${match.fair ? '公平竞技 Lv.5' : '自由养成'} · ${match.myTeam === 0 ? '我方先手' : '对手先手'}`;
+    this.say(
+      isSync ? '断线重连 · 重返战场!' : `${myInfo.nick} VS ${oppInfo.nick}`,
+      subTag,
+      2.8,
+      '#7ef59a',
+    );
+  }
+
+  /** 接收服务端 20Hz 状态快照与地形爆炸事件 */
+  private onOnlineStateTick(snap: SimSnapshot, events: WormEv[]): void {
+    if (!this.onlineMatch || !this.sim || this.appScreen !== 'play') return;
+    if (this.endT >= 0 && snap.phase !== 'over') return;
+
+    // 先在本地精确开凿本帧所有爆炸弹坑并还原碎石粒子，保证双端 0 浮点漂移
+    for (const ev of events) {
+      if (ev.type === 'boom') {
+        const cut = this.sim.terrain.carve(ev.x, ev.y, ev.radius);
+        ev.chips = cut.chips;
+      }
+    }
+
+    const nowMs = performance.now();
+    const preserveAim = nowMs - this.onlineMatch.lastAimTouchMs < 420 || !!this.pendingDirectAim;
+    const preserveCharge = this.oscChargeActive || this.inp.fireDown;
+    this.sim.applySnapshot(snap, {
+      localTeam: this.onlineMatch.info.myTeam,
+      preserveLocalAim: preserveAim,
+      preserveLocalCharge: preserveCharge,
+      smoothAlpha: 0.68,
+    });
+
+    if (events.length > 0) {
+      this.handleEvents(events);
+    }
+  }
+
+  /** 将本地操控意图以 20Hz 节流 + 瞬时边沿触发立即发送至权威服务器 */
+  private sendOnlineIntentIfNeeded(intent: TurnIntent | null): void {
+    const om = this.onlineMatch;
+    if (!om || !intent) return;
+
+    const hasEdge =
+      !!intent.jump ||
+      !!intent.backflip ||
+      !!intent.fireRelease ||
+      !!intent.cancelCharge ||
+      !!intent.selectWeapon ||
+      !!intent.cycleOption ||
+      !!intent.toggleJet ||
+      !!intent.toggleLeap ||
+      !!intent.endTurn ||
+      intent.aimDirect !== undefined ||
+      intent.targetX !== undefined ||
+      intent.tapMoveX !== undefined ||
+      intent.pickCardIdx !== undefined ||
+      intent.slingAim !== undefined;
+
+    const mx = Math.round((intent.moveX ?? 0) * 100) / 100;
+    const ay = Math.round((intent.aimY ?? 0) * 100) / 100;
+    const chg = !!intent.charging;
+    const chgLv = Math.round((intent.chargeLevel ?? 0) * 100) / 100;
+    const prev = om.lastContinuousSent;
+    const contActive = Math.abs(mx) > 0.01 || Math.abs(ay) > 0.01 || chg;
+    const contChanged =
+      Math.abs(mx - prev.moveX) > 0.02 ||
+      Math.abs(ay - prev.aimY) > 0.02 ||
+      chg !== prev.charging ||
+      (chg && Math.abs(chgLv - prev.chargeLevel) > 0.03);
+
+    const now = performance.now();
+    if (!hasEdge) {
+      if (!contActive && !contChanged) return;
+      if (!contChanged && now - om.lastIntentSendMs < 48) return;
+      // 连续移动中节流至 ~20Hz，但松开摇杆归零瞬间立即发包停步！
+      const justStopped =
+        !contActive && (Math.abs(prev.moveX) > 0.01 || Math.abs(prev.aimY) > 0.01 || prev.charging);
+      if (!justStopped && now - om.lastIntentSendMs < 45) return;
+    }
+
+    om.lastIntentSendMs = now;
+    om.lastContinuousSent = {
+      moveX: mx,
+      aimY: ay,
+      charging: chg,
+      chargeLevel: chgLv,
+    };
+    this.net.sendTurnIntent(intent);
+  }
+
+  private myTeam(): 0 | 1 {
+    return this.onlineMatch ? this.onlineMatch.info.myTeam : 0;
   }
 
   private rebuildWorldForSim(seed: number, effectiveMode: Mode, simOpts: SimOpts): void {
@@ -1181,7 +1492,7 @@ export class WormShow {
     this.syncCameraMatrixNow();
     this.arenaView.sync(this.sim, clock.time, this.camX, this.camY);
     this.windMotes.sync(this.sim.wind, this.sim.terrain.biome, this.camX, this.camY, 0, clock.time);
-    this.aimGuide.sync(this.sim, clock.time);
+    this.aimGuide.sync(this.sim, clock.time, undefined, this.isHumanTurn());
     this.prewarmAllShaders();
   }
 
@@ -1312,6 +1623,7 @@ export class WormShow {
   }
 
   private setBot(on: boolean): void {
+    if (this.onlineMatch) return;
     this.botOn = on;
     this.sim.mode = on ? 'bot' : this.humanMode;
     if (on) {
@@ -1323,6 +1635,7 @@ export class WormShow {
   }
 
   private setHotseat(on: boolean): void {
+    if (this.onlineMatch) return;
     this.humanMode = on ? 'hotseat' : 'ai';
     this.botOn = false;
     this.sim.mode = this.humanMode;
@@ -1344,7 +1657,7 @@ export class WormShow {
   }
 
   setSpecies(sp: SpeciesId, silent = false): void {
-    if (!SPECIES_IDS.includes(sp)) return;
+    if (this.onlineMatch || !SPECIES_IDS.includes(sp)) return;
     this.labSpecies = sp;
     if (this.sim) {
       this.sim.setSpecies(sp);
@@ -1364,7 +1677,7 @@ export class WormShow {
   }
 
   setMoveStyle(ms: MoveStyle, silent = false): void {
-    if (!MOVE_STYLES.includes(ms)) return;
+    if (this.onlineMatch || !MOVE_STYLES.includes(ms)) return;
     this.labMove = ms;
     if (this.sim) {
       this.sim.setMoveStyle(ms);
@@ -1386,7 +1699,7 @@ export class WormShow {
   }
 
   setPlayRule(pr: PlayRule, silent = false): void {
-    if (!PLAY_RULES.includes(pr)) return;
+    if (this.onlineMatch || !PLAY_RULES.includes(pr)) return;
     this.labRule = pr;
     if (this.sim) {
       this.sim.setPlayRule(pr);
@@ -1408,6 +1721,9 @@ export class WormShow {
 
   private isHumanTurn(): boolean {
     if (!this.sim || this.sim.phase === 'over') return false;
+    if (this.onlineMatch) {
+      return this.sim.activeTeam === this.onlineMatch.info.myTeam;
+    }
     if (this.sim.mode === 'bot') return false;
     if (this.sim.mode === 'ai' && this.sim.activeTeam === 1) return false;
     return true;
@@ -1500,7 +1816,13 @@ export class WormShow {
         const act = this.result.hitAction(x, y);
         if (act === 'lobby') {
           this.sfx.uiTap(1.05, 0.5);
-          this.openLobby(false, this.sim?.winner === 0 ? 'home' : 'brawlers');
+          if (this.onlineMatch) {
+            this.net.leaveRoom();
+            this.onlineMatch = null;
+            this.openLobby(false, 'online');
+          } else {
+            this.openLobby(false, this.sim?.winner === 0 ? 'home' : 'brawlers');
+          }
         } else if (act === 'primary') {
           this.sfx.uiTap(1.22, 0.55);
           this.triggerResultPrimaryAction();
@@ -1978,6 +2300,15 @@ export class WormShow {
   }
 
   private triggerResultPrimaryAction(): void {
+    if (this.onlineMatch) {
+      const myTeam = this.onlineMatch.info.myTeam;
+      this.onlineMatch.rematchVotes[myTeam] = true;
+      if (this.lastReward) {
+        this.lastReward.rematchVoted = true;
+      }
+      this.net.voteRematch();
+      return;
+    }
     const sim = this.sim;
     if (sim?.stage) {
       if (sim.winner === 0 && sim.stage.id < CAMPAIGN_STAGES.length) {
@@ -1994,7 +2325,9 @@ export class WormShow {
 
   /** 对局真正完赛后统一入账悬赏进度、落水赏金、复刷衰减赏金与奖杯（彻底封堵中途退出与乱斗无限刷币漏洞！） */
   private settleMatchRewards(sim: Sim): ResultRewardView {
-    const won = sim.winner === 0;
+    const myTeam = this.myTeam();
+    const isOnline = !!this.onlineMatch;
+    const won = sim.winner === myTeam;
     // 仅在获胜或至少对敌方造成实质伤害后才累计悬赏进度，杜绝「开 4 炮空枪送死」刷战令！
     if (won || this.matchDamageDealt >= 35) {
       this.save.questProg.fire_shots = (this.save.questProg.fire_shots ?? 0) + this.matchShotsFired;
@@ -2013,11 +2346,15 @@ export class WormShow {
     const brawlWins = this.save.brawlWinsCount ?? 0;
     const brawlFull = brawlWins < 3;
     const tokensAdded = won
-      ? this.save.eventMode === 'brawl'
+      ? isOnline
         ? brawlFull
-          ? 45
-          : 18
-        : 35
+          ? 50
+          : 22
+        : this.save.eventMode === 'brawl'
+          ? brawlFull
+            ? 45
+            : 18
+          : 35
       : this.matchDamageDealt >= 35
         ? 8
         : 0;
@@ -2072,20 +2409,39 @@ export class WormShow {
       };
     }
 
-    // 乱斗模式同样执行前 3 胜全额（85币/30杯）、后续复刷 35% 收益递减，杜绝无限刷币
-    const bonus = won ? (brawlFull ? 85 : 30) : 0;
-    const trophiesAdded = won ? (brawlFull ? 30 : 10) : 0;
+    // 联机对战与乱斗模式执行前 3 胜全额（联机 95币/32杯，乱斗 85币/30杯）、后续复刷 35% 收益递减
+    const bonus = won ? (brawlFull ? (isOnline ? 95 : 85) : 32) : 0;
+    const trophiesAdded = won ? (brawlFull ? (isOnline ? 32 : 30) : 12) : 0;
     if (won) this.save.brawlWinsCount = brawlWins + 1;
     this.save.coins += bonus;
     this.save.trophies += trophiesAdded;
     writeSave(this.save);
+    if (isOnline) {
+      this.net.syncProfile();
+    }
     return {
-      stars: sim.winner === 0 ? 3 : 0,
+      stars: won ? 3 : 0,
       coinsAdded: bonus + matchLoot,
       trophiesAdded,
       tokensAdded,
       firstClear: false,
       hasNextStage: false,
+      myTeam,
+      isOnline,
+      rematchVoted: this.onlineMatch ? this.onlineMatch.rematchVotes[myTeam] : false,
+    };
+  }
+
+  private buildHudOnlineInfo() {
+    if (!this.onlineMatch) return undefined;
+    const myTeam = this.onlineMatch.info.myTeam;
+    const opp = this.onlineMatch.info.players[myTeam === 0 ? 1 : 0];
+    return {
+      pingMs: this.net.pingMs,
+      roomCode: this.onlineMatch.info.roomCode,
+      oppName: opp.nick,
+      peerOnline: this.onlineMatch.peerOnline,
+      aiTakeover: this.onlineMatch.aiTakeover,
     };
   }
 
@@ -2097,7 +2453,7 @@ export class WormShow {
     syncSim();
     this.inp.poll(this.hud.stickSize * 0.5, !!(sim.activeWorm && sim.activeWorm.alive && sim.activeWorm.jetpack));
 
-    if (this.inp.galleryPressed && !this.hud.paused) {
+    if (this.inp.galleryPressed && !this.hud.paused && !this.onlineMatch) {
       if (this.appScreen === 'gallery') {
         this.openLobby();
       } else {
@@ -2166,17 +2522,30 @@ export class WormShow {
       return;
     }
 
-    // 暂停状态：冻结物理模拟，保持 HUD 与暂停弹窗实时渲染响应
+    // 暂停状态：单机冻结物理模拟，联机则保持后台世界外推平滑同步
     if (this.hud.paused) {
       if (this.inp.escapePressed) {
         this.setPaused(false);
         return;
+      }
+      if (this.onlineMatch) {
+        sim.stepClientSmoothing(dt);
+        if (sim.terrain.version !== this.lastTerrainVer) {
+          this.lastTerrainVer = sim.terrain.version;
+          this.arenaView.rebuildTerrain(sim.terrain);
+        }
+        this.syncActors(dt);
+        this.syncProjectiles(dt);
+        this.arenaView.sync(sim, clock.time, this.camX, this.camY);
       }
       this.hud.on = true;
       this.hud.draw(sim, rdt, clock.rtime, {
         stickX: 0,
         stickY: 0,
         fireDown: false,
+        isHumanTurn: this.isHumanTurn(),
+        myTeam: this.myTeam(),
+        onlineInfo: this.buildHudOnlineInfo(),
       });
       return;
     }
@@ -2202,13 +2571,15 @@ export class WormShow {
       if (this.inp.overviewTogglePressed) {
         this.setOverview(!this.overviewOn);
       }
-      if (this.inp.modeTogglePressed && !sim.stage) {
-        this.setHotseat(this.humanMode !== 'hotseat');
-      }
-      if (!sim.stage && sim.mutators.size === 0) {
-        if (this.inp.cycleSpeciesPressed) this.cycleSpecies();
-        if (this.inp.cycleMovePressed) this.cycleMoveStyle();
-        if (this.inp.cycleRulePressed) this.cyclePlayRule();
+      if (!this.onlineMatch) {
+        if (this.inp.modeTogglePressed && !sim.stage) {
+          this.setHotseat(this.humanMode !== 'hotseat');
+        }
+        if (!sim.stage && sim.mutators.size === 0) {
+          if (this.inp.cycleSpeciesPressed) this.cycleSpecies();
+          if (this.inp.cycleMovePressed) this.cycleMoveStyle();
+          if (this.inp.cycleRulePressed) this.cyclePlayRule();
+        }
       }
       if (this.inp.hasActiveControl()) {
         this.panActive = false;
@@ -2219,24 +2590,41 @@ export class WormShow {
       return;
     }
 
-    const subSteps = dt > 1 / 32 ? 2 : 1;
-    const subDt = dt / subSteps;
-    const firstIntent = this.buildPlayerIntent(dt);
-    for (let i = 0; i < subSteps; i++) {
-      const evs = sim.step(subDt, firstIntent);
-      this.handleEvents(evs);
-      if (firstIntent) {
-        firstIntent.jump = false;
-        firstIntent.backflip = false;
-        firstIntent.fireRelease = false;
-        firstIntent.cancelCharge = false;
-        firstIntent.cycleOption = false;
-        firstIntent.toggleJet = false;
-        firstIntent.toggleLeap = false;
-        firstIntent.endTurn = false;
-        firstIntent.tapMoveX = undefined;
-        firstIntent.pickCardIdx = undefined;
-        firstIntent.selectWeapon = undefined;
+    if (this.onlineMatch) {
+      const onlineIntent = this.buildPlayerIntent(dt);
+      if (onlineIntent && this.isHumanTurn() && sim.phase === 'turn') {
+        if (onlineIntent.selectWeapon && sim.canUse(sim.activeTeam, onlineIntent.selectWeapon)) {
+          sim.weapon = onlineIntent.selectWeapon;
+        }
+        if (onlineIntent.charging !== undefined) {
+          sim.charging = onlineIntent.charging;
+          if (onlineIntent.chargeLevel !== undefined) {
+            sim.charge = onlineIntent.chargeLevel;
+          }
+        }
+      }
+      this.sendOnlineIntentIfNeeded(onlineIntent);
+      sim.stepClientSmoothing(dt);
+    } else {
+      const subSteps = dt > 1 / 32 ? 2 : 1;
+      const subDt = dt / subSteps;
+      const firstIntent = this.buildPlayerIntent(dt);
+      for (let i = 0; i < subSteps; i++) {
+        const evs = sim.step(subDt, firstIntent);
+        this.handleEvents(evs);
+        if (firstIntent) {
+          firstIntent.jump = false;
+          firstIntent.backflip = false;
+          firstIntent.fireRelease = false;
+          firstIntent.cancelCharge = false;
+          firstIntent.cycleOption = false;
+          firstIntent.toggleJet = false;
+          firstIntent.toggleLeap = false;
+          firstIntent.endTurn = false;
+          firstIntent.tapMoveX = undefined;
+          firstIntent.pickCardIdx = undefined;
+          firstIntent.selectWeapon = undefined;
+        }
       }
     }
 
@@ -2267,7 +2655,7 @@ export class WormShow {
     this.sfx.setListener(this.camX, this.camY, this.overviewOn);
     this.arenaView.sync(sim, clock.time, this.camX, this.camY);
     this.windMotes.sync(sim.wind, sim.terrain.biome, this.camX, this.camY, rdt, clock.time);
-    this.aimGuide.sync(sim, clock.time, this.buildSlingVisual());
+    this.aimGuide.sync(sim, clock.time, this.buildSlingVisual(), this.isHumanTurn());
 
     GRADE.flash = Math.max(0, GRADE.flash - rdt * 2.4);
 
@@ -2278,7 +2666,11 @@ export class WormShow {
       this.hud.hideAllText();
       this.lastReward = this.settleMatchRewards(sim);
       const isDraw = sim.winner === 2 || sim.winner < 0;
-      const won = sim.mode === 'ai' ? sim.winner === 0 : !isDraw;
+      const won = this.onlineMatch
+        ? sim.winner === this.myTeam()
+        : sim.mode === 'ai'
+          ? sim.winner === 0
+          : !isDraw;
       this.sfx.finish(won, isDraw);
     }
 
@@ -2296,6 +2688,8 @@ export class WormShow {
         stickY: this.inp.stickY,
         fireDown: this.inp.fireDown || sim.charging,
         isHumanTurn: humanTurnNow,
+        myTeam: this.myTeam(),
+        onlineInfo: this.buildHudOnlineInfo(),
         chargeActive: this.oscChargeActive || (sim.charging && humanTurnNow),
         chargePct: Math.round(curCharge * 100),
         chargeCancel: !!this.inp.stick.fireCancel,
@@ -2600,7 +2994,7 @@ export class WormShow {
 
         case 'fire': {
           const shooter = sim.worms[e.wormId];
-          if (shooter?.team === 0 && e.weapon !== 'jetpack') {
+          if (shooter?.team === this.myTeam() && e.weapon !== 'jetpack') {
             this.matchShotsFired++;
             if (this.hud.showTutorial) {
               this.hud.showTutorial = false;
@@ -2675,7 +3069,7 @@ export class WormShow {
 
         case 'hurt': {
           const victim = sim.worms[e.wormId];
-          if (victim?.team === 1) {
+          if (victim && victim.team !== this.myTeam()) {
             this.matchDamageDealt += Math.max(1, Math.round(e.dmg));
           }
           const big = e.dmg >= 45;
@@ -2775,7 +3169,8 @@ export class WormShow {
 
         case 'die': {
           const w = sim.worms.find(item => item.id === e.wormId);
-          if (e.drowned && w?.team === 1) {
+          const myTeam = this.myTeam();
+          if (e.drowned && w && w.team !== myTeam) {
             this.matchGeeseDrowned++;
           }
           // 决胜绝杀瞬间：触发电影级子弹时间慢动作特写！
@@ -2790,11 +3185,11 @@ export class WormShow {
           const p = V3(e.x, Math.max(sim.waterY + 0.2, e.y + 0.35), 0.4);
           if (!e.drowned) {
             fxSmoke(p, 0xd8d0c5, 6, { s: 0.35, r: 0.35, up: 1.1, life: 1.1, alpha: 0.42 });
-            fxSparks(p, w?.team === 0 ? 0xff7058 : 0x64bfff, 12, 4.5, { life: 0.45, hot: true });
+            fxSparks(p, w?.team === myTeam ? 0xff7058 : 0x64bfff, 12, 4.5, { life: 0.45, hot: true });
           }
           if (w) {
             const tag = popPix(e.drowned ? `${w.name} 落海` : `${w.name} 退场`, p.clone().add(V3(0, 0.75, 0.15)), {
-              color: w.team === 0 ? '#ff9684' : '#8fd4ff',
+              color: w.team === myTeam ? '#ff9684' : '#8fd4ff',
               outline: '#160d09',
               h: 0.44,
               life: 1.35,
@@ -2914,15 +3309,25 @@ export class WormShow {
           this.inp.resetStick();
           this.inp.latchFire();
           const w = sim.worms.find(item => item.id === e.wormId);
-          const tName = TEAM_NAMES[e.team];
+          const myTeam = this.myTeam();
           const wName = w ? w.name : '';
-          const col = e.team === 0 ? '#75ff8e' : '#ff8a80';
-          const sub =
-            sim.mode === 'hotseat'
-              ? `第 ${e.round} 轮 · 请 ${tName} 接手操控`
-              : `第 ${e.round} 轮`;
-          this.say(`${tName} · ${wName}`, sub, 1.55, col, true);
-          this.sfx.turn(e.team);
+          if (this.onlineMatch) {
+            const pInfo = this.onlineMatch.info.players[e.team];
+            const isMe = e.team === myTeam;
+            const col = isMe ? '#75ff8e' : '#ff8a80';
+            const sub = isMe ? `第 ${e.round} 轮 · 轮到你开火!` : `第 ${e.round} 轮 · 对手回合`;
+            this.say(`${pInfo.nick} · ${wName}`, sub, 1.65, col, true);
+            this.sfx.turn(isMe ? 0 : 1);
+          } else {
+            const tName = TEAM_NAMES[e.team];
+            const col = e.team === 0 ? '#75ff8e' : '#ff8a80';
+            const sub =
+              sim.mode === 'hotseat'
+                ? `第 ${e.round} 轮 · 请 ${tName} 接手操控`
+                : `第 ${e.round} 轮`;
+            this.say(`${tName} · ${wName}`, sub, 1.55, col, true);
+            this.sfx.turn(e.team);
+          }
           break;
         }
 
@@ -3033,6 +3438,68 @@ export class WormShow {
       screen: () => this.appScreen,
       uiCanvasCount: () => getBrawlCanvasCreatedCount(),
       save: () => ({ ...this.save }),
+      onlineState: () => ({
+        conn: this.net.state,
+        playerId: this.net.playerId,
+        onlineCount: this.net.onlineCount,
+        pingMs: this.net.pingMs,
+        queueStatus: this.net.queueStatus,
+        queueElapsedSec: this.net.queueElapsedSec,
+        keypadCode: this.onlineView.codeInput,
+        room: this.net.room,
+        match: this.onlineMatch
+          ? {
+              isQuickMatch: this.onlineMatch.info.isQuickMatch,
+              roomCode: this.onlineMatch.info.roomCode,
+              myTeam: this.onlineMatch.info.myTeam,
+              players: this.onlineMatch.info.players,
+              peerOnline: this.onlineMatch.peerOnline,
+              aiTakeover: this.onlineMatch.aiTakeover,
+              rematchVotes: this.onlineMatch.rematchVotes,
+            }
+          : null,
+        lastError: this.net.lastError,
+      }),
+      connectWs: (wsUrl?: string) => {
+        this.net.ensureConnected(wsUrl);
+        return this.net.state;
+      },
+      setKeypadCode: (code: string) => {
+        this.onlineView.codeInput = String(code ?? '').replace(/\D/g, '').slice(0, 4);
+        return this.onlineView.codeInput;
+      },
+      createRoom: () => {
+        this.openLobby(false, 'online');
+        this.net.createRoom();
+        return true;
+      },
+      joinRoom: (code: string) => {
+        this.openLobby(false, 'online');
+        this.onlineView.codeInput = String(code ?? '').replace(/\D/g, '').slice(0, 4);
+        this.net.joinRoom(code);
+        return true;
+      },
+      joinQueue: () => {
+        this.openLobby(false, 'online');
+        this.net.joinQuickQueue();
+        return true;
+      },
+      leaveQueue: () => {
+        this.net.leaveQuickQueue();
+        return true;
+      },
+      roomAddBot: () => {
+        this.net.updateRoom({ addBot: true });
+        return true;
+      },
+      roomReady: (ready = true) => {
+        this.net.updateRoom({ ready });
+        return true;
+      },
+      roomStart: () => {
+        this.net.startRoomMatch();
+        return true;
+      },
       pause: (on?: boolean) => {
         this.setPaused(on ?? !this.hud.paused);
         return this.hud.paused;

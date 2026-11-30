@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-wx
+dist-server
+out
+.git
+.vite
+*.log
+docs/ui_concepts

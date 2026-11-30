@@ -10,6 +10,7 @@ import {
   WEAPON_IDS,
   WEAPONS,
   WIND_ACCEL,
+  type BiomeId,
   type BirdKind,
   type MoveStyle,
   type MutatorId,
@@ -17,12 +18,13 @@ import {
   type SpeciesId,
   type WeaponId,
 } from './data';
+import type { SimSnapshot } from '../net/protocol';
 import { CALLOUTS, DUCK_NAMES, GOOSE_NAMES, MUTATOR_TEXT, SPECIES_ROSTER } from './names';
 import { Rng } from './rng';
 import { Terrain } from './terrain';
 
 export type Phase = 'turn' | 'retreat' | 'settle' | 'over';
-export type Mode = 'ai' | 'hotseat' | 'bot';
+export type Mode = 'ai' | 'hotseat' | 'bot' | 'online';
 
 export interface SimOpts {
   species?: SpeciesId;
@@ -30,9 +32,12 @@ export interface SimOpts {
   playRule?: PlayRule;
   mutators?: MutatorId[];
   stage?: StageSpec;
+  biome?: BiomeId;
   atkMul?: number;
   playerMaxHp?: number;
   squad?: SquadDeployUnit[];
+  squad1?: SquadDeployUnit[];
+  turnSecOverride?: number;
 }
 
 export interface Worm {
@@ -291,6 +296,8 @@ export class Sim {
   atkMul: number;
   playerMaxHp: number;
   squad: SquadDeployUnit[] | null;
+  squad1: SquadDeployUnit[] | null;
+  turnSecOverride: number | null;
   coinsEarnedInMatch: number;
   /** 点地走位剩余可用移动距离（正式玩法为无限制 999） */
   moveBudgetLeft: number;
@@ -337,12 +344,17 @@ export class Sim {
     this.mutators = new Set<MutatorId>(mutList);
     this.aiSkill = this.stage ? this.stage.aiSkill : SIM_CFG.aiSkill;
     this.squad = opts?.squad && opts.squad.length > 0 ? opts.squad : null;
+    this.squad1 = opts?.squad1 && opts.squad1.length > 0 ? opts.squad1 : null;
+    this.turnSecOverride =
+      typeof opts?.turnSecOverride === 'number' && opts.turnSecOverride >= 8
+        ? opts.turnSecOverride
+        : null;
     this.atkMul = this.squad ? 1 : (opts?.atkMul ?? 1);
     this.playerMaxHp = opts?.playerMaxHp ?? 100;
     this.coinsEarnedInMatch = 0;
 
     this.rng = new Rng(this.seed ^ 0x27d4eb2d);
-    this.terrain = new Terrain(this.seed, this.stage?.biome);
+    this.terrain = new Terrain(this.seed, this.stage?.biome ?? opts?.biome);
     this.ai = new WormAi();
 
     this.worms = [];
@@ -476,10 +488,294 @@ export class Sim {
   }
 
   private turnDuration(): number {
-    if (this.isWegoMode()) return Math.min(16, SIM_CFG.turnSec);
-    if (this.isRoastMode()) return Math.min(22, SIM_CFG.turnSec);
-    if (this.playRule === 'cards') return Math.min(24, SIM_CFG.turnSec);
-    return SIM_CFG.turnSec;
+    const base = this.turnSecOverride ?? SIM_CFG.turnSec;
+    if (this.isWegoMode()) return Math.min(18, base);
+    if (this.turnSecOverride !== null) return base;
+    if (this.isRoastMode()) return Math.min(22, base);
+    if (this.playRule === 'cards') return Math.min(24, base);
+    return base;
+  }
+
+  /** 供权威服务端为拟真补位机器人或掉线托管计算单步 AI 指令 */
+  computeAiIntent(dt: number): TurnIntent {
+    return this.ai.think(this, dt);
+  }
+
+  /** 联机主动投降或超时判负 */
+  surrender(team: 0 | 1): WormEv[] {
+    if (this.phase === 'over') return [];
+    this.phase = 'over';
+    this.winner = team === 0 ? 1 : 0;
+    this.charging = false;
+    this.charge = 0;
+    return [];
+  }
+
+  /** 导出轻量级权威快照（当指定 viewerTeam 且非当前行动方时，自动隐藏实时 charge 蓄力刻度防窥屏） */
+  exportSnapshot(viewerTeam?: 0 | 1): SimSnapshot {
+    const hideCharge =
+      viewerTeam !== undefined &&
+      viewerTeam !== this.activeTeam &&
+      this.charging;
+    return {
+      phase: this.phase,
+      activeId: this.activeId,
+      activeTeam: this.activeTeam,
+      weapon: this.weapon,
+      grenadeFuse: this.grenadeFuse,
+      strikeDir: this.strikeDir,
+      targetX: +this.targetX.toFixed(3),
+      charge: hideCharge ? 0 : +this.charge.toFixed(3),
+      charging: this.charging,
+      shotsLeft: this.shotsLeft,
+      turnTimer: +this.turnTimer.toFixed(2),
+      round: this.round,
+      totalTurns: this.totalTurns,
+      wind: +this.wind.toFixed(4),
+      waterY: +this.waterY.toFixed(3),
+      waterTargetY: +this.waterTargetY.toFixed(3),
+      winner: this.winner,
+      matchTime: +this.matchTime.toFixed(2),
+      rouletteWeapon: this.rouletteWeapon,
+      wegoArmed: this.wegoQueued !== null,
+      ammo: [{ ...this.ammo[0] }, { ...this.ammo[1] }],
+      worms: this.worms.map((w) => ({
+        id: w.id,
+        team: w.team,
+        slot: w.slot,
+        hat: w.hat,
+        bird: w.bird,
+        name: w.name,
+        x: +w.x.toFixed(3),
+        y: +w.y.toFixed(3),
+        vx: +w.vx.toFixed(3),
+        vy: +w.vy.toFixed(3),
+        facing: w.facing,
+        aim: +w.aim.toFixed(4),
+        hp: w.hp,
+        maxHp: w.maxHp,
+        alive: w.alive,
+        drowned: w.drowned,
+        grounded: w.grounded,
+        sliding: w.sliding,
+        jetpack: w.jetpack,
+        fuel: +w.fuel.toFixed(1),
+        hurtT: +w.hurtT.toFixed(2),
+        kills: w.kills,
+        damageDealt: +w.damageDealt.toFixed(1),
+        smashPct: +w.smashPct.toFixed(1),
+        bodyScale: w.bodyScale,
+        isBoss: w.isBoss,
+        heroId: w.heroId,
+      })),
+      projs: this.projs.map((p) => ({
+        id: p.id,
+        kind: p.kind,
+        x: +p.x.toFixed(3),
+        y: +p.y.toFixed(3),
+        vx: +p.vx.toFixed(3),
+        vy: +p.vy.toFixed(3),
+        fuse: +p.fuse.toFixed(3),
+        maxFuse: +p.maxFuse.toFixed(2),
+        spin: +p.spin.toFixed(3),
+        ownerId: p.ownerId,
+        team: p.team,
+      })),
+      barrels: this.barrels.map((b) => ({
+        id: b.id,
+        x: +b.x.toFixed(3),
+        y: +b.y.toFixed(3),
+        hp: b.hp,
+        alive: b.alive,
+      })),
+      mines: this.mines.map((m) => ({
+        id: m.id,
+        x: +m.x.toFixed(3),
+        y: +m.y.toFixed(3),
+        vx: +m.vx.toFixed(3),
+        vy: +m.vy.toFixed(3),
+        triggered: m.triggered,
+        fuse: +m.fuse.toFixed(2),
+        dud: m.dud,
+        alive: m.alive,
+      })),
+      crates: this.crates.map((c) => ({
+        id: c.id,
+        kind: c.kind,
+        weapon: c.weapon,
+        x: +c.x.toFixed(3),
+        y: +c.y.toFixed(3),
+        vy: +c.vy.toFixed(3),
+        chute: c.chute,
+        alive: c.alive,
+      })),
+      graves: this.graves.map((g) => ({
+        x: +g.x.toFixed(3),
+        y: +g.y.toFixed(3),
+        team: g.team,
+        hat: g.hat,
+      })),
+    };
+  }
+
+  /** 客户端接收权威快照平滑对齐（保护本地正在拖动的锁角滑杆与往返蓄力手感） */
+  applySnapshot(
+    snap: SimSnapshot,
+    opts?: {
+      localTeam?: 0 | 1;
+      preserveLocalAim?: boolean;
+      preserveLocalCharge?: boolean;
+      smoothAlpha?: number;
+    },
+  ): void {
+    const turnChanged =
+      this.activeId !== snap.activeId ||
+      this.activeTeam !== snap.activeTeam ||
+      this.round !== snap.round;
+    const isMyTurn =
+      opts?.localTeam !== undefined &&
+      snap.activeTeam === opts.localTeam &&
+      snap.phase === 'turn' &&
+      !turnChanged;
+
+    this.phase = snap.phase;
+    this.activeId = snap.activeId;
+    this.activeTeam = snap.activeTeam;
+    if (!isMyTurn || !opts?.preserveLocalAim) {
+      this.weapon = snap.weapon;
+      this.targetX = snap.targetX;
+    }
+    this.grenadeFuse = snap.grenadeFuse;
+    this.strikeDir = snap.strikeDir;
+    if (!isMyTurn || !opts?.preserveLocalCharge) {
+      this.charging = snap.charging;
+      this.charge = snap.charge;
+    }
+    this.shotsLeft = snap.shotsLeft;
+    this.turnTimer = snap.turnTimer;
+    this.round = snap.round;
+    this.totalTurns = snap.totalTurns;
+    this.wind = snap.wind;
+    this.waterY = snap.waterY;
+    this.waterTargetY = snap.waterTargetY;
+    this.winner = snap.winner;
+    this.matchTime = snap.matchTime;
+    this.rouletteWeapon = snap.rouletteWeapon;
+    this.ammo = [{ ...snap.ammo[0] }, { ...snap.ammo[1] }];
+
+    const alpha = clamp(opts?.smoothAlpha ?? 1, 0.1, 1);
+    const byWormId = new Map<number, Worm>();
+    for (const w of this.worms) byWormId.set(w.id, w);
+
+    for (const sw of snap.worms) {
+      const w = byWormId.get(sw.id);
+      if (!w) {
+        this.worms.push({
+          ...sw,
+          moveGoalX: null,
+          leapFlight: false,
+          eggDistAcc: 0,
+        });
+        continue;
+      }
+      const dist = Math.hypot(sw.x - w.x, sw.y - w.y);
+      if (alpha < 0.99 && w.alive && sw.alive && dist < 1.85) {
+        w.x += (sw.x - w.x) * alpha;
+        w.y += (sw.y - w.y) * alpha;
+      } else {
+        w.x = sw.x;
+        w.y = sw.y;
+      }
+      w.vx = sw.vx;
+      w.vy = sw.vy;
+      if (!(isMyTurn && opts?.preserveLocalAim && w.id === snap.activeId)) {
+        w.facing = sw.facing;
+        w.aim = sw.aim;
+      }
+      w.hp = sw.hp;
+      w.maxHp = sw.maxHp;
+      w.alive = sw.alive;
+      w.drowned = sw.drowned;
+      w.grounded = sw.grounded;
+      w.sliding = sw.sliding;
+      w.jetpack = sw.jetpack;
+      w.fuel = sw.fuel;
+      w.hurtT = sw.hurtT;
+      w.kills = sw.kills;
+      w.damageDealt = sw.damageDealt;
+      w.smashPct = sw.smashPct;
+      w.bodyScale = sw.bodyScale;
+      w.isBoss = sw.isBoss;
+      w.heroId = sw.heroId;
+      w.name = sw.name;
+      w.bird = sw.bird;
+      w.hat = sw.hat;
+      w.slot = sw.slot;
+    }
+
+    const oldProjs = new Map<number, Proj>();
+    for (const p of this.projs) oldProjs.set(p.id, p);
+    this.projs = snap.projs.map((sp) => {
+      const prev = oldProjs.get(sp.id);
+      if (prev && alpha < 0.99 && Math.hypot(sp.x - prev.x, sp.y - prev.y) < 2.4) {
+        return {
+          ...sp,
+          x: prev.x + (sp.x - prev.x) * 0.78,
+          y: prev.y + (sp.y - prev.y) * 0.78,
+        };
+      }
+      return { ...sp };
+    });
+
+    this.barrels = snap.barrels.map((b) => ({ ...b }));
+    this.mines = snap.mines.map((m) => ({ ...m }));
+    this.crates = snap.crates.map((c) => ({ ...c }));
+    this.graves = snap.graves.map((g) => ({ ...g }));
+  }
+
+  /** 客户端在两次 20Hz 权威包之间做 60fps 视觉外推平滑（绝不自行触发爆炸或结算） */
+  stepClientSmoothing(dt: number): void {
+    if (dt <= 0 || this.phase === 'over') return;
+    const cdt = Math.min(dt, 0.05);
+    if (this.waterY < this.waterTargetY) {
+      this.waterY = Math.min(this.waterTargetY, this.waterY + 1.8 * cdt);
+    }
+    if (this.phase === 'turn' || this.phase === 'retreat') {
+      this.turnTimer = Math.max(0, this.turnTimer - cdt);
+    }
+    for (const w of this.worms) {
+      if (!w.alive) continue;
+      if (w.hurtT > 0) w.hurtT = Math.max(0, w.hurtT - cdt);
+      if (!w.grounded || Math.abs(w.vx) > 0.06 || Math.abs(w.vy) > 0.06) {
+        const nx = clamp(w.x + w.vx * cdt, -HALF_W - 3, HALF_W + 3);
+        const ny = w.y + w.vy * cdt;
+        if (!this.terrain.solidWorld(nx, ny + 0.18)) {
+          w.x = nx;
+          w.y = ny;
+        }
+      }
+    }
+    const windAcc = this.effectiveWindAccel();
+    for (const p of this.projs) {
+      if (p.kind === 'dynamite') {
+        p.fuse = Math.max(0, p.fuse - cdt);
+        continue;
+      }
+      const wSpec =
+        p.kind === 'rocket'
+          ? WEAPONS.bazooka
+          : p.kind === 'grenade' || p.kind === 'goldEgg'
+            ? WEAPONS.grenade
+            : p.kind === 'banana' || p.kind === 'miniBanana'
+              ? WEAPONS.banana
+              : WEAPONS.airstrike;
+      p.vy -= this.effectiveGravity(wSpec.grav) * cdt;
+      p.vx += this.wind * windAcc * wSpec.windK * cdt;
+      p.x += p.vx * cdt;
+      p.y += p.vy * cdt;
+      p.spin += 6.2 * cdt;
+      p.fuse = Math.max(0, p.fuse - cdt);
+    }
   }
 
   /** 实时原地切换主角物种与搞笑花名（无需重开局） */
@@ -1926,7 +2222,7 @@ export class Sim {
         strikeDir: this.strikeDir,
         targetX: this.targetX,
       };
-      if (this.mode === 'hotseat' && !this.wegoQueued) {
+      if ((this.mode === 'hotseat' || this.mode === 'online') && !this.wegoQueued) {
         this.wegoQueued = shot;
         const p2 = this.pickNextAliveOnTeam(1);
         if (p2) {
@@ -1938,7 +2234,7 @@ export class Sim {
           this.slingLeapArmed = this.moveStyle === 'sling';
           evs.push({
             type: 'banner',
-            text: '赤盔已上膛 · 请苍镜队拉弓！',
+            text: this.mode === 'online' ? '先手已上膛 · 等待后手锁定齐射！' : '赤盔已上膛 · 请苍镜队拉弓！',
             tone: 'blue',
           });
           return;
@@ -3108,7 +3404,8 @@ export class Sim {
       for (let slot = 0; slot < 4; slot++) {
         const pt = pickedByTeam[team][slot];
         const facing: 1 | -1 = pt.x <= 0 ? 1 : -1;
-        const hero = team === 0 && this.squad ? this.squad[slot % this.squad.length] : null;
+        const teamSquad = team === 0 ? this.squad : this.squad1;
+        const hero = teamSquad ? teamSquad[slot % teamSquad.length] : null;
         const uHp = hero ? hero.maxHp : baseHp;
         this.worms.push({
           id: idCounter++,

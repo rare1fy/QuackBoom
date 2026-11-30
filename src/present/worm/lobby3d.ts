@@ -89,9 +89,17 @@ import {
   type BrawlIconId,
   type UiViewport,
 } from './brawlUiKit';
+import type { OnlineLobbyView } from './onlineLobby3d';
 import type { PlazaFocusMode } from './plaza3d';
 
-export type LobbySubScreen = 'hidden' | 'home' | 'brawlers' | 'events' | 'quests' | 'chest';
+export type LobbySubScreen =
+  | 'hidden'
+  | 'home'
+  | 'brawlers'
+  | 'events'
+  | 'quests'
+  | 'chest'
+  | 'online';
 
 export interface LobbyActions {
   onSelectStage?: (stageId: number) => void;
@@ -111,6 +119,8 @@ export interface LobbyActions {
   onStartCampaign?: (stageId: number) => void;
   onStartBrawl?: (mutators: MutatorId[]) => void;
   onOpenGallery?: () => void;
+  onOpenOnline?: () => void;
+  onLeaveOnline?: () => void;
   onPullSlot?: (rolled: MutatorId[]) => void;
   onToggleAudio?: () => boolean;
   isAudioOn?: () => boolean;
@@ -158,6 +168,7 @@ export class WormLobby {
   private qHeroNext: BrawlQuad;
   private qEventMini: BrawlQuad;
   private qPlayBig: BrawlQuad;
+  private qOnlineHomeBtn: BrawlQuad;
 
   // B1 英雄养成觉醒页组件
   private qBrLeftTop: BrawlQuad;
@@ -171,6 +182,8 @@ export class WormLobby {
   // B2 三大赛事页组件
   private qEvCols: [BrawlQuad, BrawlQuad, BrawlQuad];
   private qEvStart: BrawlQuad;
+  private qOnlineEvBtn: BrawlQuad;
+  onlineView: OnlineLobbyView | null = null;
 
   // B3 战令与悬赏页组件
   private qPassTrack: BrawlQuad;
@@ -204,6 +217,8 @@ export class WormLobby {
   // 弹簧物理反馈
   private playSp = new Spring(320, 17);
   private evMiniSp = new Spring(320, 18);
+  private onlineHomeSp = new Spring(320, 18);
+  private onlineEvSp = new Spring(320, 18);
   private sideSp = [new Spring(320, 18), new Spring(320, 18), new Spring(320, 18)];
   private arrowLSp = new Spring(340, 18);
   private arrowRSp = new Spring(340, 18);
@@ -218,9 +233,9 @@ export class WormLobby {
   private chestClaimSp = new Spring(320, 18);
   private chestAgainSp = new Spring(320, 18);
 
-  // 拖拽旋转英雄状态
+  // 拖拽旋转英雄状态（严守 null 哨兵兼容 iOS 微信负整数 identifier）
   private draggingHero = false;
-  private dragPid = -1;
+  private dragPid: number | null = null;
   private dragStartX = 0;
   private dragStartY = 0;
   private dragLastX = 0;
@@ -248,6 +263,7 @@ export class WormLobby {
     this.qHeroNext = new BrawlQuad(host, 25);
     this.qEventMini = new BrawlQuad(host, 25);
     this.qPlayBig = new BrawlQuad(host, 26);
+    this.qOnlineHomeBtn = new BrawlQuad(host, 25);
 
     this.qBrLeftTop = new BrawlQuad(host, 24);
     this.qBrLeftBot = new BrawlQuad(host, 24);
@@ -261,6 +277,7 @@ export class WormLobby {
 
     this.qEvCols = [new BrawlQuad(host, 24), new BrawlQuad(host, 24), new BrawlQuad(host, 24)];
     this.qEvStart = new BrawlQuad(host, 26);
+    this.qOnlineEvBtn = new BrawlQuad(host, 26);
 
     this.qPassTrack = new BrawlQuad(host, 24);
     this.qQuestHead = new BrawlQuad(host, 25);
@@ -279,12 +296,19 @@ export class WormLobby {
     this.flyFx = new UiFlyOverlay(L);
   }
 
+  attachOnlineView(v: OnlineLobbyView): void {
+    this.onlineView = v;
+  }
+
   get plazaFocus(): PlazaFocusMode {
-    return this.mode === 'hidden' ? 'home' : this.mode;
+    if (this.mode === 'hidden') return 'home';
+    if (this.mode === 'online') return 'events';
+    return this.mode;
   }
 
   private hideAllQuads(): void {
     for (const q of this.allQuads()) q.hide();
+    this.onlineView?.hide();
   }
 
   private allQuads(): BrawlQuad[] {
@@ -305,6 +329,7 @@ export class WormLobby {
       this.qHeroNext,
       this.qEventMini,
       this.qPlayBig,
+      this.qOnlineHomeBtn,
       this.qBrLeftTop,
       this.qBrLeftBot,
       this.qBrDossier,
@@ -314,6 +339,7 @@ export class WormLobby {
       this.qBrUpgrade,
       ...this.qEvCols,
       this.qEvStart,
+      this.qOnlineEvBtn,
       this.qPassTrack,
       this.qQuestHead,
       ...this.qQuests,
@@ -330,7 +356,7 @@ export class WormLobby {
   setMode(m: LobbySubScreen): void {
     this.mode = m;
     this.draggingHero = false;
-    this.dragPid = -1;
+    this.dragPid = null;
     this.hideAllQuads();
     if (m === 'chest') {
       this.chestPopSp.v = 0;
@@ -388,7 +414,7 @@ export class WormLobby {
           this.actions.onHeroEmote?.();
         }
         this.draggingHero = false;
-        this.dragPid = -1;
+        this.dragPid = null;
       }
       return true;
     }
@@ -405,7 +431,7 @@ export class WormLobby {
 
     if (type !== 'down') return false;
 
-    if (this.qAudioBtn.hit(x, y, 6)) {
+    if (this.mode !== 'online' && this.qAudioBtn.hit(x, y, 6)) {
       this.audioSp.kick(14);
       this.actions.onToggleAudio?.();
       return true;
@@ -465,6 +491,12 @@ export class WormLobby {
       if (this.qHeroPlate.hit(x, y)) {
         this.inspectHeroId = save.captainId;
         this.setMode('brawlers');
+        return true;
+      }
+      if (this.qOnlineHomeBtn.hit(x, y)) {
+        this.onlineHomeSp.kick(13);
+        this.setMode('online');
+        this.actions.onOpenOnline?.();
         return true;
       }
       if (this.qEventMini.hit(x, y)) {
@@ -541,6 +573,12 @@ export class WormLobby {
       if (this.qTopBack.hit(x, y)) {
         this.backSp.kick(12);
         this.setMode('home');
+        return true;
+      }
+      if (this.qOnlineEvBtn.hit(x, y)) {
+        this.onlineEvSp.kick(13);
+        this.setMode('online');
+        this.actions.onOpenOnline?.();
         return true;
       }
       const modes: LobbyEventMode[] = ['campaign', 'brawl', 'boss'];
@@ -649,10 +687,21 @@ export class WormLobby {
       return true;
     }
 
+    if (this.mode === 'online') {
+      if (this.qTopBack.hit(x, y)) {
+        this.backSp.kick(12);
+        this.actions.onLeaveOnline?.();
+        this.setMode('home');
+        return true;
+      }
+      this.onlineView?.pointerDown(x, y, save);
+      return true;
+    }
+
     return true;
   }
 
-  private cycleUnlockedCaptain(save: SaveData, dir: -1 | 1): void {
+  cycleUnlockedCaptain(save: SaveData, dir: -1 | 1): void {
     const unlocked = HERO_IDS.filter(id => save.heroes[id]?.unlocked);
     if (unlocked.length <= 1) return;
     const idx = Math.max(0, unlocked.indexOf(save.captainId));
@@ -728,6 +777,8 @@ export class WormLobby {
       this.drawQuestsB3(save, dt);
     } else if (this.mode === 'chest') {
       this.drawChestB4(save, dt, time, chestState);
+    } else if (this.mode === 'online') {
+      this.drawOnlineB5(save, dt, time);
     }
 
     this.flyFx.draw(this.vp, dt);
@@ -773,18 +824,20 @@ export class WormLobby {
     );
   }
 
-  /** 子页面明亮街机晴空海蓝底板（100% 不压暗雾抬黑，既隔绝 3D 广场穿帮又保持阳光通透！） */
+  /** 子页面明亮街机晴空海蓝底板（铺满任意 20:9 全面屏视口，100% 隔绝左右 3D 草地漏边且保持阳光通透！） */
   private drawSubBackdropScrim(topHex = '#2282f5', botHex = '#0e44ab'): void {
+    const fullW = Math.max(DESIGN_W + 160, Math.ceil(this.vp.w / Math.max(0.01, this.vp.u)) + 80);
+    const fullH = Math.max(DESIGN_H + 80, Math.ceil(this.vp.h / Math.max(0.01, this.vp.u)) + 80);
     this.qSubScrim.place(
       this.L,
       this.vp,
-      -80,
-      -40,
-      DESIGN_W + 160,
-      DESIGN_H + 80,
+      Math.round((DESIGN_W - fullW) * 0.5),
+      Math.round((DESIGN_H - fullH) * 0.5),
+      fullW,
+      fullH,
       0.5,
       0.5,
-      `brightBg|${topHex}`,
+      `brightBg|${topHex}|${fullW}x${fullH}`,
       (ctx, dw, dh) => {
         const g = ctx.createLinearGradient(0, 0, 0, dh);
         g.addColorStop(0, topHex);
@@ -794,7 +847,7 @@ export class WormLobby {
         ctx.fillRect(0, 0, dw, dh);
         // 清爽斜向阳光亮带纹理
         ctx.fillStyle = 'rgba(255, 255, 255, 0.065)';
-        for (let sx = -300; sx < dw + 300; sx += 180) {
+        for (let sx = -360; sx < dw + 360; sx += 180) {
           ctx.beginPath();
           ctx.moveTo(sx, 0);
           ctx.lineTo(sx + 84, 0);
@@ -1313,6 +1366,46 @@ export class WormLobby {
         });
       },
       { scale: pulse * (1 - pPress * 0.05), offsetY: pPress * 6, hitRect: [20, 10, 442, 202] },
+    );
+
+    const onPress = this.onlineHomeSp.step(0, dt);
+    this.qOnlineHomeBtn.place(
+      L,
+      vp,
+      1144,
+      632,
+      376,
+      138,
+      1,
+      1,
+      'onlineHomeBtnV19',
+      ctx => {
+        drawSkewPanel(ctx, 18, 12, 340, 108, {
+          skew: -0.20,
+          topCol: '#24e6ff',
+          botCol: '#0e7ae6',
+          lipCol: '#063d82',
+          lipH: 11,
+          borderW: 5.2,
+          radius: 12,
+          bevel: 9,
+        });
+        drawBrawlIcon(ctx, 'swords', 74, 66, 62);
+        drawBrawlText(ctx, '联机对战', 214, 52, {
+          size: 36,
+          color: '#ffffff',
+          botColor: '#e8faff',
+          strokeW: 9,
+          shadowY: 4,
+        });
+        drawBrawlText(ctx, '1v1匹配 · 建房开黑', 214, 92, {
+          size: 20,
+          color: '#ffe94a',
+          strokeW: 5.5,
+          maxWidth: 218,
+        });
+      },
+      { scale: 1 - onPress * 0.05, offsetY: onPress * 4, hitRect: [14, 10, 348, 118] },
     );
   }
 
@@ -2435,6 +2528,41 @@ export class WormLobby {
       },
       { scale: 1 - goPress * 0.05, offsetY: goPress * 5 },
     );
+
+    const onEvPress = this.onlineEvSp.step(0, dt);
+    this.qOnlineEvBtn.place(
+      L,
+      vp,
+      20,
+      846,
+      548,
+      158,
+      0,
+      1,
+      'evOnlineB2v19',
+      ctx => {
+        drawSkewPanel(ctx, 16, 12, 514, 126, {
+          skew: -0.18,
+          topCol: '#22e3ff',
+          botCol: '#0d78e6',
+          lipCol: '#063d82',
+          lipH: 12,
+          borderW: 5.2,
+          radius: 14,
+          bevel: 10,
+        });
+        drawBrawlIcon(ctx, 'trophy', 78, 75, 62);
+        drawBrawlText(ctx, '真人联机 · 匹配/建房 >', 302, 75, {
+          size: 36,
+          color: '#ffffff',
+          botColor: '#e8fbff',
+          strokeW: 9.5,
+          shadowY: 5,
+          maxWidth: 386,
+        });
+      },
+      { scale: 1 - onEvPress * 0.05, offsetY: onEvPress * 5 },
+    );
   }
 
   // ================================================================ B3 真实 15 阶乱斗战令轨道与悬赏任务页
@@ -3132,8 +3260,61 @@ export class WormLobby {
     }
   }
 
+  // ================================================================ B5 联机对战大厅（1v1 匹配 + 4 位房号建房与数字键盘进房）
+  private drawOnlineB5(save: SaveData, dt: number, time: number): void {
+    const L = this.L;
+    const vp = this.vp;
+    this.drawSubBackdropScrim('#2284f2', '#0d3e9e');
+
+    const bPress = this.backSp.step(0, dt);
+    this.qTopBack.place(
+      L,
+      vp,
+      14,
+      16,
+      236,
+      74,
+      0,
+      0,
+      'topBackBv4',
+      ctx => {
+        drawSkewPanel(ctx, 8, 6, 220, 54, {
+          skew: -0.18,
+          topCol: BS_YELLOW_TOP,
+          botCol: BS_YELLOW_BOT,
+          lipCol: BS_YELLOW_LIP,
+          lipH: 7,
+          borderW: 4.8,
+          radius: 10,
+          bevel: 6,
+        });
+        drawVectorChevron(ctx, 44, 33, 24, 'left', '#ffffff');
+        drawBrawlText(ctx, '返回大厅', 130, 33, {
+          size: 28,
+          color: '#ffffff',
+          strokeW: 7.5,
+        });
+      },
+      { scale: 1 - bPress * 0.05, offsetY: bPress * 4 },
+    );
+
+    this.qPageTitle.place(L, vp, 266, 12, 472, 80, 0, 0, 'titleOnlineB5v19', ctx => {
+      drawBrawlIcon(ctx, 'swords', 48, 42, 62);
+      drawBrawlText(ctx, '联机实时竞技', 262, 42, {
+        size: 42,
+        color: '#ffffff',
+        botColor: '#e3f2ff',
+        strokeW: 10.5,
+        shadowY: 5,
+      });
+    });
+
+    this.onlineView?.draw(vp, save, dt, time);
+  }
+
   dispose(): void {
     for (const q of this.allQuads()) q.dispose();
+    this.onlineView?.dispose();
     this.flyFx.dispose();
   }
 }

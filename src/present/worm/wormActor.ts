@@ -971,11 +971,12 @@ export class AimGuide {
     this.slingBandMesh.instanceMatrix.needsUpdate = true;
   }
 
-  sync(sim: Sim, time: number, sling?: SlingPullVisual): void {
+  sync(sim: Sim, time: number, sling?: SlingPullVisual, canShowGuide?: boolean): void {
     this.hideAll();
 
     const w = sim.activeWorm;
-    const humanControllable = sim.mode === 'hotseat' || (sim.mode === 'ai' && sim.activeTeam === 0);
+    const humanControllable =
+      canShowGuide ?? (sim.mode === 'hotseat' || (sim.mode === 'ai' && sim.activeTeam === 0));
     if (sim.phase !== 'turn' || !w || !w.alive || !humanControllable) {
       return;
     }

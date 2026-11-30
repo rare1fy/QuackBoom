@@ -594,6 +594,7 @@ export type LobbyEventMode = 'campaign' | 'brawl' | 'boss';
 export const BOSS_STAGE_IDS = [3, 6, 10] as const;
 
 export interface SaveData {
+  playerName?: string;
   coins: number;
   gems: number;
   trophies: number;
@@ -616,6 +617,36 @@ export interface SaveData {
   chestNonce?: number;
   brawlWinsCount?: number;
   brawlWinsDay?: number;
+}
+
+export const COMMANDER_PREFIXES = [
+  '暴走',
+  '神射',
+  '铁头',
+  '脆皮',
+  '狂飙',
+  '摸鱼',
+  '绝杀',
+  '破浪',
+] as const;
+
+export const COMMANDER_NOUNS = [
+  '肥鸭',
+  '嘎王',
+  '炮手',
+  '船长',
+  '猛鸭',
+  '鹅霸',
+  '统帅',
+  '猎手',
+] as const;
+
+export function rollCommanderName(seed?: number): string {
+  const rng = new Rng((seed ?? Math.floor(Math.random() * 0x7fffffff)) ^ 0x517cc1b7);
+  const pre = COMMANDER_PREFIXES[rng.int(0, COMMANDER_PREFIXES.length - 1)];
+  const noun = COMMANDER_NOUNS[rng.int(0, COMMANDER_NOUNS.length - 1)];
+  const num = rng.int(10, 99);
+  return `${pre}${noun}${num}`;
 }
 
 const SAVE_KEY = 'gaga_boom_save_v2';
@@ -652,6 +683,7 @@ function storageSetRaw(key: string, val: string): void {
 
 export function defaultSave(): SaveData {
   return {
+    playerName: rollCommanderName(),
     coins: 180,
     gems: 30,
     trophies: 0,
@@ -720,6 +752,10 @@ function parseSaveJson(raw: string, def: SaveData): SaveData {
   for (const st of CAMPAIGN_STAGES) starSum += stageStars[st.id] ?? 0;
 
   return {
+    playerName:
+      typeof p.playerName === 'string' && p.playerName.trim().length > 0
+        ? p.playerName.trim().slice(0, 12)
+        : def.playerName,
     coins: typeof p.coins === 'number' && p.coins >= 0 ? Math.floor(p.coins) : def.coins,
     gems: typeof p.gems === 'number' && p.gems >= 0 ? Math.floor(p.gems) : def.gems,
     trophies:
@@ -896,6 +932,36 @@ export function buildSquadDeployList(s: SaveData, count: number): SquadDeployUni
   for (let i = 0; i < Math.max(1, count); i++) {
     const hid = order[i % order.length];
     res.push(computeHeroStats(hid, s.heroes[hid].level, s.atkLv, s.hpLv));
+  }
+  return res;
+}
+
+/** 联机公平竞技标准编队（默认全员拉平至 Lv.5 ★★ 标准数值、营地加成归 1，仅保留英雄专属机制差异） */
+export function buildFairSquadDeployList(
+  s: SaveData,
+  count = 4,
+  fairLevel = 5,
+): SquadDeployUnit[] {
+  const unlocked = HERO_IDS.filter(id => s.heroes[id]?.unlocked);
+  const cap = s.heroes[s.captainId]?.unlocked ? s.captainId : (unlocked[0] ?? 'snowball');
+  const others = unlocked.filter(id => id !== cap);
+  const order: HeroId[] = [cap, ...others];
+  return buildSquadFromHeroOrder(order, count, fairLevel);
+}
+
+/** 按指定英雄序列直接构建标准等级编队（供服务端校验与拟真 AI 补位编队使用） */
+export function buildSquadFromHeroOrder(
+  order: HeroId[],
+  count = 4,
+  fairLevel = 5,
+): SquadDeployUnit[] {
+  const safeOrder: HeroId[] =
+    order.length > 0 ? order.filter(id => HERO_IDS.includes(id)) : ['snowball', 'squeaky', 'mallard'];
+  const useOrder: HeroId[] = safeOrder.length > 0 ? safeOrder : ['snowball', 'squeaky', 'mallard'];
+  const res: SquadDeployUnit[] = [];
+  for (let i = 0; i < Math.max(1, count); i++) {
+    const hid = useOrder[i % useOrder.length];
+    res.push(computeHeroStats(hid, fairLevel, 1, 1));
   }
   return res;
 }

@@ -48,6 +48,9 @@ export interface ResultRewardView {
   tokensAdded?: number;
   firstClear: boolean;
   hasNextStage: boolean;
+  myTeam?: 0 | 1;
+  isOnline?: boolean;
+  rematchVoted?: boolean;
 }
 
 function resolveFriendlyHeroId(mvp: Worm | null): HeroId {
@@ -114,12 +117,16 @@ export class WormResult {
 
     const pop = 1 - Math.pow(Math.max(0, 1 - Math.min(1, age / 0.34)), 3);
 
+    const myTeam: 0 | 1 = reward?.myTeam ?? 0;
+    const foeTeam: 0 | 1 = myTeam === 0 ? 1 : 0;
+    const isOnline = !!reward?.isOnline;
+
     let duckAlive = 0;
     let duckTotal = 0;
     let duckDmg = 0;
     let geeseDrowned = 0;
     for (const w of sim.worms) {
-      if (w.team === 0) {
+      if (w.team === myTeam) {
         duckTotal++;
         if (w.alive) duckAlive++;
         duckDmg += Math.round(w.damageDealt);
@@ -128,9 +135,10 @@ export class WormResult {
       }
     }
 
-    const won = sim.winner === 0;
-    // MVP 严格从胜方阵营选出（胜利选我方最佳英雄，惜败选敌方头号守关鹅并配红底恶鹅徽章，绝不冒用我方蓝框头像！）
-    const targetTeam: 0 | 1 = won ? 0 : 1;
+    const won = sim.winner === myTeam;
+    const lost = sim.winner === foeTeam;
+    // MVP 严格从胜方阵营选出（胜利选我方最佳英雄，惜败选敌方最佳角色）
+    const targetTeam: 0 | 1 = won ? myTeam : foeTeam;
     let mvp: Worm | null = null;
     let bestScore = -1;
     for (const w of sim.worms) {
@@ -165,7 +173,7 @@ export class WormResult {
       546,
       0.5,
       0.5,
-      `resA1v5|${sim.winner}|${litStars}|${coinsAdded}|${trophiesAdded}|${tokensAdded}|${duckDmg}|${geeseDrowned}|${duckAlive}|${mvp?.name ?? ''}`,
+      `resA1v6|${sim.winner}|${myTeam}|${isOnline}|${litStars}|${coinsAdded}|${trophiesAdded}|${tokensAdded}|${duckDmg}|${geeseDrowned}|${duckAlive}|${mvp?.name ?? ''}`,
       ctx => {
         if (won) {
           drawBrawlFx(ctx, 'loot_confetti', 110, 110, 210, 170, -0.2);
@@ -187,8 +195,8 @@ export class WormResult {
 
         drawSkewPanel(ctx, 204, 8, 664, 92, {
           skew: -0.14,
-          topCol: won ? BS_BLUE_TOP : sim.winner === 1 ? BS_RED_TOP : BS_PURPLE_TOP,
-          botCol: won ? BS_BLUE_BOT : sim.winner === 1 ? BS_RED_BOT : BS_PURPLE_BOT,
+          topCol: won ? BS_BLUE_TOP : lost ? BS_RED_TOP : BS_PURPLE_TOP,
+          botCol: won ? BS_BLUE_BOT : lost ? BS_RED_BOT : BS_PURPLE_BOT,
           lipCol: won ? BS_BLUE_LIP : BS_RED_LIP,
           lipH: 9,
           borderW: 5.2,
@@ -197,13 +205,17 @@ export class WormResult {
         });
 
         const winTitle = won
-          ? sim.stage
-            ? `第 ${sim.stage.id} 关大捷!`
-            : CALLOUTS.win_red
-          : sim.winner === 1
-            ? sim.stage
-              ? '闯关惜败 · 再战!'
-              : CALLOUTS.win_blue
+          ? isOnline
+            ? '巅峰对决 · 大捷!'
+            : sim.stage
+              ? `第 ${sim.stage.id} 关大捷!`
+              : CALLOUTS.win_red
+          : lost
+            ? isOnline
+              ? '联机惜败 · 再战!'
+              : sim.stage
+                ? '闯关惜败 · 再战!'
+                : CALLOUTS.win_blue
             : '两败俱伤 · 平局!';
         drawBrawlText(ctx, winTitle, 536, 54, {
           size: 44,
@@ -266,9 +278,9 @@ export class WormResult {
             lip: BS_ORANGE_LIP,
           },
           {
-            icon: 'crest_goose',
+            icon: isOnline ? 'swords' : 'crest_goose',
             val: `${geeseDrowned}`,
-            label: '击退恶鹅',
+            label: isOnline ? '击溃敌军' : '击退恶鹅',
             top: BS_SKY_TOP,
             bot: BS_SKY_BOT,
             lip: BS_SKY_LIP,
@@ -325,7 +337,9 @@ export class WormResult {
             ? reward?.firstClear
               ? '首次通关大奖已入库 · 解锁下一关!'
               : `全场最佳: ${mvp?.name ?? '雪球队长'} · 第 ${sim.round} 轮制胜!`
-            : '变强指引：点左下【去升级英雄】提升火力血量，或瞄准油桶一炮送海!',
+            : isOnline
+              ? '战术复盘：善用顺逆风修正与上次力度刻度，一炮轰穿掩体送敌落海!'
+              : '变强指引：点左下【去升级英雄】提升火力血量，或瞄准油桶一炮送海!',
           366,
           446,
           {
@@ -355,6 +369,24 @@ export class WormResult {
             color: '#ffffff',
             strokeW: 7,
             maxWidth: 260,
+          });
+        } else if (mvp?.heroId) {
+          drawHeroAvatarCard(ctx, mvpHero, 708, 128, 290, 336, {
+            topCol: BS_RED_TOP,
+            botCol: BS_RED_BOT,
+            lipCol: BS_RED_LIP,
+            lipH: 9,
+            selected: false,
+            borderW: 5.0,
+            radius: 14,
+            skew: -0.06,
+            portraitScale: 0.94,
+          });
+          drawBrawlText(ctx, `敌方最佳 · ${mvp.name}`, 853, 430, {
+            size: 25,
+            color: '#ffdf85',
+            strokeW: 6.8,
+            maxWidth: 256,
           });
         } else {
           drawSkewPanel(ctx, 708, 128, 290, 336, {
@@ -391,6 +423,7 @@ export class WormResult {
     this.buttonsReady = age > 0.36;
     if (this.buttonsReady) {
       const bPop = 1 - Math.pow(Math.max(0, 1 - Math.min(1, (age - 0.36) / 0.22)), 3);
+      const lobbyTxt = isOnline ? '返回联机厅' : won ? '返回大厅' : '去升级英雄';
 
       this.qLobbyBtn.place(
         L,
@@ -401,20 +434,20 @@ export class WormResult {
         122,
         0.5,
         0.5,
-        `resLobbyA1v5|${won}`,
+        `resLobbyA1v6|${won}|${lobbyTxt}`,
         ctx => {
           drawSkewPanel(ctx, 12, 8, 384, 94, {
             skew: -0.16,
-            topCol: won ? BS_SKY_TOP : BS_GREEN_TOP,
-            botCol: won ? BS_SKY_BOT : BS_GREEN_BOT,
-            lipCol: won ? BS_SKY_LIP : BS_GREEN_LIP,
+            topCol: isOnline || won ? BS_SKY_TOP : BS_GREEN_TOP,
+            botCol: isOnline || won ? BS_SKY_BOT : BS_GREEN_BOT,
+            lipCol: isOnline || won ? BS_SKY_LIP : BS_GREEN_LIP,
             lipH: 11,
             borderW: 5.2,
             radius: 12,
             bevel: 9,
           });
           drawVectorChevron(ctx, 64, 55, 26, 'left', '#ffffff');
-          drawBrawlText(ctx, won ? '返回大厅' : '去升级英雄', 216, 55, {
+          drawBrawlText(ctx, lobbyTxt, 216, 55, {
             size: 34,
             color: '#ffffff',
             strokeW: 8.5,
@@ -423,8 +456,12 @@ export class WormResult {
         { scale: Math.max(0.1, bPop) },
       );
 
-      const primaryTxt =
-        sim.stage && won && reward?.hasNextStage
+      const rematchVoted = !!reward?.rematchVoted;
+      const primaryTxt = isOnline
+        ? rematchVoted
+          ? '等待对手重战…'
+          : '再来一局!'
+        : sim.stage && won && reward?.hasNextStage
           ? `下一关 (第${sim.stage.id + 1}关)!`
           : sim.stage
             ? '重战本关!'
@@ -438,20 +475,20 @@ export class WormResult {
         122,
         0.5,
         0.5,
-        `resPriA1v4|${primaryTxt}`,
+        `resPriA1v6|${primaryTxt}|${rematchVoted}`,
         ctx => {
           drawSkewPanel(ctx, 12, 8, 400, 94, {
             skew: -0.16,
-            topCol: BS_YELLOW_TOP,
-            botCol: BS_YELLOW_BOT,
-            lipCol: BS_YELLOW_LIP,
+            topCol: rematchVoted ? BS_SKY_TOP : BS_YELLOW_TOP,
+            botCol: rematchVoted ? BS_SKY_BOT : BS_YELLOW_BOT,
+            lipCol: rematchVoted ? BS_SKY_LIP : BS_YELLOW_LIP,
             lipH: 11,
             borderW: 5.2,
             radius: 12,
             bevel: 9,
           });
           drawBrawlText(ctx, primaryTxt, 212, 55, {
-            size: 34,
+            size: rematchVoted ? 30 : 34,
             color: '#ffffff',
             strokeW: 8.5,
             maxWidth: 356,

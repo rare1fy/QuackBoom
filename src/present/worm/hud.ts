@@ -424,6 +424,18 @@ export class WormHud {
   private qSkipBtn: BrawlQuad;
   private qTopBar: BrawlQuad;
   private qMutPill: BrawlQuad;
+  private qNetPill: BrawlQuad;
+
+  private lastMyTeam: 0 | 1 = 0;
+  private lastOnlineInfo:
+    | {
+        pingMs: number;
+        roomCode?: string;
+        oppName: string;
+        peerOnline: boolean;
+        aiTakeover: boolean;
+      }
+    | undefined;
 
   private qAimSlider: BrawlQuad;
   private qDockArc: BrawlQuad;
@@ -483,6 +495,7 @@ export class WormHud {
     this.qSkipBtn = new BrawlQuad(host, 24);
     this.qTopBar = new BrawlQuad(host, 24);
     this.qMutPill = new BrawlQuad(host, 23);
+    this.qNetPill = new BrawlQuad(host, 24);
 
     this.qAimSlider = new BrawlQuad(host, 25);
     this.qDockArc = new BrawlQuad(host, 23);
@@ -520,6 +533,7 @@ export class WormHud {
       this.qSkipBtn,
       this.qTopBar,
       this.qMutPill,
+      this.qNetPill,
       this.qAimSlider,
       this.qDockArc,
       ...this.qCards,
@@ -647,7 +661,11 @@ export class WormHud {
         } else if (ly >= 324 && ly <= 424) {
           if (lx < 350) {
             this.quitConfirmArmed = false;
-            this.actions.onRestartBattle?.();
+            if (this.lastOnlineInfo) {
+              this.actions.onResumeBattle?.();
+            } else {
+              this.actions.onRestartBattle?.();
+            }
           } else if (!this.quitConfirmArmed) {
             this.quitConfirmArmed = true;
           } else {
@@ -872,6 +890,14 @@ export class WormHud {
       stickY: number;
       fireDown: boolean;
       isHumanTurn?: boolean;
+      myTeam?: 0 | 1;
+      onlineInfo?: {
+        pingMs: number;
+        roomCode?: string;
+        oppName: string;
+        peerOnline: boolean;
+        aiTakeover: boolean;
+      };
       chargeActive?: boolean;
       chargePct?: number;
       chargeCancel?: boolean;
@@ -891,6 +917,9 @@ export class WormHud {
     },
   ): void {
     this.lastSim = sim;
+    const myTeam: 0 | 1 = ctrl.myTeam ?? 0;
+    this.lastMyTeam = myTeam;
+    this.lastOnlineInfo = ctrl.onlineInfo;
     if (!this.on || sim.phase === 'over') {
       this.hideAll();
       return;
@@ -1005,11 +1034,64 @@ export class WormHud {
       );
     }
 
-    // 2. 顶部中央：C1 环形动态倒计时盘 + 两侧圆形鹅鸭头像豆 + 顺逆风流线轻胶囊
-    const ducks = sim.worms.filter(w => w.team === 0);
-    const geese = sim.worms.filter(w => w.team === 1);
+    // 联机右上轻量竞技胶囊（显示回合归属、对手昵称与实时 ping 延迟）
+    if (ctrl.onlineInfo) {
+      const oi = ctrl.onlineInfo;
+      const myTurnNow = sim.activeTeam === myTeam;
+      const statusTxt = !oi.peerOnline
+        ? oi.aiTakeover
+          ? '对手掉线·AI接管'
+          : '对手重连中…'
+        : myTurnNow
+          ? '我方行动回合'
+          : `${oi.oppName}行动`;
+      this.qNetPill.place(
+        L,
+        vp,
+        1208,
+        20,
+        296,
+        56,
+        1,
+        0,
+        `c1NetP|${oi.pingMs}|${statusTxt}|${myTurnNow}|${oi.peerOnline}`,
+        ctx => {
+          ctx.beginPath();
+          ctx.roundRect(6, 6, 284, 44, 22);
+          const ng = ctx.createLinearGradient(0, 6, 0, 50);
+          ng.addColorStop(0, myTurnNow ? 'rgba(20, 96, 64, 0.86)' : 'rgba(22, 58, 128, 0.86)');
+          ng.addColorStop(1, myTurnNow ? 'rgba(9, 44, 30, 0.90)' : 'rgba(10, 26, 68, 0.90)');
+          ctx.fillStyle = ng;
+          ctx.fill();
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = BS_INK;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(28, 28, 6.5, 0, Math.PI * 2);
+          ctx.fillStyle = !oi.peerOnline ? '#ff6459' : oi.pingMs < 95 ? '#4eff74' : '#ffe047';
+          ctx.fill();
+
+          drawBrawlText(ctx, `${oi.pingMs}ms`, 68, 29, {
+            size: 16,
+            color: '#b8f5ff',
+            strokeW: 4.5,
+          });
+          drawBrawlText(ctx, statusTxt, 192, 29, {
+            size: 18,
+            color: myTurnNow ? '#8effa8' : '#fff099',
+            strokeW: 5.0,
+            maxWidth: 168,
+          });
+        },
+      );
+    }
+
+    // 2. 顶部中央：C1 环形动态倒计时盘 + 两侧圆形鹅鸭头像豆（己方恒在左翠绿，敌方恒在右珊瑚红）
+    const ducks = sim.worms.filter(w => w.team === myTeam);
+    const geese = sim.worms.filter(w => w.team !== myTeam);
     const timerSec = Math.max(0, Math.ceil(sim.turnTimer));
-    const maxTurnSec = sim.phase === 'retreat' ? 4 : Math.max(10, SIM_CFG.turnSec);
+    const maxTurnSec = sim.phase === 'retreat' ? 4 : Math.max(10, sim.turnSecOverride ?? SIM_CFG.turnSec);
     const timerStep = Math.round(Math.max(0, Math.min(1, sim.turnTimer / maxTurnSec)) * 24);
     const urgent = (sim.phase === 'turn' || sim.phase === 'retreat') && timerSec <= 5;
     const windVal = Math.round(Math.abs(sim.wind) * 10) / 10;
@@ -1032,7 +1114,7 @@ export class WormHud {
       148,
       0.5,
       0,
-      `c1Top|${assetVer}|${teamStateSig}|${timerSec}|${timerStep}|${urgent}|${sim.phase}|${windDirWord}|${windSign}|${windStrong}|${windVal.toFixed(1)}`,
+      `c1Top|${assetVer}|${myTeam}|${teamStateSig}|${timerSec}|${timerStep}|${urgent}|${sim.phase}|${windDirWord}|${windSign}|${windStrong}|${windVal.toFixed(1)}`,
       ctx => {
         const cx = 420;
         const cy = 54;
@@ -2406,6 +2488,7 @@ export class WormHud {
       { scale: Math.ceil(Math.max(this.vp.w, this.vp.h) / 30) + 2 },
     );
 
+    const isOnline = !!this.lastOnlineInfo;
     this.qPauseModal.place(
       L,
       baseVp,
@@ -2415,7 +2498,7 @@ export class WormHud {
       468,
       0.5,
       0.5,
-      `pauseModv6|${assetVer}|${musicOn}|${sfxOn}|${this.quitConfirmArmed}`,
+      `pauseModv7|${assetVer}|${musicOn}|${sfxOn}|${this.quitConfirmArmed}|${isOnline}`,
       ctx => {
         drawSkewPanel(ctx, 18, 36, 664, 408, {
           skew: -0.05,
@@ -2437,7 +2520,7 @@ export class WormHud {
           borderW: 5.0,
           bevel: 7,
         });
-        drawBrawlText(ctx, '战术暂停', 350, 45, {
+        drawBrawlText(ctx, isOnline ? '联机设置' : '战术暂停', 350, 45, {
           size: 40,
           color: '#ffe94a',
           botColor: '#ffffff',
@@ -2518,7 +2601,7 @@ export class WormHud {
           borderW: 4.6,
           bevel: 7,
         });
-        drawBrawlText(ctx, '重开本关', 202, 368, {
+        drawBrawlText(ctx, isOnline ? '返回战局' : '重开本关', 202, 368, {
           size: 29,
           color: '#ffffff',
           strokeW: 7.5,
@@ -2534,7 +2617,14 @@ export class WormHud {
           bevel: 7,
           glowCol: this.quitConfirmArmed ? '#ffe938' : undefined,
         });
-        drawBrawlText(ctx, this.quitConfirmArmed ? '再点确认退局!' : '退回大厅', 498, 368, {
+        const quitLabel = this.quitConfirmArmed
+          ? isOnline
+            ? '再点确认认输!'
+            : '再点确认退局!'
+          : isOnline
+            ? '认输退房'
+            : '退回大厅';
+        drawBrawlText(ctx, quitLabel, 498, 368, {
           size: this.quitConfirmArmed ? 25 : 29,
           color: this.quitConfirmArmed ? '#fff480' : '#ffffff',
           strokeW: 7.5,
@@ -2555,11 +2645,13 @@ export class WormHud {
     const placedOff: Array<{ onRight: boolean; y: number }> = [];
     const isSmash = sim.isRoastMode();
     const actW = sim.activeWorm;
+    const myTeam = this.lastMyTeam;
 
     for (let i = 0; i < MAX_WORMS_UI; i++) {
       const w: Worm | undefined = sim.worms[i];
       if (!w || !w.alive) continue;
 
+      const isAlly = w.team === myTeam;
       const isAct = w.id === sim.activeId && sim.phase !== 'over';
       const bSc = w.bodyScale || 1;
       const footP = worldToUi(V3(w.x, w.y, 0));
@@ -2592,7 +2684,7 @@ export class WormHud {
         occludedByTray;
 
       if (offScreen) {
-        if (w.team === 1) {
+        if (!isAlly) {
           const distM = actW ? Math.max(1, Math.round(Math.hypot(w.x - actW.x, w.y - actW.y))) : 15;
           const onRight = !actW || w.x >= actW.x;
           // 右侧完整退让至独立垂直仰角滑杆左侧，底部退让至【滑出取消】胶囊上方，确保全分辨率零重叠
@@ -2613,7 +2705,7 @@ export class WormHud {
             edgeY,
             Math.round(156 * u),
             Math.round(52 * u),
-            `c1OffFoe_${w.id}|${assetVer}|${distM}|${onRight}`,
+            `c1OffFoe_${w.id}|${assetVer}|${distM}|${onRight}|${w.bird}`,
             (ctx, cw, ch) => {
               ctx.save();
               ctx.scale(cw / 156, ch / 52);
@@ -2628,7 +2720,13 @@ export class WormHud {
               ctx.strokeStyle = BS_INK;
               ctx.stroke();
 
-              drawBrawlIcon(ctx, w.isBoss ? 'crown' : 'crest_goose', onRight ? 30 : 126, 26, 36);
+              drawBrawlIcon(
+                ctx,
+                w.isBoss ? 'crown' : w.bird === 'duck' ? 'crest_duck' : 'crest_goose',
+                onRight ? 30 : 126,
+                26,
+                36,
+              );
               drawBrawlText(ctx, `${distM}m`, onRight ? 82 : 74, 27, {
                 size: 20,
                 color: '#ffe94a',
@@ -2666,7 +2764,7 @@ export class WormHud {
         py,
         wBox,
         hBox,
-        `c1Wb|${assetVer}|${w.id}|${w.team}|${w.isBoss}|${isAct}|${isSmash}|${hpInt}`,
+        `c1Wb|${assetVer}|${w.id}|${isAlly}|${w.isBoss}|${isAct}|${isSmash}|${hpInt}`,
         (ctx, cw, ch) => {
           ctx.save();
           ctx.scale(cw / dw, ch / dh);
@@ -2701,8 +2799,8 @@ export class WormHud {
             ctx.stroke();
           }
 
-          const fTop = isSmash ? '#ff9d2e' : w.team === 0 ? '#62fa57' : '#ff594d';
-          const fBot = isSmash ? '#d9480f' : w.team === 0 ? '#18bf2c' : '#c9161e';
+          const fTop = isSmash ? '#ff9d2e' : isAlly ? '#62fa57' : '#ff594d';
+          const fBot = isSmash ? '#d9480f' : isAlly ? '#18bf2c' : '#c9161e';
           drawBrawlProgressBar(ctx, barX, barY, barW, barH, hpRatio, fTop, fBot, -0.10);
 
           ctx.strokeStyle = 'rgba(8, 12, 24, 0.52)';

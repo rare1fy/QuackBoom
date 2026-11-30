@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-wx/
+dist-server/
 out/
 *.log
 .vite/
