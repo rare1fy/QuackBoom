@@ -60,20 +60,72 @@ void main(){
   float fogK = uFog.x > 0.0 ? 1.0 - exp(-uFog.x * uFog.x * dn * dn) : uFog.z > uFog.y ? smoothstep(uFog.y, uFog.z, dn) : 0.0;
   ink *= uInk * (1.0 - smoothstep(34.0, 64.0, dn)) * (1.0 - 0.85 * fogK);   // applied after the grade: a fixed near-black
 #else
-  // ink outlines from linear depth discontinuities (relative, so far things get thin lines and near things bold ones)
-  float edge = max(max(abs(dl - d0), abs(dr - d0)), max(abs(du - d0), abs(dd - d0))) / max(d0, 0.001);
-  float ink = smoothstep(0.03, 0.09, edge) * uInk * (1.0 - smoothstep(30.0, 60.0, d0));
-  col = mix(col, uInkCol * (0.6 + 0.4 * col), ink);
+  // 肖像级粗黑漫画外轮廓描边（纯外扩不啃五官！近景英雄/武器自动加粗至 3.2px 贴纸黑边，远景平滑淡出零噪点）
+  float dprScale = clamp(uRes.y / 640.0, 1.0, 2.5);
+  vec2 s1 = px * dprScale * 1.15;
+  vec2 s2 = px * dprScale * 2.35;
+  vec2 s3 = px * dprScale * 3.15;
+
+  // 内环 8 向采样：精准勾勒外轮廓与内部叠层（帽檐/鸭嘴/武器与躯干交界）
+  float nL = lin(texture2D(tDepth, vUv - vec2(s1.x, 0.0)).r);
+  float nR = lin(texture2D(tDepth, vUv + vec2(s1.x, 0.0)).r);
+  float nU = lin(texture2D(tDepth, vUv + vec2(0.0, s1.y)).r);
+  float nD = lin(texture2D(tDepth, vUv - vec2(0.0, s1.y)).r);
+  float nUL = lin(texture2D(tDepth, vUv + vec2(-s1.x, s1.y) * 0.72).r);
+  float nUR = lin(texture2D(tDepth, vUv + vec2( s1.x, s1.y) * 0.72).r);
+  float nDL = lin(texture2D(tDepth, vUv + vec2(-s1.x,-s1.y) * 0.72).r);
+  float nDR = lin(texture2D(tDepth, vUv + vec2( s1.x,-s1.y) * 0.72).r);
+  float near1 = min(min(min(nL, nR), min(nU, nD)), min(min(nUL, nUR), min(nDL, nDR)));
+  float edge1 = (d0 - near1) / max(near1, 0.001);
+
+  // 中环 8 向加粗（近景 < 14m 的机库/广场/图鉴角色呈现醒目粗黑漫画贴纸轮廓！）
+  float mL = lin(texture2D(tDepth, vUv - vec2(s2.x, 0.0)).r);
+  float mR = lin(texture2D(tDepth, vUv + vec2(s2.x, 0.0)).r);
+  float mU = lin(texture2D(tDepth, vUv + vec2(0.0, s2.y)).r);
+  float mD = lin(texture2D(tDepth, vUv - vec2(0.0, s2.y)).r);
+  float mUL = lin(texture2D(tDepth, vUv + vec2(-s2.x, s2.y) * 0.72).r);
+  float mUR = lin(texture2D(tDepth, vUv + vec2( s2.x, s2.y) * 0.72).r);
+  float mDL = lin(texture2D(tDepth, vUv + vec2(-s2.x,-s2.y) * 0.72).r);
+  float mDR = lin(texture2D(tDepth, vUv + vec2( s2.x,-s2.y) * 0.72).r);
+  float near2 = min(min(min(mL, mR), min(mU, mD)), min(min(mUL, mUR), min(mDL, mDR)));
+  float closeK2 = 1.0 - smoothstep(8.5, 16.0, near2);
+  float edge2 = ((d0 - near2) / max(near2, 0.001)) * closeK2;
+
+  // 外环 4 向特粗（仅微距机库/广场主角 < 7.5m 的外剪影，1:1 复刻头像画粗黑贴纸外框！）
+  float near3 = min(
+    min(lin(texture2D(tDepth, vUv - vec2(s3.x, 0.0)).r), lin(texture2D(tDepth, vUv + vec2(s3.x, 0.0)).r)),
+    min(lin(texture2D(tDepth, vUv + vec2(0.0, s3.y)).r), lin(texture2D(tDepth, vUv - vec2(0.0, s3.y)).r))
+  );
+  float closeK3 = 1.0 - smoothstep(5.5, 9.5, near3);
+  float edge3 = ((d0 - near3) / max(near3, 0.001)) * closeK3;
+
+  float nearD = min(near1, min(near2, near3));
+  float ink1 = smoothstep(0.014, 0.032, edge1);
+  float ink2 = smoothstep(0.030, 0.068, edge2);
+  float ink3 = smoothstep(0.065, 0.130, edge3);
+  float ink = max(ink1, max(ink2, ink3));
+  ink *= uInk * (1.0 - smoothstep(26.0, 52.0, nearD));
 #endif
   // grade
   col *= uExposure;
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(l), col, uSat * (1.0 - uDesat));
   col = aces(col);
+  // 冷清蓝暗部 + 暖奶油高光卡通色调分离
+  {
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    float shW = 1.0 - smoothstep(0.0, 0.34, lum);
+    float hiW = smoothstep(0.54, 1.0, lum);
+    float midW = max(0.0, 1.0 - shW - hiW);
+    col *= shW * vec3(0.93, 0.955, 1.01) + midW * vec3(1.0, 0.992, 0.985) + hiW * vec3(1.0, 0.975, 0.935);
+  }
   col = col * uGain + uLift * (1.0 - col);
   col = mix(col, col * col * (3.0 - 2.0 * col), uCurve);
+  // ACES 后叠印纯正深靛黑漫画外轮廓线，确保线条漆黑利落！
 #ifdef PIXEL
   col = mix(col, uInkCol * 0.25, ink);
+#else
+  col = mix(col, uInkCol * 0.35, ink);
 #endif
   // vignette
   vec2 q = vUv - 0.5; q.x *= uRes.x / uRes.y * 0.75;

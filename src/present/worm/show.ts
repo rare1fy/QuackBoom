@@ -1643,18 +1643,19 @@ export class WormShow {
   }
 
   private applyLookGrade(): void {
-    // 对齐《逃离鸭科夫》DuckovGlobalVolumeProfile：关脏黑描边、克制高级饱和度、柔和 ACES 对比度
-    GRADE.vig = 0.08;
+    // 1:1 肖像级卡通体素渲染调色：醒目深靛黑漫画外描边 + 高饱和干净色阶 + 克制辉光
+    GRADE.vig = 0.07;
     PX.vig = 0.04;
-    GRADE.ink = 0.0;
-    GRADE.exposure = 1.03;
-    GRADE.sat = 1.06;
-    GRADE.curve = 0.09;
+    GRADE.ink = 0.95;
+    GRADE.inkCol.setRGB(0.06, 0.04, 0.11);
+    GRADE.exposure = 1.04;
+    GRADE.sat = 1.15;
+    GRADE.curve = 0.06;
     GRADE.lift.setRGB(0, 0, 0);
-    GRADE.gain.setRGB(1.01, 1.005, 0.99);
-    GRADE.bloomStrength = 0.22;
-    GRADE.bloomRadius = 0.42;
-    GRADE.bloomThreshold = 1.25;
+    GRADE.gain.setRGB(1.01, 1.005, 0.995);
+    GRADE.bloomStrength = 0.20;
+    GRADE.bloomRadius = 0.40;
+    GRADE.bloomThreshold = 1.32;
 
     UI_LOOK.bandStrength = 0;
     UI_LOOK.bandDesaturation = 0;

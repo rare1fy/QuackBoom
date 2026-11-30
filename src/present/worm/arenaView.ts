@@ -75,10 +75,10 @@ const BIOME_LOOKS: Record<BiomeId, BiomeLook> = {
     sunPos: [-0.28, 0.32],
     fog: 0x7acaf2,
     fogDensity: 0.0012,
-    hemiSky: 0xd8f0ff,
-    hemiGround: 0x6e5036,
-    sunColor: 0xfff4dc,
-    sunIntensity: 2.48,
+    hemiSky: 0xc2e2fc,
+    hemiGround: 0x9c6240,
+    sunColor: 0xffe8cb,
+    sunIntensity: 2.38,
     fillColor: 0x74bcff,
     rimColor: 0xb2e2ff,
     capTop: 0x4ec23b,
@@ -1914,10 +1914,10 @@ export function buildArenaView(sim: Sim): ArenaView {
   const initLook = BIOME_LOOKS[sim.terrain.biome] ?? BIOME_LOOKS.meadow;
 
   // 1. 灯光组：《逃离鸭科夫》级高反差暖阳主投影光 + 克制天光漫射 + 微侧补光 + 立体逆光轮廓
-  const hemi = new THREE.HemisphereLight(initLook.hemiSky, initLook.hemiGround, 0.58);
+  const hemi = new THREE.HemisphereLight(initLook.hemiSky, initLook.hemiGround, 0.68);
   root.add(hemi);
 
-  const sun = new THREE.DirectionalLight(initLook.sunColor, initLook.sunIntensity * 1.18);
+  const sun = new THREE.DirectionalLight(initLook.sunColor, initLook.sunIntensity * 1.12);
   sun.castShadow = true;
   let isPhone = false;
   try {
@@ -1930,8 +1930,8 @@ export function buildArenaView(sim: Sim): ArenaView {
   sun.shadow.mapSize.set(mapSz, mapSz);
   Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 18, bottom: -16, near: 1, far: 95 });
   sun.shadow.bias = -0.0005;
-  sun.shadow.normalBias = 0.024;
-  sun.shadow.radius = 2.2;
+  sun.shadow.normalBias = 0.022;
+  sun.shadow.radius = 2.8;
   sun.position.set(-13, 25, 21);
   root.add(sun);
   root.add(sun.target);

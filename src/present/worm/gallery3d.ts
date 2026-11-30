@@ -1,6 +1,7 @@
 // 《嘎嘎乱炸》鹅鸭 + 原版经典炮虫 3D 倒角体素模型并排陈列检阅台（Gallery3D）
 // 把重塑后的全 4 款 PBR 倒角体素肥鸭 + 初代经典炮虫基准参照 + 全 5 款村霸大鹅（含狮头鹅与皇冠 Boss）同台微距陈列，支持鼠标拖拽 360° 旋转与多视角切换。
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BirdKind, SpeciesId, WeaponId } from '../../core/worm/data';
 import { scene, V3 } from '../engine/world';
 import {
@@ -212,8 +213,8 @@ export class WormGallery {
   presetIdx = 0;
 
   readonly worldRoot = new THREE.Group();
-  private items: Array<{ spec: LineupEntry; rig: WormRig; holder: THREE.Group; pad: THREE.Mesh }> = [];
-  private stageMeshes: THREE.Mesh[] = [];
+  private items: Array<{ spec: LineupEntry; rig: WormRig; holder: THREE.Group }> = [];
+  private stageMeshes: THREE.Object3D[] = [];
 
   private qHeader: BrawlQuad;
   private qBack: BrawlQuad;
@@ -251,51 +252,88 @@ export class WormGallery {
   }
 
   private buildWorldStage(): void {
-    // 采用零编译开销自发光明快皇家蓝展柜 + 暖松木亮金陈列架（不受 y=36 光源缺失影响，首次打开 0 卡顿且色彩明快饱满！）
-    const brassMat = new THREE.MeshBasicMaterial({ color: 0xf2bf38 });
-    const darkWalnutMat = new THREE.MeshBasicMaterial({ color: 0x6e3f24 });
-    const warmPineMat = new THREE.MeshBasicMaterial({ color: 0xdba15e });
-    const backdropMat = new THREE.MeshBasicMaterial({ color: 0x1d4fa6 });
+    // 专属摄影棚三点软光 + 真实柔和投影（挂于 worldRoot，仅图鉴开启时激活，0 战场开销！）
+    const studioHemi = new THREE.HemisphereLight(0xb6dcf8, 0xb06c46, 0.85);
+    const studioKey = new THREE.DirectionalLight(0xffe9cf, 2.05);
+    studioKey.position.set(-2.8, 41.2, 4.8);
+    studioKey.target.position.set(0, 35.6, 0);
+    studioKey.castShadow = true;
+    studioKey.shadow.mapSize.set(1024, 1024);
+    studioKey.shadow.camera.near = 0.5;
+    studioKey.shadow.camera.far = 14;
+    studioKey.shadow.camera.left = -3.8;
+    studioKey.shadow.camera.right = 3.8;
+    studioKey.shadow.camera.top = 3.0;
+    studioKey.shadow.camera.bottom = -3.0;
+    studioKey.shadow.bias = -0.0005;
+    studioKey.shadow.normalBias = 0.018;
+    studioKey.shadow.radius = 3.0;
 
-    // 明亮皇家蓝微缩陈列背景板（契合 Supercell 明快基调并衬托白色/黄色羽衣对比度）
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(6.9, 3.85, 0.18), backdropMat);
+    const studioRim = new THREE.DirectionalLight(0xcbe8ff, 0.62);
+    studioRim.position.set(3.6, 38.6, -2.4);
+    studioRim.target.position.set(0, 35.6, 0);
+    this.worldRoot.add(studioHemi, studioKey, studioKey.target, studioRim, studioRim.target);
+
+    // 真实 PBR 展台材质：拉丝哑金转台 + 哑光胡桃木/暖松木层板 + 沉稳暖灰蓝摄影棚背板（凸显软陶质感与柔和接触影）
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xe6ba4c, roughness: 0.40, metalness: 0.84 });
+    const darkWalnutMat = new THREE.MeshStandardMaterial({ color: 0x563523, roughness: 0.72, metalness: 0.04 });
+    const warmPineMat = new THREE.MeshStandardMaterial({ color: 0xcfa06e, roughness: 0.68, metalness: 0.02 });
+    const backdropMat = new THREE.MeshStandardMaterial({ color: 0x2a4f86, roughness: 0.90, metalness: 0.0 });
+
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(7.2, 4.1, 0.18), backdropMat);
     backWall.position.set(0, 35.92, -0.78);
     backWall.receiveShadow = true;
     this.worldRoot.add(backWall);
     this.stageMeshes.push(backWall);
 
-    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(7.02, 0.1, 0.28), brassMat);
-    frameTop.position.set(0, 37.84, -0.74);
-    const frameBot = new THREE.Mesh(new THREE.BoxGeometry(7.02, 0.12, 0.95), darkWalnutMat);
-    frameBot.position.set(0, 34.04, -0.2);
-    this.worldRoot.add(frameTop, frameBot);
-    this.stageMeshes.push(frameTop, frameBot);
+    // 按材质静态合批胡桃木长台、黄铜饰条与暖松木台面（3 Draw Calls 替代 8 Draw Calls！）
+    const walnutGeos: THREE.BufferGeometry[] = [];
+    const brassGeos: THREE.BufferGeometry[] = [];
+    const pineGeos: THREE.BufferGeometry[] = [];
+    const pushBox = (list: THREE.BufferGeometry[], w: number, h: number, d: number, x: number, y: number, z: number) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(x, y, z);
+      list.push(g);
+    };
+    pushBox(brassGeos, 7.02, 0.1, 0.28, 0, 37.84, -0.74);
+    pushBox(walnutGeos, 7.02, 0.12, 0.95, 0, 34.04, -0.2);
 
-    // 上下双层等宽胡桃木体素陈列长台（上排 5 席 + 下排 5 席）
     for (const [sy, sz, sw] of [
       [36.32, -0.1, 6.08],
       [34.46, 0.14, 6.08],
     ] as const) {
-      const shelf = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.11, 0.78), darkWalnutMat);
-      shelf.position.set(0, sy, sz);
-      shelf.receiveShadow = true;
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(sw + 0.04, 0.032, 0.81), brassMat);
-      trim.position.set(0, sy + 0.045, sz);
-      const topPlank = new THREE.Mesh(new THREE.BoxGeometry(sw - 0.08, 0.025, 0.72), warmPineMat);
-      topPlank.position.set(0, sy + 0.062, sz);
-      topPlank.receiveShadow = true;
-      this.worldRoot.add(shelf, trim, topPlank);
-      this.stageMeshes.push(shelf, trim, topPlank);
+      pushBox(walnutGeos, sw, 0.11, 0.78, 0, sy, sz);
+      pushBox(brassGeos, sw + 0.04, 0.032, 0.81, 0, sy + 0.045, sz);
+      pushBox(pineGeos, sw - 0.08, 0.025, 0.72, 0, sy + 0.062, sz);
     }
 
-    // 逐个实例化全部 10 款倒角体素角色标本（方台黄铜底座与体素美学完全统一）
-    const padGeo = new THREE.BoxGeometry(0.62, 0.052, 0.62);
-    for (const spec of LINEUP_SPECS) {
-      const pad = new THREE.Mesh(padGeo, brassMat);
-      pad.position.set(spec.x, spec.y - 0.008, spec.z);
-      pad.receiveShadow = true;
-      this.worldRoot.add(pad);
+    const addMerged = (geos: THREE.BufferGeometry[], mat: THREE.Material, recvShadow: boolean) => {
+      const m = new THREE.Mesh(mergeGeometries(geos, false)!, mat);
+      for (const g of geos) g.dispose();
+      m.receiveShadow = recvShadow;
+      this.worldRoot.add(m);
+      this.stageMeshes.push(m);
+    };
+    addMerged(walnutGeos, darkWalnutMat, true);
+    addMerged(brassGeos, brassMat, false);
+    addMerged(pineGeos, warmPineMat, true);
 
+    // 全部 10 座圆形拉丝金转盘底座单 InstancedMesh 合批（1 Draw Call 替代 10 Draw Calls！）
+    const padGeo = new THREE.CylinderGeometry(0.32, 0.35, 0.052, 24);
+    const padInst = new THREE.InstancedMesh(padGeo, brassMat, LINEUP_SPECS.length);
+    padInst.receiveShadow = true;
+    const _pm4 = new THREE.Matrix4();
+    for (let i = 0; i < LINEUP_SPECS.length; i++) {
+      const spec = LINEUP_SPECS[i];
+      _pm4.makeTranslation(spec.x, spec.y - 0.008, spec.z);
+      padInst.setMatrixAt(i, _pm4);
+    }
+    padInst.instanceMatrix.needsUpdate = true;
+    this.worldRoot.add(padInst);
+    this.stageMeshes.push(padInst);
+
+    // 逐个实例化全部 10 款《逃离鸭科夫》级鹅鸭手办标本
+    for (const spec of LINEUP_SPECS) {
       const holder = new THREE.Group();
       holder.position.set(spec.x, spec.y + 0.018, spec.z);
       const sc = spec.scale ?? 1;
@@ -309,7 +347,11 @@ export class WormGallery {
         isBoss: spec.isBoss,
         weapon: spec.weapon,
       });
-      // 武器挂架并入旋转组外侧展示位：随角色 360° 旋转且绝不遮挡体素五官与肚腩
+      // 图鉴 10 角色同框时仅主躯干与头部投射影（省 16 次影图 Draw Call 且视觉接触影 100% 饱满！）
+      for (const m of rig.meshes) {
+        if (m.name === 'wings' || m.name === 'neck') m.castShadow = false;
+      }
+      // 武器挂架并入旋转组外侧展示位：随角色 360° 旋转且绝不遮挡正面战术背心与五官
       rig.turnGroup.add(rig.aimPivot);
       rig.aimPivot.position.set(-0.27, 0.25, 0.14);
       rig.aimPivot.rotation.set(0, -1.15, 0.22);
@@ -318,7 +360,7 @@ export class WormGallery {
       holder.add(rig.root);
       this.worldRoot.add(holder);
 
-      this.items.push({ spec, rig, holder, pad });
+      this.items.push({ spec, rig, holder });
     }
     void BRASS;
     void BRASS_BRIGHT;

@@ -295,11 +295,11 @@ export class PlazaStage {
     this.root.visible = false;
     scene.add(this.root);
 
-    // 1. 专属广场暖阳实时投影灯光组（局部坐标位于 PLAZA_Y，保证旋转台与草坪拥有清透海岸阳光与柔和阴影！）
-    const hemi = new THREE.HemisphereLight(0xc4eeff, 0x4f942c, 0.85);
-    this.sunLight = new THREE.DirectionalLight(0xfff5dc, 1.75);
-    this.sunLight.position.set(-3.2, 5.8, 4.2);
-    this.sunLight.target.position.set(0, 0.2, 0.3);
+    // 1. 专属广场《逃离鸭科夫》暖奶油太阳 + 冷天暖地三色环境光 + 柔和阴影组（彻底隔离战斗场景光色污染）
+    const hemi = new THREE.HemisphereLight(0xb2d8f8, 0xb06c46, 0.82);
+    this.sunLight = new THREE.DirectionalLight(0xffe8cc, 2.05);
+    this.sunLight.position.set(-3.2, 5.8, 4.4);
+    this.sunLight.target.position.set(0, 0.25, 0.35);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 0.5;
@@ -308,10 +308,12 @@ export class PlazaStage {
     this.sunLight.shadow.camera.right = 3.8;
     this.sunLight.shadow.camera.top = 3.8;
     this.sunLight.shadow.camera.bottom = -2.6;
-    this.sunLight.shadow.bias = -0.0008;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.018;
+    this.sunLight.shadow.radius = 3.0;
 
-    const rim = new THREE.DirectionalLight(0x5ce8ff, 0.72);
-    rim.position.set(3.4, 2.6, -2.5);
+    const rim = new THREE.DirectionalLight(0xc2e6ff, 0.58);
+    rim.position.set(3.4, 2.8, -2.6);
     rim.target.position.set(0, 0.5, 0.4);
     this.lightGroup.add(hemi, this.sunLight, this.sunLight.target, rim, rim.target);
     this.root.add(this.lightGroup);
