@@ -16,6 +16,7 @@
 - **UI 铁律（11-28 Supercell 重塑新基线，旧版军火木箱无字 UI 已归档为历史演进）**：全套界面按 Supercell《荒野乱斗》×《爆裂小队》商业成品水准打造——采用 `1536×1024` 设计空间 + 九宫格边缘锚点多分辨率自适应（`16:9` / `20:9` 全面屏零裁切）、45° 斜切双层高光描边面板（`drawSkewPanel`）、高对比重描边斜体标题字（`drawBrawlText`）、全定制高精体素 WebP 图集与纯矢量几何符号（**严禁使用任何系统彩色 Emoji 或生僻 Unicode 字符充当图标**），配合贝塞尔飞币/飞章粒子、数字滚动与开箱逐件揭晓动效。（早期 `worm-01~09` 的纯 3D 木箱无字 UI 规则仅保留在第五节历史记录中备查。）
 - 玩家看到的文字由 agy 写、我核对（不把策划案式的说明放到玩家界面上）。agy 的用法：`agy -p "$(cat 说明.md)" --model gemini-3.8-flash-high --print-timeout 540s`（把说明直接塞进提示词）。说明和成品放 `docs/agy/`。
 - 构建只放桌面（`%USERPROFILE%\Desktop`），不发 Artifact；文件名 `嘎嘎乱炸_试玩.html`（已正式定名，严禁覆盖同桌面的 `轰虫战纪_试玩.html` 或 `弹射实验室_试玩.html`）。每次给用户看的构建打 tag（`worm-NN`），并在第五节记一行。
+- **推送铁律（2026-11-30 新增）**：只要用户说「推 / 推 github / 推送」，**默认必须先完整打包校验再推 GitHub Pages**——依次执行 `npm run font`（如有新增文字）、`npm run check`（验证 `tsc` + `vitest` + 打包 `dist/index.html`）、`npm run wx`（校验微信包）并同步更新桌面 `嘎嘎乱炸_试玩.html`，确认 0 报错后再提交推送 `main`（及对应 tag），触发 `.github/workflows/pages.yml` 自动部署至 GitHub Pages（`https://rare1fy.github.io/QuackBoom/`）。
 - git：不用 `git stash`、`checkout --`、`restore`、`reset --hard`；只提交自己改的文件；提交信息结尾 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
 - 机械的、要求写得清清楚楚的活可以派子代理并行推进；审美、判断、实机截图视觉审查与验收必须亲自把关。
 
