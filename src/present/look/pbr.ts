@@ -819,13 +819,16 @@ export interface PbrVertexMatOpts {
   defaultRoughness?: number;
   defaultMetalness?: number;
   boxUvBevel?: boolean;
+  /** Blender 平滑网格潮玩软陶英雄着色（无需 aUnitBox 属性） */
+  smoothHero?: boolean;
 }
 
 const sharedPbrCache = new Map<string, THREE.MeshStandardMaterial>();
 
 /**
  * 获取支持顶点色 + 逐顶点 `aPbr(roughness, metalness)` 属性的共享 PBR 材质。
- * 若开启 `boxUvBevel`，自动利用 `aUnitBox` 对武器块体做丝滑圆角法线倒角。
+ * 若开启 `boxUvBevel`，自动利用 `aUnitBox` 对武器块体做丝滑圆角法线倒角；
+ * 若开启 `smoothHero`，为 Blender 平滑软陶武器提供同套英雄级色阶与阴影偏移着色。
  */
 export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandardMaterial {
   const flat = !!opts.flatShading;
@@ -835,7 +838,9 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
   const defR = opts.defaultRoughness ?? 0.58;
   const defM = opts.defaultMetalness ?? 0.06;
   const boxBev = !!opts.boxUvBevel;
-  const key = `${flat ? 1 : 0}|${envI.toFixed(2)}|${rimS.toFixed(2)}|${rimHex}|${defR.toFixed(2)}|${defM.toFixed(2)}|${boxBev ? 1 : 0}`;
+  const smoothHero = !!opts.smoothHero;
+  const heroStyled = boxBev || smoothHero;
+  const key = `${flat ? 1 : 0}|${envI.toFixed(2)}|${rimS.toFixed(2)}|${rimHex}|${defR.toFixed(2)}|${defM.toFixed(2)}|${boxBev ? 1 : 0}|${smoothHero ? 1 : 0}`;
   const hit = sharedPbrCache.get(key);
   if (hit) return hit;
 
@@ -916,9 +921,9 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
           vec3 vDir = normalize(vViewPosition);
           float nDotV = clamp(dot(nV, vDir), 0.0, 1.0);
           ${
-            boxBev
+            heroStyled
               ? `
-          // 武器同步真实世界光照的潮玩软陶 PBR + 色彩偏移阴影 + 仅向光倒角高光（0 脏黑线）
+          // 武器同步真实世界光照的潮玩软陶 PBR + 色彩偏移阴影 + 柔和边缘光（0 脏黑线）
           vec3 baseAlb = max(diffuseColor.rgb, vec3(0.015));
           float albLum = max(dot(baseAlb, vec3(0.299, 0.587, 0.114)), 0.04);
           float nonMetal = max(0.15, 1.0 - metalnessFactor);
@@ -939,7 +944,9 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
 
           vec3 specOut = (reflectedLight.directSpecular + reflectedLight.indirectSpecular) * uSpecBoost;
           vec3 outCol = styledDiff + specOut + totalEmissiveRadiance;
-
+          ${
+            boxBev
+              ? `
           if (length(vUnitBox) > 0.1) {
             vec3 ub = abs(vUnitBox);
             float m1 = max(ub.x, max(ub.y, ub.z));
@@ -950,6 +957,8 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
               vec3 tintedInk = baseAlb * vec3(0.22, 0.19, 0.28) + vec3(0.02, 0.015, 0.035);
               outCol = mix(outCol, tintedInk, edgeBand * (1.0 - finalLit) * 0.38 * uCharInk);
             }
+          }`
+              : ''
           }
           float rimPow = mix(2.7, 2.2, uBandSoft);
           float rimRaw = pow(1.0 - nDotV, rimPow) * (smoothstep(-0.3, 0.6, nV.y) * 0.75 + 0.25);
@@ -1173,6 +1182,123 @@ export function createActorPbrMat(isUi = false): ActorPbrMaterial {
         );
   };
   mat.customProgramCacheKey = () => `worm_actor_vox_pbr_v3_${isUi ? 'ui' : 'w'}`;
+  return mat;
+}
+
+/**
+ * 为 Blender 5.2 平滑《逃离鸭科夫》软陶角色创建专属 PBR 材质（仅需 position / normal / color / aPbr，0 冗余体素属性）：
+ * 完整继承五套画风联动、清透色彩偏移阴影、暖陶大地反弹、侧上天光轮廓亮边、可选微勾线与受创脆皮烤鸭釉面！
+ */
+export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
+  const roastUniform = { value: 0 };
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 1.0,
+    metalness: 1.0,
+    envMapIntensity: isUi ? 0.64 : 0.80,
+  }) as ActorPbrMaterial;
+  mat.roastUniform = roastUniform;
+
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uRoast = roastUniform;
+    sh.uniforms.uWrap = LOOK_UNIFORMS.uWrap;
+    sh.uniforms.uBandSoft = LOOK_UNIFORMS.uBandSoft;
+    sh.uniforms.uShCool = LOOK_UNIFORMS.uShCool;
+    sh.uniforms.uShWarm = LOOK_UNIFORMS.uShWarm;
+    sh.uniforms.uShTintAmt = LOOK_UNIFORMS.uShTintAmt;
+    sh.uniforms.uGroundBounce = LOOK_UNIFORMS.uGroundBounce;
+    sh.uniforms.uBounceAmt = LOOK_UNIFORMS.uBounceAmt;
+    sh.uniforms.uRimCol = LOOK_UNIFORMS.uRimCol;
+    sh.uniforms.uRimAmt = LOOK_UNIFORMS.uRimAmt;
+    sh.uniforms.uSpecBoost = LOOK_UNIFORMS.uSpecBoost;
+    sh.uniforms.uHeroSat = LOOK_UNIFORMS.uHeroSat;
+    sh.uniforms.uCharInk = LOOK_UNIFORMS.uCharInk;
+
+    sh.vertexShader =
+      'attribute vec2 aPbr;\nvarying vec2 vPbr;\nvarying vec3 vWorldNrm;\n' +
+      sh.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+          vWorldNrm = normalize(mat3(modelMatrix) * objectNormal);`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vPbr = aPbr;`,
+        );
+
+    sh.fragmentShader =
+      'varying vec2 vPbr;\nvarying vec3 vWorldNrm;\n' +
+      'uniform float uRoast;\nuniform float uWrap;\nuniform float uBandSoft;\n' +
+      'uniform vec3 uShCool;\nuniform vec3 uShWarm;\nuniform float uShTintAmt;\nuniform vec3 uGroundBounce;\nuniform float uBounceAmt;\n' +
+      'uniform vec3 uRimCol;\nuniform float uRimAmt;\nuniform float uSpecBoost;\nuniform float uHeroSat;\nuniform float uCharInk;\n' +
+      sh.fragmentShader
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          vec2 pm = (vPbr.x + vPbr.y < 0.001) ? vec2(0.56, 0.02) : vPbr;
+          float rGlaze = mix(pm.x, min(pm.x, 0.20), clamp(uRoast, 0.0, 1.0) * 0.85);
+          roughnessFactor = clamp(rGlaze, 0.08, 0.98);`,
+        )
+        .replace(
+          '#include <metalnessmap_fragment>',
+          `#include <metalnessmap_fragment>
+          vec2 pm2 = (vPbr.x + vPbr.y < 0.001) ? vec2(0.56, 0.02) : vPbr;
+          metalnessFactor = clamp(pm2.y, 0.0, 1.0);`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `{
+            vec3 nView = normalize(normal);
+            vec3 vDir = normalize(vViewPosition);
+            float nDotV = clamp(dot(nView, vDir), 0.0, 1.0);
+            vec3 baseAlb = max(diffuseColor.rgb, vec3(0.015));
+            float albLum = max(dot(baseAlb, vec3(0.299, 0.587, 0.114)), 0.04);
+            float nonMetal = max(0.15, 1.0 - metalnessFactor);
+
+            float dirIrr = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114)) / max(albLum * nonMetal, 0.03);
+            float lit = clamp(dirIrr * 1.48, 0.0, 1.0);
+            float softLit = mix(lit, smoothstep(0.05, 0.72, lit), 0.34);
+            float bandLit = smoothstep(0.13, 0.29, lit) * 0.62 + smoothstep(0.56, 0.74, lit) * 0.38;
+            float finalLit = mix(softLit, bandLit, uBandSoft);
+            float shMask = 1.0 - smoothstep(0.05, 0.62, finalLit);
+
+            float warmK = clamp((baseAlb.r - baseAlb.b) * 1.35 + (baseAlb.r + baseAlb.g * 0.45 - baseAlb.b * 1.45) * 0.35, 0.0, 1.0);
+            vec3 shTint = mix(uShCool, uShWarm, warmK);
+            vec3 styledDiff = reflectedLight.directDiffuse * mix(1.0, 0.76 + 0.46 * finalLit, 0.42 + 0.46 * uBandSoft)
+                            + reflectedLight.indirectDiffuse * mix(vec3(1.0), shTint * 1.26, shMask * uShTintAmt)
+                            + baseAlb * (1.0 - metalnessFactor) * uWrap * (0.34 + 0.66 * finalLit);
+
+            vec3 wNrm = normalize(vWorldNrm);
+            float downMask = pow(clamp(-wNrm.y * 0.65 + 0.35, 0.0, 1.0), 1.35);
+            styledDiff += baseAlb * (1.0 - metalnessFactor) * uGroundBounce * downMask * uBounceAmt;
+
+            float dLum = dot(styledDiff, vec3(0.2126, 0.7152, 0.0722));
+            styledDiff = mix(vec3(dLum), styledDiff, uHeroSat);
+
+            vec3 specOut = (reflectedLight.directSpecular + reflectedLight.indirectSpecular) * uSpecBoost;
+            vec3 outCol = styledDiff + specOut + totalEmissiveRadiance;
+
+            float topSide = smoothstep(-0.32, 0.65, nView.y) * 0.75 + 0.25;
+            float rimPow = mix(2.7, 2.15, uBandSoft);
+            float rimRaw = pow(1.0 - nDotV, rimPow) * topSide;
+            float rimVal = mix(rimRaw, smoothstep(0.24, 0.44, rimRaw) * 0.85, uBandSoft * 0.72);
+            outCol += uRimCol * rimVal * uRimAmt * ${isUi ? '0.82' : '1.0'} * (0.45 + 0.55 * baseAlb) * (0.55 + 0.45 * (1.0 - shMask * 0.45));
+
+            if (uCharInk > 0.01) {
+              float sil = smoothstep(0.56, 0.80, 1.0 - nDotV);
+              vec3 tintedInk = baseAlb * vec3(0.20, 0.17, 0.27) + vec3(0.022, 0.016, 0.040);
+              outCol = mix(outCol, tintedInk, sil * 0.88 * uCharInk);
+            }
+
+            outgoingLight = outCol;
+          }
+          #include <opaque_fragment>`,
+        );
+  };
+  mat.customProgramCacheKey = () => `worm_actor_smooth_pbr_v1_${isUi ? 'ui' : 'w'}`;
   return mat;
 }
 

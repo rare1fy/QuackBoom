@@ -8,6 +8,7 @@ import { initPrims } from './present/engine/prims';
 import { FX } from './present/engine/clock';
 import { PX, PXU, readPixelFlag, installPixelKeys, setPixel } from './present/look/pixel';
 import { fontsReady } from './present/ui3d/bodyFont';
+import { duckovModelsReady } from './present/worm/duckovModels';
 import { WormShow } from './present/worm/show';
 import './audio/audio';
 
@@ -52,7 +53,7 @@ dh.add({
 });
 dh.install();
 
-fontsReady.then(() => {
+Promise.all([fontsReady, duckovModelsReady]).then(() => {
   // 默认启用原生满分辨率高清 3D Low-Poly / 体素渲染（4× MSAA 抗锯齿 + 顺滑辉光；可通过 ?px=1 / ?px=2 或 P / [ ] 键及调参面板实时对比）
   {
     const href = typeof location !== 'undefined' ? location.href : '';

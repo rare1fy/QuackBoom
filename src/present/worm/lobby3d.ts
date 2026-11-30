@@ -1183,7 +1183,7 @@ export class WormLobby {
         ctx.rect(536, 0, 132, 128);
         ctx.clip();
         if (showChonkerBust && (!nextJ.heroId || nextJ.heroId === 'chonker')) {
-          drawBrawlIcon(ctx, 'a1_chonker', 598, 73, 114);
+          drawHeroPortrait(ctx, 'chonker', 598, 76, 112);
         } else if (nextJ.heroId) {
           drawHeroPortrait(ctx, nextJ.heroId, 598, 76, 112);
         } else if (nextJ.emoteId) {
@@ -1899,9 +1899,11 @@ export class WormLobby {
         ctx.restore();
         drawBrawlEmoteIcon(ctx, emSp.icon, 74, 86, 98);
         drawBrawlText(ctx, emSp.bubbleText, 168, 86, {
-          size: 32,
-          color: '#1b2640',
-          strokeW: 0,
+          size: 30,
+          color: '#ff9618',
+          botColor: '#ff3e1c',
+          strokeW: 4.8,
+          shadowY: 2.0,
           maxWidth: 112,
         });
       });

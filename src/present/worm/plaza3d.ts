@@ -285,6 +285,7 @@ export class PlazaStage {
   private gravePreviewGroup = new THREE.Group();
   private gravePreviewMeshes!: Record<GraveId, THREE.Object3D>;
   private shownGraveId: GraveId = 'classic';
+  showGravePreview = false;
 
   heroYaw = 0.24;
   private jumpY = 0;
@@ -1017,9 +1018,9 @@ export class PlazaStage {
         weapon: sp.favWeapon,
       });
       this.captainRig.turnGroup.add(this.captainRig.aimPivot);
-      this.captainRig.aimPivot.position.set(-0.31, 0.16, 0.21);
-      this.captainRig.aimPivot.rotation.set(0, -1.02, 0.12);
-      this.captainRig.aimPivot.scale.setScalar(0.76);
+      this.captainRig.aimPivot.position.set(-0.34, 0.21, 0.23);
+      this.captainRig.aimPivot.rotation.set(0, -1.02, 0.14);
+      this.captainRig.aimPivot.scale.setScalar(0.75);
       this.captainAnchor.add(this.captainRig.root);
       const baseSc = 0.96 * sp.bodyScale;
       this.captainAnchor.scale.setScalar(baseSc);
@@ -1050,7 +1051,7 @@ export class PlazaStage {
           weapon: sp.favWeapon,
         });
         rig.turnGroup.add(rig.aimPivot);
-        rig.aimPivot.position.set(-0.26, 0.25, 0.14);
+        rig.aimPivot.position.set(-0.31, 0.24, 0.18);
         rig.aimPivot.rotation.set(0, -1.1, 0.2);
         rig.aimPivot.scale.setScalar(0.72);
         rig.turnGroup.rotation.y = syaw;
@@ -1182,8 +1183,8 @@ export class PlazaStage {
       weapon: sp.favWeapon,
     });
     this.rewardHeroRig.turnGroup.add(this.rewardHeroRig.aimPivot);
-    this.rewardHeroRig.aimPivot.position.set(-0.31, 0.16, 0.21);
-    this.rewardHeroRig.aimPivot.rotation.set(0, -1.02, 0.12);
+    this.rewardHeroRig.aimPivot.position.set(-0.34, 0.21, 0.23);
+    this.rewardHeroRig.aimPivot.rotation.set(0, -1.02, 0.14);
     this.rewardHeroRig.aimPivot.scale.setScalar(0.75);
     this.rewardHeroAnchor.add(this.rewardHeroRig.root);
     this.rewardPopT = 0.01;
@@ -1211,9 +1212,9 @@ export class PlazaStage {
     this.chestStage.visible = showChest;
     this.captainAnchor.visible = showCaptain;
     this.captainShadow.visible = showCaptain;
-    this.gravePreviewGroup.visible = isHangar;
+    this.gravePreviewGroup.visible = isHangar && this.showGravePreview;
     this.squadGroup.visible = focus === 'home';
-    if (isHangar) {
+    if (this.gravePreviewGroup.visible) {
       this.gravePreviewGroup.rotation.y = -0.35 + Math.sin(time * 1.4) * 0.18;
     }
 

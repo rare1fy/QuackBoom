@@ -1,0 +1,83 @@
+"""
+Composite the 6 transparent Blender 5.2 hero bust renders into `src/assets/ui/brawl_portraits.webp`
+(720x480, 3x2 grid of 240x240 cells matching BRAWL_PORTRAITS in brawlAtlasData.ts)
+with a crisp dark Brawl-Stars-style comic sticker outline and vibrant color polish.
+"""
+
+import os
+from PIL import Image, ImageEnhance, ImageFilter
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+RAW_DIR = os.path.join(ROOT, "docs", "blender_assets", "portraits_raw")
+OUT_WEBP = os.path.join(ROOT, "src", "assets", "ui", "brawl_portraits.webp")
+OUT_PREVIEW = os.path.join(ROOT, "docs", "blender_assets", "brawl_portraits_preview.png")
+
+ORDER = [
+    ("snowball",   0, 0),
+    ("squeaky",    1, 0),
+    ("mallard",    2, 0),
+    ("chonker",    0, 1),
+    ("white_boss", 1, 1),
+    ("lion_king",  2, 1),
+]
+
+CELL = 240
+
+
+def style_portrait(img: Image.Image) -> Image.Image:
+    rgba = img.convert("RGBA")
+    # Crop tightly around non-transparent content
+    alpha = rgba.split()[3]
+    bbox = alpha.getbbox()
+    if bbox:
+        rgba = rgba.crop(bbox)
+
+    # Fit into 214x214 inside 240x240 cell so dark sticker outline has generous breathing room
+    max_inner = 212
+    w, h = rgba.size
+    sc = min(max_inner / max(1, w), max_inner / max(1, h))
+    nw, nh = max(1, int(round(w * sc))), max(1, int(round(h * sc)))
+    rgba = rgba.resize((nw, nh), Image.Resampling.LANCZOS)
+
+    # Crisp color & contrast pop matching Supercell UI brightness
+    rgb = rgba.convert("RGB")
+    rgb = ImageEnhance.Contrast(rgb).enhance(1.10)
+    rgb = ImageEnhance.Color(rgb).enhance(1.14)
+    rgb = ImageEnhance.Brightness(rgb).enhance(1.04)
+    a_ch = rgba.split()[3]
+    rgba = Image.merge("RGBA", (*rgb.split(), a_ch))
+
+    canvas = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
+    ox = (CELL - nw) // 2
+    oy = CELL - nh - 8  # sit cleanly near bottom of avatar card
+    canvas.paste(rgba, (ox, oy), rgba)
+
+    # Thick crisp dark sticker outline via circular MaxFilter dilation on alpha
+    a_full = canvas.split()[3]
+    # Hard alpha threshold for clean sticker silhouette
+    a_hard = a_full.point(lambda p: 255 if p > 96 else 0)
+    outline_mask = a_hard.filter(ImageFilter.MaxFilter(11)).filter(ImageFilter.GaussianBlur(0.8))
+    outline_mask = outline_mask.point(lambda p: min(255, int(p * 1.4)))
+
+    outline_layer = Image.new("RGBA", (CELL, CELL), (24, 18, 28, 0))
+    outline_layer.putalpha(outline_mask)
+
+    final_cell = Image.alpha_composite(outline_layer, canvas)
+    return final_cell
+
+
+def main():
+    atlas = Image.new("RGBA", (CELL * 3, CELL * 2), (0, 0, 0, 0))
+    for hero_id, col, row in ORDER:
+        p = os.path.join(RAW_DIR, f"{hero_id}.png")
+        im = Image.open(p)
+        styled = style_portrait(im)
+        atlas.paste(styled, (col * CELL, row * CELL), styled)
+
+    atlas.save(OUT_WEBP, format="WEBP", quality=92, method=6)
+    atlas.save(OUT_PREVIEW, format="PNG")
+    print(f"[Portraits] Packed 6 Blender portraits -> {OUT_WEBP} ({os.path.getsize(OUT_WEBP) / 1024:.1f} KB)")
+
+
+if __name__ == "__main__":
+    main()

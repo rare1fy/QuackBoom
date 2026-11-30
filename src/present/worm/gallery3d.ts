@@ -385,7 +385,7 @@ export class WormGallery {
       }
       // 武器挂架并入旋转组外侧展示位：随角色 360° 旋转且绝不遮挡正面战术背心与五官
       rig.turnGroup.add(rig.aimPivot);
-      rig.aimPivot.position.set(-0.27, 0.25, 0.14);
+      rig.aimPivot.position.set(-0.31, 0.24, 0.18);
       rig.aimPivot.rotation.set(0, -1.15, 0.22);
       rig.aimPivot.scale.setScalar(0.72);
       rig.turnGroup.rotation.y = this.yaw;

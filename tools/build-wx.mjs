@@ -28,7 +28,7 @@ const wxAssetPlugin = {
       loader: 'js',
     }));
 
-    build.onResolve({ filter: /\.(webp|png|mp3)(\?inline)?$/ }, args => {
+    build.onResolve({ filter: /\.(webp|png|mp3|bin)(\?inline)?$/ }, args => {
       const cleanRel = args.path.replace(/\?inline$/, '');
       const abs = path.resolve(args.resolveDir, cleanRel);
       return { path: abs, namespace: 'wx-asset-file' };

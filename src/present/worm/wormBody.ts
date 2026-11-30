@@ -7,10 +7,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { VoxChar } from '../look/voxkit';
 import { glow } from '../look/toon';
-import { createActorPbrMat, getSharedPbrMat, type ActorPbrMaterial } from '../look/pbr';
+import { createActorPbrMat, createSmoothActorPbrMat, getSharedPbrMat, type ActorPbrMaterial } from '../look/pbr';
 import type { Bone } from '../actors/rig';
 import type { BirdKind, SpeciesId, WeaponId } from '../../core/worm/data';
 import { buildWeaponMesh } from './weapons3d';
+import { getDuckovModel, type DuckovModelParts } from './duckovModels';
 
 /** 角色单体素格边长（米）：与体素武器与初代炮虫完全一致（0.054m） */
 export const WORM_CELL = 0.054;
@@ -815,7 +816,369 @@ function populateWormVox(v: VoxChar, team: 0 | 1, hat: number, pal: TeamPalette,
   };
 }
 
-/** 构建单只 1:1 肖像级 PBR 倒角体素肥鸭 / 大鹅 / 经典炮虫完整骨骼演员 */
+let sharedDuckovEyeMat: THREE.MeshStandardMaterial | null = null;
+let sharedDuckovBrowMat: THREE.MeshStandardMaterial | null = null;
+let sharedDuckovBrowGeo: THREE.BufferGeometry | null = null;
+
+function getDuckovEyeMat(): THREE.Material {
+  if (!sharedDuckovEyeMat) {
+    sharedDuckovEyeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.12,
+      metalness: 0.0,
+    });
+  }
+  return sharedDuckovEyeMat;
+}
+
+function getDuckovBrowMat(): THREE.Material {
+  if (!sharedDuckovBrowMat) {
+    sharedDuckovBrowMat = new THREE.MeshStandardMaterial({
+      color: 0x231a16,
+      roughness: 0.52,
+      metalness: 0.0,
+    });
+  }
+  return sharedDuckovBrowMat;
+}
+
+function getDuckovBrowGeo(): THREE.BufferGeometry {
+  if (!sharedDuckovBrowGeo) {
+    // Sleek rounded soft-clay pill bar along X, matching Blender's minimalist stick eyebrow (1 shared InstancedMesh = 1 DC!)
+    const g = new THREE.CapsuleGeometry(0.0068, 0.050, 4, 8);
+    g.rotateZ(Math.PI / 2);
+    sharedDuckovBrowGeo = g;
+  }
+  return sharedDuckovBrowGeo;
+}
+
+function getDuckovBrowRestEuler(charId: string): {
+  l: [number, number, number];
+  r: [number, number, number];
+  scaleX: number;
+} {
+  // Right-handed Three.js (+X = char left, +Y = up, +Z = forward):
+  // +Z rot tilts +X end UP (so for left brow at +X: +Z tilts outer UP / inner DOWN = fierce \ / !)
+  const yaw = 0.36; // wrap gently along curved forehead
+  switch (charId) {
+    case 'char:duck_snowball':
+    case 'char:duck_chonker':
+      return { l: [0, yaw, 0], r: [0, -yaw, 0], scaleX: 1.02 };
+    case 'char:duck_squeaky':
+      return { l: [0, yaw, -0.22], r: [0, -yaw, 0.22], scaleX: 0.84 };
+    case 'char:goose_white_boss':
+      return { l: [0, yaw, -0.24], r: [0, -yaw, 0.05], scaleX: 0.92 };
+    case 'char:goose_lion_king':
+      return { l: [0, yaw, 0.26], r: [0, -yaw, -0.26], scaleX: 0.96 };
+    default:
+      // Mallard, enemy geese, red boss, emperor boss: fierce V-scowl (\ /)
+      return { l: [0, yaw, 0.42], r: [0, -yaw, -0.42], scaleX: 1.04 };
+  }
+}
+
+function resolveDuckovCharId(
+  team: 0 | 1,
+  bird: BirdKind,
+  hat: number,
+  slot: number,
+  isBoss: boolean,
+): string {
+  const hIdx = ((hat % 4) + 4) % 4;
+  if (bird === 'duck') {
+    const map = ['char:duck_snowball', 'char:duck_squeaky', 'char:duck_mallard', 'char:duck_chonker'];
+    return map[hIdx] ?? 'char:duck_snowball';
+  }
+  if (isBoss) {
+    return hat === 3 ? 'char:goose_boss_emperor' : 'char:goose_boss_red';
+  }
+  const variant = ((slot % 4) + 4) % 4;
+  const isLionGoose = variant === 1;
+  const isFriendlyWhiteBoss = team === 0 && !isLionGoose;
+  if (isLionGoose) return 'char:goose_lion_king';
+  if (isFriendlyWhiteBoss) return 'char:goose_white_boss';
+  return `char:goose_enemy_${hIdx}`;
+}
+
+/** 从 Blender 5.2 导出的 DKV1 软陶平滑模型装配完整 WormRig 骨骼演员（零间隙、共享几何体、支持烤鸭釉面与全动作） */
+function buildDuckovBlenderRig(
+  charId: string,
+  parts: DuckovModelParts,
+  team: 0 | 1,
+  bird: BirdKind,
+  species: SpeciesId,
+  pal: TeamPalette,
+  isUi: boolean,
+  isBoss: boolean,
+  weapon?: WeaponId | null,
+): WormRig {
+  const disposables: Array<{ dispose(): void }> = [];
+  const solidMat = createSmoothActorPbrMat(isUi);
+  disposables.push(solidMat);
+
+  const modelRoot = new THREE.Group();
+  modelRoot.name = 'duckov_model_root';
+
+  const bones: Record<string, Bone> = {};
+  const meshes: THREE.Mesh[] = [];
+
+  const makeBone = (name: string, parent: THREE.Object3D, px: number, py: number, pz: number): Bone => {
+    const b = new THREE.Object3D() as Bone;
+    b.name = name;
+    b.position.set(px, py, pz);
+    parent.add(b);
+    bones[name] = b;
+    return b;
+  };
+
+  const attachPart = (
+    partName: string,
+    parent: THREE.Object3D,
+    mat: THREE.Material,
+    registerActorMesh: boolean,
+    castShadow: boolean,
+  ): THREE.Mesh | null => {
+    const p = parts[partName];
+    if (!p) return null;
+    const m = new THREE.Mesh(p.geo, mat);
+    m.name = partName;
+    m.userData.sharedGeo = true;
+    m.castShadow = !isUi && castShadow;
+    m.receiveShadow = !isUi && registerActorMesh;
+    parent.add(m);
+    if (registerActorMesh) meshes.push(m);
+    return m;
+  };
+
+  const piv = (name: string): [number, number, number] => parts[name]?.pivot ?? [0, 0, 0];
+
+  const pBelly = piv('belly');
+  const bellyBone = makeBone('belly', modelRoot, pBelly[0], pBelly[1], pBelly[2]);
+  attachPart('belly', bellyBone, solidMat, true, true);
+
+  const pWings = piv('wings');
+  const wingsBone = makeBone('wings', bellyBone, pWings[0] - pBelly[0], pWings[1] - pBelly[1], pWings[2] - pBelly[2]);
+  attachPart('wings', wingsBone, solidMat, true, false);
+
+  let headParent: THREE.Object3D = bellyBone;
+  let headParentPiv = pBelly;
+  if (parts.neck) {
+    const pNeck = piv('neck');
+    const neckBone = makeBone('neck', bellyBone, pNeck[0] - pBelly[0], pNeck[1] - pBelly[1], pNeck[2] - pBelly[2]);
+    attachPart('neck', neckBone, solidMat, true, true);
+    headParent = neckBone;
+    headParentPiv = pNeck;
+  }
+
+  const pHead = piv('head');
+  const headBone = makeBone(
+    'head',
+    headParent,
+    pHead[0] - headParentPiv[0],
+    pHead[1] - headParentPiv[1],
+    pHead[2] - headParentPiv[2],
+  );
+  attachPart('head', headBone, solidMat, true, true);
+
+  const pJaw = piv('jaw');
+  const jawBone = makeBone('jaw', headBone, pJaw[0] - pHead[0], pJaw[1] - pHead[1], pJaw[2] - pHead[2]);
+  attachPart('jaw', jawBone, solidMat, true, false);
+
+  if (parts.bandTail) {
+    const pBand = piv('bandTail');
+    const bandBone = makeBone('bandTail', headBone, pBand[0] - pHead[0], pBand[1] - pHead[1], pBand[2] - pHead[2]);
+    attachPart('bandTail', bandBone, solidMat, true, false);
+  }
+
+  for (const b of Object.values(bones)) {
+    b.rest = { p: b.position.clone(), r: b.rotation.clone(), s: b.scale.clone() };
+  }
+
+  // Pure-black minimalist dot/half-dot eyes are merged into `head` (0 extra Draw Call!); keep lightweight pupilL/R anchors
+  const pEye = piv('eyeDots');
+  const pupilHomeY = pEye[1] - pHead[1];
+  const pupilHomeZ = pEye[2] - pHead[2];
+  const pupilL = new THREE.Group();
+  pupilL.position.set(pEye[0] - pHead[0], pupilHomeY, pupilHomeZ);
+  if (parts.eyeDots) {
+    attachPart('eyeDots', pupilL, getDuckovEyeMat(), false, false);
+  }
+  headBone.add(pupilL);
+
+  const pupilR = new THREE.Group();
+  headBone.add(pupilR);
+
+  // Expressive minimalist stick eyebrows via single InstancedMesh(2) = 1 Draw Call total!
+  const pBrowL = piv('browL');
+  const pBrowR = piv('browR');
+  const browRest = getDuckovBrowRestEuler(charId);
+  const browInst = new THREE.InstancedMesh(getDuckovBrowGeo(), getDuckovBrowMat(), 2);
+  browInst.userData.sharedGeo = true;
+  browInst.castShadow = false;
+  browInst.receiveShadow = false;
+  browInst.frustumCulled = false;
+  headBone.add(browInst);
+
+  const browPivotL = new THREE.Object3D();
+  browPivotL.position.set(pBrowL[0] - pHead[0], pBrowL[1] - pHead[1], pBrowL[2] - pHead[2]);
+  browPivotL.rotation.set(browRest.l[0], browRest.l[1], browRest.l[2]);
+  const browL = new THREE.Object3D();
+  browPivotL.add(browL);
+
+  const browPivotR = new THREE.Object3D();
+  browPivotR.position.set(pBrowR[0] - pHead[0], pBrowR[1] - pHead[1], pBrowR[2] - pHead[2]);
+  browPivotR.rotation.set(browRest.r[0], browRest.r[1], browRest.r[2]);
+  const browR = new THREE.Object3D();
+  browPivotR.add(browR);
+  headBone.add(browPivotL, browPivotR);
+
+  const _bm4 = new THREE.Matrix4();
+  const _bq = new THREE.Quaternion();
+  const _bs = new THREE.Vector3(browRest.scaleX, 1, 1);
+  const _bp = new THREE.Vector3();
+  const _be = new THREE.Euler();
+  const syncFace = () => {
+    _bp.copy(browPivotL.position).add(browL.position);
+    _be.set(
+      browPivotL.rotation.x + browL.rotation.x,
+      browPivotL.rotation.y + browL.rotation.y,
+      browPivotL.rotation.z + browL.rotation.z,
+    );
+    _bq.setFromEuler(_be);
+    _bm4.compose(_bp, _bq, _bs);
+    browInst.setMatrixAt(0, _bm4);
+
+    _bp.copy(browPivotR.position).add(browR.position);
+    _be.set(
+      browPivotR.rotation.x + browR.rotation.x,
+      browPivotR.rotation.y + browR.rotation.y,
+      browPivotR.rotation.z + browR.rotation.z,
+    );
+    _bq.setFromEuler(_be);
+    _bm4.compose(_bp, _bq, _bs);
+    browInst.setMatrixAt(1, _bm4);
+    browInst.instanceMatrix.needsUpdate = true;
+  };
+  syncFace();
+
+  // Back-mounted twin thruster jetpack (smooth Blender model, raw scale!)
+  const jetpackGroup = new THREE.Group();
+  jetpackGroup.name = 'jetpack_back';
+  jetpackGroup.position.set(0, 0.16, -0.26);
+  jetpackGroup.rotation.y = Math.PI;
+  jetpackGroup.scale.setScalar(0.84);
+  jetpackGroup.visible = false;
+
+  const jetMesh = buildWeaponMesh('jetpack', { ui: isUi, rawScale: true });
+  jetMesh.traverse(o => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) m.castShadow = false;
+  });
+  jetpackGroup.add(jetMesh);
+
+  const flameGeo = new THREE.ConeGeometry(0.068, 0.28, 10);
+  flameGeo.rotateX(Math.PI);
+  flameGeo.translate(0, -0.14, 0);
+  const flameMat = glow(0xff9426, 2.2);
+  disposables.push(flameGeo, flameMat);
+
+  const jetFlameL = new THREE.Mesh(flameGeo, flameMat);
+  jetFlameL.position.set(-0.125, -0.26, 0);
+  const jetFlameR = new THREE.Mesh(flameGeo, flameMat);
+  jetFlameR.position.set(0.125, -0.26, 0);
+  jetpackGroup.add(jetFlameL, jetFlameR);
+  bellyBone.add(jetpackGroup);
+
+  const root = new THREE.Group();
+  root.name = `bird_rig_${bird}_${team}`;
+
+  const turnGroup = new THREE.Group();
+  turnGroup.name = 'turn_group';
+  turnGroup.rotation.y = 1.15;
+  turnGroup.add(modelRoot);
+  root.add(turnGroup);
+
+  // Foreground handheld weapon pivot positioned clear of the chubby dumpling belly!
+  const aimPivot = new THREE.Group();
+  aimPivot.name = 'aim_pivot';
+  aimPivot.position.set(0.14, 0.32, 0.28);
+  root.add(aimPivot);
+
+  const weaponHolder = new THREE.Group();
+  weaponHolder.name = 'weapon_holder';
+  aimPivot.add(weaponHolder);
+
+  if (weapon && weapon !== 'jetpack') {
+    const wm = buildWeaponMesh(weapon, { ui: isUi, rawScale: true });
+    weaponHolder.add(wm);
+  } else if (weapon === 'jetpack') {
+    jetpackGroup.visible = true;
+  }
+
+  const arrowTopY = bird === 'goose' ? (isBoss ? 1.48 : 1.32) : 1.16;
+  const arrowMarker = new THREE.Group();
+  arrowMarker.name = 'active_arrow';
+  arrowMarker.position.set(0, arrowTopY, 0);
+  arrowMarker.visible = false;
+
+  const stemGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.16, 12);
+  stemGeo.translate(0, 0.15, 0);
+  const collarGeo = new THREE.CylinderGeometry(0.088, 0.088, 0.045, 14);
+  collarGeo.translate(0, 0.055, 0);
+  const tipGeo = new THREE.ConeGeometry(0.155, 0.22, 12);
+  tipGeo.rotateX(Math.PI);
+  tipGeo.translate(0, -0.06, 0);
+  const arrowGeo = mergeColoredParts([
+    { geo: stemGeo, color: pal.mainBright },
+    { geo: collarGeo, color: BRASS_BRIGHT },
+    { geo: tipGeo, color: pal.mainBright },
+  ]);
+  disposables.push(arrowGeo);
+
+  const arrowMesh = new THREE.Mesh(arrowGeo, getArrowMat());
+  arrowMesh.castShadow = false;
+  arrowMesh.receiveShadow = false;
+  arrowMarker.add(arrowMesh);
+  root.add(arrowMarker);
+
+  return {
+    species,
+    bird,
+    veggieCurved: false,
+    root,
+    turnGroup,
+    bones,
+    meshes,
+    solidMat,
+    pupilHomeY,
+    pupilHomeZ,
+    browL,
+    browR,
+    pupilL,
+    pupilR,
+    syncFace,
+    jetpackGroup,
+    jetFlameL,
+    jetFlameR,
+    aimPivot,
+    weaponHolder,
+    arrowMarker,
+    dispose() {
+      root.parent?.remove(root);
+      modelRoot.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && !m.userData.sharedGeo) m.geometry.dispose();
+      });
+      weaponHolder.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && !m.userData.sharedGeo) m.geometry.dispose();
+      });
+      for (const d of disposables) d.dispose();
+    },
+  };
+}
+
+/** 构建单只《逃离鸭科夫》Blender 软陶肥鸭 / 大鹅 / 经典炮虫完整骨骼演员 */
 export function buildWormRig(
   team: 0 | 1,
   hat: number,
@@ -842,6 +1205,16 @@ export function buildWormRig(
   const slot = opts?.slot ?? (hat % 4);
   const isBoss = !!opts?.isBoss;
   const pal = TEAM_PAL[team] ?? TEAM_PAL[0];
+
+  // 优先装配 Blender 5.2《逃离鸭科夫》软陶平滑模型（保留经典炮虫走原版体素对照）
+  if (species !== 'worm') {
+    const charId = resolveDuckovCharId(team, bird, hat, slot, isBoss);
+    const dkvParts = getDuckovModel(charId);
+    if (dkvParts) {
+      return buildDuckovBlenderRig(charId, dkvParts, team, bird, species, pal, isUi, isBoss, opts?.weapon);
+    }
+  }
+
   const s = WORM_CELL;
 
   const v = new VoxChar(s);
@@ -1089,11 +1462,11 @@ export function buildWormRig(
       root.parent?.remove(root);
       built.root.traverse(o => {
         const m = o as THREE.Mesh;
-        if (m.isMesh) m.geometry.dispose();
+        if (m.isMesh && !m.userData.sharedGeo) m.geometry.dispose();
       });
       weaponHolder.traverse(o => {
         const m = o as THREE.Mesh;
-        if (m.isMesh) m.geometry.dispose();
+        if (m.isMesh && !m.userData.sharedGeo) m.geometry.dispose();
       });
       for (const d of disposables) d.dispose();
     },

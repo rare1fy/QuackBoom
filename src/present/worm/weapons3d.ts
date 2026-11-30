@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { getSharedPbrMat, inferPbrFromColor } from '../look/pbr';
 import type { WeaponId } from '../../core/worm/data';
 import type { ProjKind } from '../../core/worm/sim';
+import { getDuckovModel } from './duckovModels';
 
 /** 单个轴对齐长方体部件：[中心x, 中心y, 中心z, 宽w, 高h, 深d, 颜色hex, 是否自发光glow] */
 type Part = [x: number, y: number, z: number, w: number, h: number, d: number, color: number, glow?: boolean];
@@ -15,6 +16,8 @@ const FACE_SHADE = [0.95, 0.88, 1.05, 0.74, 1.0, 0.9];
 
 let worldSolidMat: THREE.Material | null = null;
 let uiSolidMat: THREE.Material | null = null;
+let worldSmoothMat: THREE.Material | null = null;
+let uiSmoothMat: THREE.Material | null = null;
 let sharedGlowMat: THREE.Material | null = null;
 
 function getSolidMat(ui: boolean): THREE.Material {
@@ -28,6 +31,19 @@ function getSolidMat(ui: boolean): THREE.Material {
     worldSolidMat = getSharedPbrMat({ envMapIntensity: 1.22, rimStrength: 0.24, boxUvBevel: true });
   }
   return worldSolidMat;
+}
+
+function getSmoothWeaponMat(ui: boolean): THREE.Material {
+  if (ui) {
+    if (!uiSmoothMat) {
+      uiSmoothMat = getSharedPbrMat({ envMapIntensity: 1.05, rimStrength: 0.20, smoothHero: true });
+    }
+    return uiSmoothMat;
+  }
+  if (!worldSmoothMat) {
+    worldSmoothMat = getSharedPbrMat({ envMapIntensity: 1.18, rimStrength: 0.28, smoothHero: true });
+  }
+  return worldSmoothMat;
 }
 
 function getGlowMat(): THREE.Material {
@@ -471,27 +487,108 @@ const UI_TILT: Partial<Record<WeaponId, number>> = {
 
 const weaponCache = new Map<string, BuiltGeo>();
 
+const duckovWeapCache = new Map<string, BuiltGeo>();
+
+function buildNormalizedDuckovGeo(
+  modelId: string,
+  norm: { centerAndNormalize: boolean; tiltZ?: number; targetSpan?: number },
+): BuiltGeo | null {
+  const parts = getDuckovModel(modelId);
+  if (!parts) return null;
+  const srcSolid = parts.solid?.geo ?? null;
+  const srcGlow = parts.glow?.geo ?? null;
+  if (!srcSolid && !srcGlow) return null;
+
+  if (!norm.centerAndNormalize && !norm.tiltZ) {
+    return { solid: srcSolid, glow: srcGlow };
+  }
+
+  const box = new THREE.Box3();
+  for (const g of [srcSolid, srcGlow]) {
+    if (!g) continue;
+    if (!g.boundingBox) g.computeBoundingBox();
+    if (g.boundingBox) box.union(g.boundingBox);
+  }
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  box.getCenter(center);
+  box.getSize(size);
+  const span = Math.max(size.x, size.y, size.z, 1e-3);
+  const scale = norm.centerAndNormalize ? (norm.targetSpan ?? 0.96) / span : 1;
+  const mat = new THREE.Matrix4();
+  if (norm.tiltZ) mat.makeRotationZ(norm.tiltZ);
+  mat.multiply(new THREE.Matrix4().makeScale(scale, scale, scale));
+  if (norm.centerAndNormalize) {
+    mat.multiply(new THREE.Matrix4().makeTranslation(-center.x, -center.y, -center.z));
+  }
+
+  const xform = (g: THREE.BufferGeometry | null): THREE.BufferGeometry | null => {
+    if (!g) return null;
+    const c = g.clone();
+    c.applyMatrix4(mat);
+    c.computeBoundingBox();
+    c.computeBoundingSphere();
+    return c;
+  };
+  return { solid: xform(srcSolid), glow: xform(srcGlow) };
+}
+
 /**
- * 构建 8 种武器的 3D 实物模型。
- * - 默认（手持模式）：原点位于握把，+X 朝枪口前方，+Y 向上，适配虫子右手挂点。
- * - `opts?.ui === true`：原点严格居中，最大跨度归一化至约 1.0 单位，使用适配 UiLayer 灯光的 Lambert 材质。
+ * 构建 14 种武器的 3D 实物模型（优先使用 Blender 5.2《逃离鸭科夫》软陶平滑模型，自动回退经典块体模型）。
+ * - 默认（手持模式）：原点位于握把，+X 朝枪口前方，+Y 向上，适配角色右手挂点。
+ * - `opts?.ui === true && !opts?.rawScale`：原点严格居中，最大跨度归一化至约 0.96 单位。
  */
-export function buildWeaponMesh(id: WeaponId, opts?: { ui?: boolean }): THREE.Group {
+export function buildWeaponMesh(id: WeaponId, opts?: { ui?: boolean; rawScale?: boolean }): THREE.Group {
   const isUi = !!opts?.ui;
-  const key = `${id}|${isUi ? 'ui' : 'world'}`;
+  const normUi = isUi && !opts?.rawScale;
+  const dkvKey = `weap:${id}|${normUi ? 'ui' : 'raw'}`;
+  let dkvBuilt = duckovWeapCache.get(dkvKey);
+  if (!dkvBuilt) {
+    const res = buildNormalizedDuckovGeo(`weap:${id}`, {
+      centerAndNormalize: normUi,
+      tiltZ: normUi ? (UI_TILT[id] ?? 0) : 0,
+      targetSpan: 0.96,
+    });
+    if (res) {
+      dkvBuilt = res;
+      duckovWeapCache.set(dkvKey, res);
+    }
+  }
+
+  const group = new THREE.Group();
+  group.name = `weapon_${id}`;
+
+  if (dkvBuilt) {
+    const smoothMat = getSmoothWeaponMat(isUi);
+    if (dkvBuilt.solid) {
+      const mesh = new THREE.Mesh(dkvBuilt.solid, smoothMat);
+      mesh.userData.sharedGeo = true;
+      mesh.castShadow = !isUi;
+      mesh.receiveShadow = false;
+      group.add(mesh);
+    }
+    if (dkvBuilt.glow) {
+      const gMesh = new THREE.Mesh(dkvBuilt.glow, getGlowMat());
+      gMesh.userData.sharedGeo = true;
+      gMesh.castShadow = false;
+      gMesh.receiveShadow = false;
+      group.add(gMesh);
+    }
+    return group;
+  }
+
+  const key = `${id}|${normUi ? 'ui' : 'world'}`;
   let built = weaponCache.get(key);
   if (!built) {
     const fn = WEAPON_PARTS[id] ?? WEAPON_PARTS.bazooka;
     built = compileParts(fn(), {
-      centerAndNormalize: isUi,
-      tiltZ: isUi ? (UI_TILT[id] ?? 0) : 0,
+      centerAndNormalize: normUi,
+      tiltZ: normUi ? (UI_TILT[id] ?? 0) : 0,
       targetSpan: 0.96,
     });
     weaponCache.set(key, built);
   }
 
-  const group = new THREE.Group();
-  group.name = `weapon_${id}`;
   const solidMat = getSolidMat(isUi);
   if (built.solid) {
     // 克隆轻量合并几何体，避免 UI 局部销毁时误释放全局缓存
@@ -608,10 +705,60 @@ function projParts(kind: ProjKind): Part[] {
   }
 }
 
+const PROJ_DKV_MAP: Record<ProjKind, { id: string; center?: boolean; targetSpan?: number }> = {
+  rocket: { id: 'proj:rocket' },
+  grenade: { id: 'weap:grenade', center: true, targetSpan: 0.36 },
+  cluster: { id: 'weap:cluster', center: true, targetSpan: 0.36 },
+  clusterFrag: { id: 'proj:clusterFrag' },
+  banana: { id: 'weap:banana', center: true, targetSpan: 0.56 },
+  miniBanana: { id: 'proj:miniBanana' },
+  holy: { id: 'weap:holy', center: true, targetSpan: 0.46 },
+  sheep: { id: 'proj:sheep' },
+  petrol: { id: 'weap:petrol', center: true, targetSpan: 0.44 },
+  dynamite: { id: 'proj:dynamite' },
+  goldEgg: { id: 'proj:goldEgg' },
+  missile: { id: 'proj:missile' },
+};
+
 const projCache = new Map<ProjKind, BuiltGeo>();
 
-/** 构建炮弹飞行体 3D 模型（火箭弹与空袭飞弹默认弹头朝 +X，雷管底面贴地 y=0，其余旋转投掷物居中） */
+/** 构建炮弹飞行体 3D 模型（优先使用 Blender 5.2 平滑软陶模型；火箭弹与空袭飞弹默认弹头朝 +X，雷管底面贴地 y=0） */
 export function buildProjMesh(kind: ProjKind): THREE.Group {
+  const mapSpec = PROJ_DKV_MAP[kind];
+  if (mapSpec) {
+    const dkvKey = `proj:${kind}`;
+    let dkvBuilt = duckovWeapCache.get(dkvKey);
+    if (!dkvBuilt) {
+      const res = buildNormalizedDuckovGeo(mapSpec.id, {
+        centerAndNormalize: !!mapSpec.center,
+        targetSpan: mapSpec.targetSpan ?? 0.44,
+      });
+      if (res) {
+        dkvBuilt = res;
+        duckovWeapCache.set(dkvKey, res);
+      }
+    }
+    if (dkvBuilt) {
+      const group = new THREE.Group();
+      group.name = `proj_${kind}`;
+      if (dkvBuilt.solid) {
+        const mesh = new THREE.Mesh(dkvBuilt.solid, getSmoothWeaponMat(false));
+        mesh.userData.sharedGeo = true;
+        mesh.castShadow = true;
+        mesh.receiveShadow = false;
+        group.add(mesh);
+      }
+      if (dkvBuilt.glow) {
+        const gMesh = new THREE.Mesh(dkvBuilt.glow, getGlowMat());
+        gMesh.userData.sharedGeo = true;
+        gMesh.castShadow = false;
+        gMesh.receiveShadow = false;
+        group.add(gMesh);
+      }
+      return group;
+    }
+  }
+
   let built = projCache.get(kind);
   if (!built) {
     const center = kind === 'banana';

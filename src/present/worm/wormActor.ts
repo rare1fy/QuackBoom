@@ -653,7 +653,7 @@ export class WormActor {
       const totalPitch = aimTrack + extraPitch;
       const jitter = ch > 0.78 ? Math.sin(time * 58) * 0.012 : 0;
       const px = worm.facing * (0.11 + recoilBack) + jitter;
-      this.rig.aimPivot.position.set(px, 0.36, 0.23);
+      this.rig.aimPivot.position.set(px, 0.34, 0.27);
       this.rig.aimPivot.scale.setScalar(Math.max(0.2, eq));
 
       if (worm.facing > 0) {

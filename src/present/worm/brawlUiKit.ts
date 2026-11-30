@@ -1102,12 +1102,8 @@ export function drawA1CommanderAvatar(
   ctx.closePath();
   ctx.fill();
 
-  // 若为默认雪球指挥官，直接绘制 1:1 专属无遮挡体素鸭头；切换其他队长则绘制对应高精肖像
-  if (heroId === 'snowball' && iconsImg) {
-    drawBrawlIcon(ctx, 'a1_commander', ix + iw * 0.52, iy + ih * 0.56, Math.max(iw, ih) * 1.18);
-  } else {
-    drawHeroPortrait(ctx, heroId, ix + iw * 0.5, iy + ih * 0.56, Math.max(iw, ih) * 1.12);
-  }
+  // 统一绘制 Blender 5.2《逃离鸭科夫》1:1 高精软陶英雄肖像
+  drawHeroPortrait(ctx, heroId, ix + iw * 0.5, iy + ih * 0.55, Math.max(iw, ih) * 1.12);
   ctx.restore();
 
   // 内窗锐利墨黑描边

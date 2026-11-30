@@ -19,7 +19,7 @@ const voxBytes = (): Plugin => ({
   enforce: 'pre',
   load(id) {
     const f = id.split('?')[0];
-    if (!f.endsWith('.vox')) return null;
+    if (!f.endsWith('.vox') && !f.endsWith('.bin')) return null;
     this.addWatchFile(f);
     return `export default ${JSON.stringify(readFileSync(f).toString('base64'))};`;
   },

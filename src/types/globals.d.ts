@@ -13,6 +13,11 @@ declare module '*ui/font.js' {
   export default font;
 }
 
+declare module '*.bin' {
+  const data: string;
+  export default data;
+}
+
 declare module 'pxui/platform/index.js' {
   export interface PxPointer { type: 'down' | 'move' | 'up' | 'cancel'; id: number; x: number; y: number; raw?: unknown }
   export interface PxPlatform {
