@@ -4,3 +4,4 @@ dist-wx/
 out/
 *.log
 .vite/
+docs/ui_concepts/

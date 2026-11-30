@@ -1,8 +1,8 @@
 {
-  "name": "worm-shot",
+  "name": "quack-boom",
   "version": "1.0.0",
   "private": true,
-  "description": "嘎嘎乱炸（Gaga Boom）：Supercell 荒野乱斗风 2.5D 可破坏海岛弹射闯关（Web 单文件 + 微信小游戏双端）",
+  "description": "嘎嘎乱炸（QuackBoom!）：Supercell 荒野乱斗风 2.5D 可破坏海岛弹射乱斗（Web 单文件 + 微信小游戏双端）",
   "type": "module",
   "scripts": {
     "dev": "vite",

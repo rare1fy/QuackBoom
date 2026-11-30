@@ -26,6 +26,7 @@ const voxBytes = (): Plugin => ({
 });
 
 export default defineConfig(({ command }) => ({
+  base: './',
   root: ROOT,
   cacheDir: path.resolve(ROOT, '.vite'),
   resolve: {
