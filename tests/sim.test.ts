@@ -899,5 +899,34 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       peakYB = Math.max(peakYB, wB.y);
     }
     expect(peakYB - startYB).toBeGreaterThan(peakYA - startYA + 0.9);
+
+    // 10. 百战天虫独立调角锁角（aimDirect）+ 按住往返蓄力（chargeLevel 满格不强发）+ 滑出按钮松手安全取消（cancelCharge）校验
+    const simWorms = new Sim(st1.seed, 'hotseat', { stage: st1, moveStyle: 'walk' });
+    const wLock = simWorms.activeWorm!;
+    simWorms.step(1 / 60, { ...emptyIntent(), aimDirect: { facing: -1, aim: 0.96 } });
+    expect(wLock.facing).toBe(-1);
+    expect(wLock.aim).toBeCloseTo(0.96, 4);
+    expect(simWorms.charging).toBe(false);
+
+    // 往返蓄力摆到 1.0 顶峰时保持按住不强行自动发射，随后回摆至 0.68
+    simWorms.step(1 / 60, { ...emptyIntent(), charging: true, chargeLevel: 1.0 });
+    expect(simWorms.charging).toBe(true);
+    expect(simWorms.charge).toBeCloseTo(1.0, 4);
+    expect(simWorms.projs).toHaveLength(0);
+    simWorms.step(1 / 60, { ...emptyIntent(), charging: true, chargeLevel: 0.68 });
+    expect(simWorms.charge).toBeCloseTo(0.68, 4);
+
+    // 蓄力中途滑出开火键松手触发 cancelCharge -> 0 发炮弹射出，回合继续保留在 turn！
+    simWorms.step(1 / 60, { ...emptyIntent(), cancelCharge: true });
+    expect(simWorms.charging).toBe(false);
+    expect(simWorms.charge).toBe(0);
+    expect(simWorms.projs).toHaveLength(0);
+    expect(simWorms.phase).toBe('turn');
+
+    // 再次按住蓄力并在 0.74 刻度正常松手发射 -> 精准按锁定的 0.96 仰角与 0.74 力度轰出火箭弹！
+    simWorms.step(1 / 60, { ...emptyIntent(), charging: true, chargeLevel: 0.74 });
+    const fireEvs = simWorms.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.74 });
+    expect(fireEvs.some(e => e.type === 'fire' && Math.abs(e.power - 0.74) < 1e-3)).toBe(true);
+    expect(simWorms.projs).toHaveLength(1);
   });
 });

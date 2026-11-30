@@ -203,8 +203,14 @@ export interface TurnIntent {
   cycleOption?: boolean;
   targetX?: number;
   toggleJet?: boolean;
-  /** 愤怒的小鸟式全向拉弓直瞄输入（拉向决定左右转身与仰角，拉距决定力度） */
+  /** 愤怒的小鸟式全向拉弓直瞄输入（保留兼容实验室模式） */
   slingAim?: { facing: 1 | -1; aim: number; power: number };
+  /** 百战天虫独立调角滑杆/量角器直设仰角（不触发蓄力，松手稳稳锁角） */
+  aimDirect?: { facing?: 1 | -1; aim: number };
+  /** 百战天虫按住开火键往返摆动蓄力的实时归一化刻度（0.08..1，不触发满格强制自发） */
+  chargeLevel?: number;
+  /** 蓄力中途滑出开火键松手（或右键/Esc）显式安全取消发射 */
+  cancelCharge?: boolean;
   /** 点地翻滚模式（tap）点击的目标世界 X 坐标 */
   tapMoveX?: number;
   /** 拉弓弹射模式（sling）切换「弹射飞跃自身 / 发射武器」 */
@@ -893,6 +899,9 @@ export class Sim {
         intent != null &&
         (intent.fireRelease ||
           intent.charging ||
+          intent.cancelCharge ||
+          intent.chargeLevel !== undefined ||
+          intent.aimDirect !== undefined ||
           intent.slingAim !== undefined ||
           intent.tapMoveX !== undefined ||
           intent.toggleLeap ||
@@ -924,9 +933,12 @@ export class Sim {
             jump: false,
             backflip: false,
             charging: intent.charging,
+            chargeLevel: intent.chargeLevel,
+            cancelCharge: false,
             fireRelease: false,
             firePower: intent.firePower,
             targetX: intent.targetX,
+            aimDirect: intent.aimDirect,
             slingAim: intent.slingAim,
           };
         }
@@ -1122,7 +1134,15 @@ export class Sim {
       w.moveGoalX = clamp(intent.tapMoveX, -HALF_W + 1.2, HALF_W - 1.2);
     }
 
-    // 愤怒的小鸟式全向拉弓直瞄输入：自动翻转角色左右朝向并同步仰角与力度预览
+    // 百战天虫独立调角滑杆 / 量角器锁角输入（纯粹定角，绝不触发蓄力或打断走位节奏）
+    if (intent.aimDirect) {
+      if (intent.aimDirect.facing !== undefined) {
+        w.facing = intent.aimDirect.facing;
+      }
+      w.aim = clamp(intent.aimDirect.aim, AIM_MIN, AIM_MAX);
+    }
+
+    // 愤怒的小鸟式全向拉弓直瞄输入（保留兼容实验室模式）
     if (intent.slingAim) {
       w.moveGoalX = null;
       w.facing = intent.slingAim.facing;
@@ -1208,7 +1228,15 @@ export class Sim {
       return;
     }
 
-    // 武器蓄力与开火处理（同时兼容愤怒小鸟拉弓直放与按键按住蓄力）
+    // 显式取消蓄力（手指滑出开火按钮外松手 / Esc / 右键）：安全清空蓄力态且绝不误发射！
+    if (intent.cancelCharge) {
+      this.charging = false;
+      this.charge = 0;
+      this.nonChargeConsumed = false;
+      return;
+    }
+
+    // 武器蓄力与开火处理（支持百战天虫往返蓄力槽 chargeLevel、按键蓄力与实验室拉弓兼容）
     const spec = WEAPONS[this.weapon];
     if (spec.charge) {
       if (intent.fireRelease) {
@@ -1222,7 +1250,9 @@ export class Sim {
         this.fireActiveWeapon(w, p, evs);
       } else if (intent.charging && this.canUse(w.team, this.weapon)) {
         this.charging = true;
-        if (!intent.slingAim) {
+        if (intent.chargeLevel !== undefined) {
+          this.charge = clamp(intent.chargeLevel, 0.08, 1);
+        } else if (!intent.slingAim) {
           this.charge = Math.min(1, this.charge + 0.78 * dt);
           if (this.charge >= 1) {
             this.charging = false;

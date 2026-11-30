@@ -1107,120 +1107,96 @@ export class AimGuide {
       return;
     }
 
-    // 4. 抛射蓄力武器（bazooka / grenade / banana）：全程铺满至真实落点 + 动态流光圆珠 + 仰角量角器 + 锁敌高亮准星！
+    // 4. 抛射蓄力武器（bazooka / grenade / banana）：百战天虫经典准星与前段方向导引珠（保留风偏与力度条预判乐趣！）
     if (spec.charge) {
-      const activelyAiming = !!(sling?.active || sim.charging);
-      if (!activelyAiming) {
-        this.beadsMesh.count = 0;
-        this.beadsMesh.visible = false;
-        this.beadOutlineMesh.count = 0;
-        this.beadOutlineMesh.visible = false;
-        this.reticleMesh.visible = true;
-        this.reticleMesh.position.set(originX + dirX * 1.15, originY + dirY * 1.15, 0.35);
-        this.reticleMesh.rotation.z = 0;
-        this.reticleMesh.scale.setScalar(0.62 * camScale);
+      this.protractorMesh.count = 0;
+      this.protractorMesh.visible = false;
+
+      // 仅在实验室愤怒小鸟拉弓模式下保留全程落点预测；正式百战天虫锁角蓄力模式展示清晰前段仰角导引珠 + 准星！
+      if (sling?.active && !sling.cancel) {
+        const ch = Math.max(0.1, sim.charge);
+        const fullArc = sim.previewFullArc(ch, 5.4, 0.04);
+        const rawPts = fullArc.pts;
+        if (rawPts.length >= 2) {
+          const cumLen = new Float32Array(rawPts.length);
+          let totalLen = 0;
+          for (let i = 1; i < rawPts.length; i++) {
+            totalLen += Math.hypot(rawPts[i].x - rawPts[i - 1].x, rawPts[i].y - rawPts[i - 1].y);
+            cumLen[i] = totalLen;
+          }
+          const spacing = Math.max(0.42, totalLen / ARC_BEAD_COUNT);
+          const count = Math.max(4, Math.min(ARC_BEAD_COUNT, Math.floor(totalLen / spacing)));
+          const flowPhase = (time * 3.4) % 1;
+          this._quat.identity();
+          let segIdx = 0;
+          let outIdx = 0;
+          for (let i = 0; i < count; i++) {
+            const targetDist = Math.min(totalLen * 0.985, (i + flowPhase * 0.85) * (totalLen / count));
+            while (segIdx + 1 < rawPts.length - 1 && cumLen[segIdx + 1] < targetDist) segIdx++;
+            const d0 = cumLen[segIdx];
+            const d1 = Math.max(d0 + 1e-4, cumLen[segIdx + 1] ?? d0 + 1);
+            const u = Math.max(0, Math.min(1, (targetDist - d0) / (d1 - d0)));
+            const p0 = rawPts[segIdx];
+            const p1 = rawPts[Math.min(rawPts.length - 1, segIdx + 1)];
+            const bx = p0.x + (p1.x - p0.x) * u;
+            const by = p0.y + (p1.y - p0.y) * u;
+            const sz = (0.18 - (i / Math.max(1, count - 1)) * 0.06) * camScale;
+            this._pos.set(bx, by, 0.36);
+            this._scl.setScalar(sz);
+            this._m4.compose(this._pos, this._quat, this._scl);
+            this.beadsMesh.setMatrixAt(outIdx, this._m4);
+            this._scl.setScalar(sz * 1.18);
+            this._m4.compose(this._pos, this._quat, this._scl);
+            this.beadOutlineMesh.setMatrixAt(outIdx, this._m4);
+            outIdx++;
+          }
+          this.beadsMesh.count = outIdx;
+          this.beadsMesh.visible = outIdx > 0;
+          this.beadsMesh.instanceMatrix.needsUpdate = true;
+          this.beadOutlineMesh.count = outIdx;
+          this.beadOutlineMesh.visible = outIdx > 0;
+          this.beadOutlineMesh.instanceMatrix.needsUpdate = true;
+          this.beadMat.color.setHex(0xffdf40);
+        }
         return;
       }
 
-      // 4a. 拉弓拖拽态由 C1 全息量角器承接高清角度与力度槽；仅在纯按键蓄力时显示基础 3D 刻度弧
-      if (!sling?.active) {
-        const arcR = 1.15 * camScale;
-        const aimRad = w.aim;
-        let pCount = 0;
-        for (let k = 0; k < PROTRACTOR_TICKS; k++) {
-          const f = k / (PROTRACTOR_TICKS - 1);
-          const a = aimRad * f;
-          const px = w.x + w.facing * Math.cos(a) * arcR;
-          const py = originY + Math.sin(a) * arcR;
-          this._pos.set(px, py, 0.32);
-          this._euler.set(0, 0, w.facing > 0 ? a : Math.PI - a);
-          this._quat.setFromEuler(this._euler);
-          const tickLen = k === 0 || k === PROTRACTOR_TICKS - 1 ? 0.16 : 0.085;
-          this._scl.set(tickLen * camScale, 0.036 * camScale, 0.036 * camScale);
-          this._m4.compose(this._pos, this._quat, this._scl);
-          this.protractorMesh.setMatrixAt(pCount++, this._m4);
-        }
-        this.protractorMesh.count = pCount;
-        this.protractorMesh.visible = true;
-        this.protractorMesh.instanceMatrix.needsUpdate = true;
-      } else {
-        this.protractorMesh.count = 0;
-        this.protractorMesh.visible = false;
+      // 经典百战天虫常驻准星导引线：前段 9 颗发射方向珠 + 远端十字准星（蓄力时珠链随力度伸展变亮！）
+      const chargingNow = sim.charging;
+      const previewPow = chargingNow ? Math.max(0.14, sim.charge) : 0.42;
+      const sightBeads = chargingNow ? 10 : 7;
+      const sightDt = chargingNow ? 0.022 + previewPow * 0.024 : 0.026;
+      const shortPts = sim.previewArc(previewPow, sightBeads, sightDt);
+      this._quat.identity();
+      let outIdx = 0;
+      for (let i = 1; i < shortPts.length; i++) {
+        const pt = shortPts[i];
+        const tFrac = i / Math.max(1, shortPts.length - 1);
+        const sz = (chargingNow ? 0.145 - tFrac * 0.045 : 0.115 - tFrac * 0.038) * camScale;
+        this._pos.set(pt.x, pt.y, 0.35);
+        this._scl.setScalar(sz);
+        this._m4.compose(this._pos, this._quat, this._scl);
+        this.beadsMesh.setMatrixAt(outIdx, this._m4);
+
+        this._scl.setScalar(sz * 1.2);
+        this._m4.compose(this._pos, this._quat, this._scl);
+        this.beadOutlineMesh.setMatrixAt(outIdx, this._m4);
+        outIdx++;
       }
+      this.beadsMesh.count = outIdx;
+      this.beadsMesh.visible = outIdx > 0;
+      this.beadsMesh.instanceMatrix.needsUpdate = true;
+      this.beadOutlineMesh.count = outIdx;
+      this.beadOutlineMesh.visible = outIdx > 0;
+      this.beadOutlineMesh.instanceMatrix.needsUpdate = true;
+      this.beadMat.color.setHex(chargingNow ? 0xffb830 : 0x7ef2ff);
 
-      // 4b. 全射程弧长均匀重采样圆润轨迹珠（从枪口一路平滑落到敌鹅/油桶/地面/海面！）
-      const ch = Math.max(0.1, sim.charge);
-      const fullArc = sim.previewFullArc(ch, 5.4, 0.04);
-      const rawPts = fullArc.pts;
-      if (rawPts.length >= 2) {
-        const cumLen = new Float32Array(rawPts.length);
-        let totalLen = 0;
-        for (let i = 1; i < rawPts.length; i++) {
-          totalLen += Math.hypot(rawPts[i].x - rawPts[i - 1].x, rawPts[i].y - rawPts[i - 1].y);
-          cumLen[i] = totalLen;
-        }
-
-        const spacing = Math.max(0.42, totalLen / ARC_BEAD_COUNT);
-        const count = Math.max(4, Math.min(ARC_BEAD_COUNT, Math.floor(totalLen / spacing)));
-        const flowPhase = (time * 3.4) % 1;
-        this._quat.identity();
-
-        let segIdx = 0;
-        let outIdx = 0;
-        for (let i = 0; i < count; i++) {
-          const targetDist = Math.min(totalLen * 0.985, (i + flowPhase * 0.85) * (totalLen / count));
-          while (segIdx + 1 < rawPts.length - 1 && cumLen[segIdx + 1] < targetDist) {
-            segIdx++;
-          }
-          const d0 = cumLen[segIdx];
-          const d1 = Math.max(d0 + 1e-4, cumLen[segIdx + 1] ?? d0 + 1);
-          const u = Math.max(0, Math.min(1, (targetDist - d0) / (d1 - d0)));
-          const p0 = rawPts[segIdx];
-          const p1 = rawPts[Math.min(rawPts.length - 1, segIdx + 1)];
-          const bx = p0.x + (p1.x - p0.x) * u;
-          const by = p0.y + (p1.y - p0.y) * u;
-
-          const tFrac = i / Math.max(1, count - 1);
-          const sz = (0.185 - tFrac * 0.062) * camScale;
-          this._pos.set(bx, by, 0.36);
-          this._scl.setScalar(sz);
-          this._m4.compose(this._pos, this._quat, this._scl);
-          this.beadsMesh.setMatrixAt(outIdx, this._m4);
-
-          this._scl.setScalar(sz * 1.18);
-          this._m4.compose(this._pos, this._quat, this._scl);
-          this.beadOutlineMesh.setMatrixAt(outIdx, this._m4);
-          outIdx++;
-        }
-
-        this.beadsMesh.count = outIdx;
-        this.beadsMesh.visible = outIdx > 0;
-        this.beadsMesh.instanceMatrix.needsUpdate = true;
-        this.beadOutlineMesh.count = outIdx;
-        this.beadOutlineMesh.visible = outIdx > 0;
-        this.beadOutlineMesh.instanceMatrix.needsUpdate = true;
-      }
-
-      // 仅在第 1~2 关教学期给予命中小鹅变红辅助，第 3 关起保持琥珀亮金以保留风偏预判博弈乐趣！
-      const isBeginnerStage = !sim.stage || sim.stage.id <= 2;
-      if (isBeginnerStage && fullArc.hitEnemy) {
-        this.beadMat.color.setHex(0xff6b38);
-      } else {
-        this.beadMat.color.setHex(0xffdf40);
-      }
-
-      // 4c. 仅在真实碰撞落点展示锁定十字准星（绝不悬在半空误导玩家！）
-      if (fullArc.impacted && rawPts.length > 0) {
-        const endPt = rawPts[rawPts.length - 1];
-        this.reticleMesh.visible = true;
-        this.reticleMesh.renderOrder = 23;
-        this.reticleMesh.position.set(endPt.x, endPt.y, 0.42);
-        this.reticleMesh.rotation.z = fullArc.hitEnemy ? time * 2.8 : 0;
-        const lockPulse = fullArc.hitEnemy ? 1.24 + Math.sin(time * 12) * 0.14 : 1.04 + 0.14 * ch;
-        this.reticleMesh.scale.setScalar(lockPulse * camScale);
-      } else {
-        this.reticleMesh.visible = false;
-      }
+      const tip = shortPts.length > 0 ? shortPts[shortPts.length - 1] : { x: originX + dirX * 2.2, y: originY + dirY * 2.2 };
+      this.reticleMesh.visible = true;
+      this.reticleMesh.renderOrder = 23;
+      this.reticleMesh.position.set(tip.x, tip.y, 0.40);
+      this.reticleMesh.rotation.z = chargingNow ? time * 3.2 : 0;
+      this.reticleMesh.scale.setScalar((chargingNow ? 0.96 + previewPow * 0.24 : 0.84) * camScale);
       return;
     }
 

@@ -26,7 +26,7 @@ function findActiveGamepad(): Gamepad | null {
 
 export class WormInput {
   device: InputDevice = 'key';
-  /** 供 WormHud.pointer 读写的左下 C1 圆形摇杆触控状态（id 使用 null 哨兵以完整兼容 iOS 负值 identifier） */
+  /** 供 WormHud.pointer 读写的左下 C1 圆形摇杆与右下开火蓄力钮触控状态（id 使用 null 哨兵以完整兼容 iOS 负值 identifier） */
   stick: StickTouchState = {
     id: null,
     ox: 144,
@@ -35,17 +35,20 @@ export class WormInput {
     y: 620,
     fireDown: false,
     fireId: null,
+    fireCancel: false,
+    fireCanceledPulse: false,
   };
 
-  /** 当前帧合成后的连续轴（stickX: 左右走位 -1..+1；stickY: 摇杆/键盘上下 -1..+1 供镜头侦察或喷气包使用） */
+  /** 当前帧合成后的连续轴（stickX: 左右走位 -1..+1；stickY: 喷气包/键盘上下 -1..+1） */
   stickX = 0;
   stickY = 0;
-  /** 仅来自键盘 W/S 或手柄的仰角微调轴（触屏圆摇杆上下推仅偏移侦察视野，绝不篡改火炮仰角！） */
+  /** 仅来自键盘 W/S 或手柄的仰角微调轴（触屏改由右侧独立调角滑杆控制仰角） */
   aimKeyY = 0;
-  /** 开火钮状态与边沿 */
+  /** 开火钮状态与边沿（含滑出按钮松手取消脉冲 fireCanceled） */
   fireDown = false;
   firePressed = false;
   fireReleased = false;
+  fireCanceled = false;
   /** 单帧脉冲动作 */
   jumpPressed = false;
   backflipPressed = false;
@@ -158,6 +161,8 @@ export class WormInput {
     this.stick.y = this.stick.oy;
     this.stick.fireDown = false;
     this.stick.fireId = null;
+    this.stick.fireCancel = false;
+    this.stick.fireCanceledPulse = false;
   }
 
   /** 锁住当前按住的开火键，直到玩家松手后再响应下一次开火 */
@@ -166,7 +171,12 @@ export class WormInput {
     this.fireDown = false;
     this.firePressed = false;
     this.fireReleased = false;
+    this.fireCanceled = false;
     this.prevFireDown = false;
+    this.stick.fireDown = false;
+    this.stick.fireId = null;
+    this.stick.fireCancel = false;
+    this.stick.fireCanceledPulse = false;
   }
 
   /** HUD 按钮回调触发脉冲 */
@@ -194,13 +204,17 @@ export class WormInput {
       this.stick.y = this.stick.oy;
     }
     if (this.stick.fireId === id) {
+      if (this.stick.fireCancel) {
+        this.stick.fireCanceledPulse = true;
+      }
       this.stick.fireDown = false;
       this.stick.fireId = null;
+      this.stick.fireCancel = false;
     }
   }
 
-  /** 每帧采样三端输入（传入 HUD 圆形摇杆半径 stickRadius 以换算归一化推杆量） */
-  poll(stickRadius = 64): void {
+  /** 每帧采样三端输入（stickRadius 为圆摇杆半径；allowStickVertical 仅在喷气包激活时放行纵向推力） */
+  poll(stickRadius = 64, allowStickVertical = false): void {
     const has = (ks: string[]) => ks.some(k => this.keys.has(k));
 
     // 1. 键盘连续方向轴
@@ -210,19 +224,22 @@ export class WormInput {
     let sy = keyY;
     let aimY = keyY;
 
-    // 2. 触屏左下 C1 圆形摇杆（2D 球头全向跟手：X 轴控左右移动，Y 轴控战场镜头上下侦察偏向！）
+    // 2. 触屏左下 C1 圆形摇杆（纯左右走位/转向；仅在喷气包飞行时启用纵向推力，仰角交由右侧独立调角滑杆！）
     if (this.stick.id !== null) {
       const dx = this.stick.x - this.stick.ox;
       const dy = this.stick.y - this.stick.oy;
       const r = Math.max(28, stickRadius);
       const adx = Math.abs(dx);
       const ady = Math.abs(dy);
-      sx = adx > r * 0.10 ? Math.sign(dx) * Math.min(1, (adx - r * 0.10) / (r * 0.68)) : 0;
-      sy = ady > r * 0.12 ? Math.sign(-dy) * Math.min(1, (ady - r * 0.12) / (r * 0.68)) : 0;
-      aimY = 0; // 触屏圆摇杆上下不改仰角，交由拖拽屏幕瞄准！
+      sx = adx > r * 0.09 ? Math.sign(dx) * Math.min(1, (adx - r * 0.09) / (r * 0.66)) : 0;
+      sy =
+        allowStickVertical && ady > r * 0.12
+          ? Math.sign(-dy) * Math.min(1, (ady - r * 0.12) / (r * 0.68))
+          : 0;
+      aimY = 0;
       this.device = 'touch';
     }
-    if (this.stick.fireDown) this.device = 'touch';
+    if (this.stick.fireDown || this.stick.fireCanceledPulse) this.device = 'touch';
 
     // 3. 标准手柄采样
     let padFire = false;
@@ -277,16 +294,26 @@ export class WormInput {
     this.stickY = Math.max(-1, Math.min(1, sy));
     this.aimKeyY = Math.max(-1, Math.min(1, aimY));
 
-    // 4. 合成开火键状态与锁止保护
-    let rawFire = this.keys.has(' ') || this.stick.fireDown || padFire;
-    if (this.fireLatched) {
-      if (!rawFire) this.fireLatched = false;
-      else rawFire = false;
+    // 4. 合成开火键状态、滑出松手取消脉冲与锁止保护
+    if (this.stick.fireCanceledPulse) {
+      this.stick.fireCanceledPulse = false;
+      this.fireCanceled = true;
+      this.fireDown = false;
+      this.firePressed = false;
+      this.fireReleased = false;
+      this.prevFireDown = false;
+    } else {
+      this.fireCanceled = false;
+      let rawFire = this.keys.has(' ') || this.stick.fireDown || padFire;
+      if (this.fireLatched) {
+        if (!rawFire) this.fireLatched = false;
+        else rawFire = false;
+      }
+      this.firePressed = rawFire && !this.prevFireDown;
+      this.fireReleased = !rawFire && this.prevFireDown;
+      this.fireDown = rawFire;
+      this.prevFireDown = rawFire;
     }
-    this.firePressed = rawFire && !this.prevFireDown;
-    this.fireReleased = !rawFire && this.prevFireDown;
-    this.fireDown = rawFire;
-    this.prevFireDown = rawFire;
 
     // 5. 合成单帧脉冲并清空缓存
     this.jumpPressed = this.keyPulses.jump || padJump;
@@ -328,6 +355,7 @@ export class WormInput {
     return (
       Math.abs(this.stickX) > 0.08 ||
       Math.abs(this.stickY) > 0.08 ||
+      Math.abs(this.aimKeyY) > 0.08 ||
       this.fireDown ||
       this.firePressed ||
       this.jumpPressed ||

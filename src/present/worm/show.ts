@@ -304,6 +304,14 @@ export class WormShow {
   private retreatGoalX: number | null = null;
 
   private chargeHoldPower = 0;
+  private oscChargeActive = false;
+  private oscChargeVal = 0.1;
+  private oscChargeDir: 1 | -1 = 1;
+  private oscPeakHold = 0;
+  private pendingCancelCharge = false;
+  private pendingDirectAim: { facing?: 1 | -1; aim: number } | null = null;
+  private lastWormPower = new Map<number, number>();
+  private lastTeamPower: [number, number] = [0, 0];
   private pendingTargetX: number | null = null;
   private lastCountdownSec = -1;
   private endT = -1;
@@ -494,6 +502,30 @@ export class WormShow {
       onEndTurn: () => {
         this.pendingEndTurn = true;
         this.sfx.uiTap(0.95, 0.4);
+      },
+      onSetAim: (aimRad, facing) => {
+        const clamped = clamp(aimRad, -1.22, 1.48);
+        this.pendingDirectAim = { aim: clamped, facing };
+        const w = this.sim?.activeWorm;
+        if (w && w.alive && this.isHumanTurn() && this.sim.phase === 'turn') {
+          w.aim = clamped;
+          if (facing !== undefined) w.facing = facing;
+        }
+        this.panActive = false;
+      },
+      onStepAimDeg: deltaDeg => {
+        const w = this.sim?.activeWorm;
+        if (w && w.alive && this.isHumanTurn() && this.sim.phase === 'turn') {
+          const next = clamp(w.aim + (deltaDeg * Math.PI) / 180, -1.22, 1.48);
+          w.aim = next;
+          this.pendingDirectAim = { aim: next };
+          this.panActive = false;
+          this.sfx.uiTap(deltaDeg > 0 ? 1.28 : 1.12, 0.22);
+        }
+      },
+      onChargeCancelHover: hoveringCancel => {
+        this.sfx.uiTap(hoveringCancel ? 0.78 : 1.16, 0.24);
+        if (hoveringCancel) this.platform.vibrate('light');
       },
     });
     this.result = new WormResult(this.L);
@@ -714,6 +746,7 @@ export class WormShow {
     this.hud.paused = on;
     if (on) {
       this.cancelSlingDrag(false);
+      this.cancelActiveCharge(false);
       this.inp.resetStick();
     }
     this.sfx.uiTap(on ? 0.92 : 1.18, 0.45);
@@ -1120,6 +1153,14 @@ export class WormShow {
     this.pendingEndTurn = false;
     this.retreatGoalX = null;
     this.chargeHoldPower = 0;
+    this.oscChargeActive = false;
+    this.oscChargeVal = 0.1;
+    this.oscChargeDir = 1;
+    this.oscPeakHold = 0;
+    this.pendingCancelCharge = false;
+    this.pendingDirectAim = null;
+    this.lastWormPower.clear();
+    this.lastTeamPower = [0, 0];
     this.pendingTargetX = null;
     this.beaconFocusT = 0;
     this.boomHoldT = 0;
@@ -1372,6 +1413,21 @@ export class WormShow {
     return true;
   }
 
+  private cancelActiveCharge(playSfx = true): void {
+    const wasCharging = this.oscChargeActive || !!this.sim?.charging;
+    this.oscChargeActive = false;
+    this.oscPeakHold = 0;
+    this.pendingCancelCharge = true;
+    this.inp.latchFire();
+    if (this.sim) {
+      this.sim.charging = false;
+      this.sim.charge = 0;
+    }
+    if (playSfx && wasCharging) {
+      this.sfx.uiTap(0.76, 0.28);
+    }
+  }
+
   private cancelSlingDrag(playSfx = true): void {
     const wasDragging = this.slingDragging;
     this.slingPointerId = null;
@@ -1468,6 +1524,10 @@ export class WormShow {
 
     const isRightOrMid = !!raw && (raw.button === 2 || raw.button === 1);
     if (type === 'down' && isRightOrMid) {
+      if (this.oscChargeActive || this.inp.fireDown) {
+        this.cancelActiveCharge(true);
+        return;
+      }
       if (this.slingPointerId !== null) {
         this.cancelSlingDrag(true);
         return;
@@ -1484,9 +1544,11 @@ export class WormShow {
       return;
     }
 
+    // 仅在实验室「弹弓走位」模式下启用全屏拉弓；默认经典百战天虫走位模式下，屏幕空白处统一单指拖拽自由巡看全场战场！
     const canSlingHere =
       this.isHumanTurn() &&
       this.sim.phase === 'turn' &&
+      this.sim.moveStyle === 'sling' &&
       !this.rightMouseDown &&
       !this.hud.crateOpen;
 
@@ -1666,6 +1728,13 @@ export class WormShow {
         });
         this.sfx.uiTap(1.38, 0.28);
       }
+      return;
+    }
+
+    // 经典百战天虫模式：拖拽平移看完整场后，轻点空白屏幕即可将镜头顺滑拉回当前行动角色
+    if (this.panActive) {
+      this.panActive = false;
+      this.sfx.uiTap(1.12, 0.18);
     }
   }
 
@@ -1718,10 +1787,29 @@ export class WormShow {
       return it;
     }
 
-    if (sim.phase !== 'turn') return it;
+    if (sim.phase !== 'turn') {
+      this.oscChargeActive = false;
+      this.oscPeakHold = 0;
+      return it;
+    }
+
+    if (this.pendingDirectAim) {
+      it.aimDirect = this.pendingDirectAim;
+      this.pendingDirectAim = null;
+    }
+
+    if (this.pendingCancelCharge || this.inp.fireCanceled) {
+      this.pendingCancelCharge = false;
+      this.oscChargeActive = false;
+      this.oscPeakHold = 0;
+      it.cancelCharge = true;
+      it.charging = false;
+      return it;
+    }
 
     if (this.pendingEndTurn || this.inp.endTurnPressed) {
       this.pendingEndTurn = false;
+      this.oscChargeActive = false;
       it.endTurn = true;
       return it;
     }
@@ -1735,6 +1823,10 @@ export class WormShow {
       if (slot !== null && slot >= 0 && slot < sim.cardHand.length) {
         it.pickCardIdx = slot;
         this.chargeHoldPower = 0;
+        if (this.oscChargeActive) {
+          this.oscChargeActive = false;
+          it.cancelCharge = true;
+        }
       }
     }
 
@@ -1742,6 +1834,10 @@ export class WormShow {
       if (this.inp.pickedWeapon && sim.canUse(sim.activeTeam, this.inp.pickedWeapon)) {
         it.selectWeapon = this.inp.pickedWeapon;
         this.chargeHoldPower = 0;
+        if (this.oscChargeActive) {
+          this.oscChargeActive = false;
+          it.cancelCharge = true;
+        }
       } else if (this.inp.weaponStep !== 0) {
         const curIdx = Math.max(0, WEAPON_IDS.indexOf(sim.weapon));
         for (let step = 1; step <= WEAPON_IDS.length; step++) {
@@ -1750,6 +1846,10 @@ export class WormShow {
           if (sim.canUse(sim.activeTeam, cand)) {
             it.selectWeapon = cand;
             this.chargeHoldPower = 0;
+            if (this.oscChargeActive) {
+              this.oscChargeActive = false;
+              it.cancelCharge = true;
+            }
             this.sfx.equip(1.2);
             break;
           }
@@ -1798,15 +1898,11 @@ export class WormShow {
     }
 
     if (activeWeapon === 'airstrike' && !w.jetpack) {
-      if (Math.abs(this.inp.stickX) > 0.08) {
-        const nextTx = clamp(sim.targetX + this.inp.stickX * 18 * dt, -HALF_W + 1.2, HALF_W - 1.2);
-        sim.targetX = nextTx;
-        it.targetX = nextTx;
-        this.beaconFocusT = 0.65;
-      } else if (this.pendingTargetX !== null) {
+      if (this.pendingTargetX !== null) {
         it.targetX = this.pendingTargetX;
       }
-      it.moveX = 0;
+      // 空投雨也保留左右走位微调（点空白地面即可锁定位标）
+      it.moveX = this.inp.stickX;
       it.aimY = 0;
     } else if (w.jetpack) {
       it.moveX = this.inp.stickX;
@@ -1823,29 +1919,56 @@ export class WormShow {
     const isLeapMode =
       sim.moveStyle === 'sling' && sim.slingLeapArmed && sim.slingLeapsLeft > 0;
     const spec = WEAPONS[activeWeapon];
+    const cancelHover = !!this.inp.stick.fireCancel;
+
     if (spec.charge || isLeapMode) {
       if (this.inp.fireDown) {
-        it.charging = true;
-        this.chargeHoldPower = Math.max(0.16, sim.charge);
-        if (sim.charge >= 0.995) {
-          it.charging = false;
-          it.fireRelease = true;
-          it.firePower = 1;
-          this.chargeHoldPower = 0;
-          this.inp.latchFire();
+        if (!this.oscChargeActive) {
+          this.oscChargeActive = true;
+          this.oscChargeVal = 0.1;
+          this.oscChargeDir = 1;
+          this.oscPeakHold = 0;
+          this.panActive = false;
+        } else if (!cancelHover) {
+          if (this.oscPeakHold > 0) {
+            this.oscPeakHold = Math.max(0, this.oscPeakHold - dt);
+            if (this.oscPeakHold === 0) this.oscChargeDir = -1;
+          } else {
+            this.oscChargeVal += this.oscChargeDir * 0.8 * dt;
+            if (this.oscChargeVal >= 1.0) {
+              this.oscChargeVal = 1.0;
+              this.oscPeakHold = 0.07;
+            } else if (this.oscChargeVal <= 0.1) {
+              this.oscChargeVal = 0.1;
+              this.oscChargeDir = 1;
+            }
+          }
         }
-      } else if (this.inp.fireReleased) {
+        this.chargeHoldPower = this.oscChargeVal;
+        if (cancelHover) {
+          it.cancelCharge = true;
+          it.charging = false;
+        } else {
+          it.charging = true;
+          it.chargeLevel = this.oscChargeVal;
+        }
+      } else if (this.inp.fireReleased && this.oscChargeActive) {
+        const shotPow = clamp(this.oscChargeVal, 0.1, 1.0);
+        this.lastWormPower.set(w.id, shotPow);
+        this.lastTeamPower[sim.activeTeam] = shotPow;
+        this.oscChargeActive = false;
+        this.oscPeakHold = 0;
+        this.chargeHoldPower = 0;
         it.charging = false;
         it.fireRelease = true;
-        it.firePower = clamp(Math.max(0.16, sim.charge || this.chargeHoldPower), 0.12, 1);
-        this.chargeHoldPower = 0;
+        it.firePower = shotPow;
       }
     } else if (activeWeapon === 'jetpack') {
-      if (this.inp.firePressed) {
+      if (this.inp.fireReleased) {
         it.toggleJet = true;
       }
     } else {
-      if (this.inp.firePressed) {
+      if (this.inp.fireReleased) {
         it.fireRelease = true;
         it.firePower = 1;
       }
@@ -1972,7 +2095,7 @@ export class WormShow {
     if (!sim) return;
 
     syncSim();
-    this.inp.poll(this.hud.stickSize * 0.5);
+    this.inp.poll(this.hud.stickSize * 0.5, !!(sim.activeWorm && sim.activeWorm.alive && sim.activeWorm.jetpack));
 
     if (this.inp.galleryPressed && !this.hud.paused) {
       if (this.appScreen === 'gallery') {
@@ -2060,7 +2183,12 @@ export class WormShow {
 
     if (this.endT < 0) {
       if (this.inp.escapePressed) {
-        if (this.slingPointerId !== null) {
+        if (this.oscChargeActive || this.inp.fireDown) {
+          this.cancelActiveCharge(true);
+        } else if (this.hud.crateOpen) {
+          this.hud.toggleCrate(false);
+          this.sfx.crateToggle(false);
+        } else if (this.slingPointerId !== null) {
           this.cancelSlingDrag(true);
         } else {
           this.setPaused(true);
@@ -2101,6 +2229,7 @@ export class WormShow {
         firstIntent.jump = false;
         firstIntent.backflip = false;
         firstIntent.fireRelease = false;
+        firstIntent.cancelCharge = false;
         firstIntent.cycleOption = false;
         firstIntent.toggleJet = false;
         firstIntent.toggleLeap = false;
@@ -2159,10 +2288,18 @@ export class WormShow {
       this.result.draw(sim, this.endT, this.inp.device, this.lastReward);
     } else {
       this.hud.on = true;
+      const humanTurnNow = this.isHumanTurn();
+      const curCharge = this.oscChargeActive ? this.oscChargeVal : sim.charge;
+      const lastMem = aw ? (this.lastWormPower.get(aw.id) ?? this.lastTeamPower[sim.activeTeam] ?? 0) : 0;
       this.hud.draw(sim, rdt, clock.time, {
         stickX: this.inp.stickX,
         stickY: this.inp.stickY,
         fireDown: this.inp.fireDown || sim.charging,
+        isHumanTurn: humanTurnNow,
+        chargeActive: this.oscChargeActive || (sim.charging && humanTurnNow),
+        chargePct: Math.round(curCharge * 100),
+        chargeCancel: !!this.inp.stick.fireCancel,
+        lastShotPct: Math.round(lastMem * 100),
         sling: this.slingDragging
           ? {
               active: true,
@@ -2327,8 +2464,8 @@ export class WormShow {
         (sim.phase === 'turn' || sim.phase === 'retreat') &&
         !this.slingDragging &&
         !sim.activeWorm?.jetpack;
-      const wantScoutX = canScout && Math.abs(this.inp.stickX) > 0.05 ? this.inp.stickX * 2.4 : 0;
-      const wantScoutY = canScout && Math.abs(this.inp.stickY) > 0.05 ? this.inp.stickY * 6.5 : 0;
+      const wantScoutX = canScout && Math.abs(this.inp.stickX) > 0.05 ? this.inp.stickX * 2.0 : 0;
+      const wantScoutY = 0;
       this.scoutOffX = damp(this.scoutOffX, wantScoutX, 7.6, rdt);
       this.scoutOffY = damp(this.scoutOffY, wantScoutY, 7.6, rdt);
 
@@ -2770,6 +2907,10 @@ export class WormShow {
           this.retreatGoalX = null;
           this.hud.toggleCrate(false);
           this.chargeHoldPower = 0;
+          this.oscChargeActive = false;
+          this.oscPeakHold = 0;
+          this.pendingCancelCharge = false;
+          this.pendingDirectAim = null;
           this.inp.resetStick();
           this.inp.latchFire();
           const w = sim.worms.find(item => item.id === e.wormId);
@@ -2825,7 +2966,9 @@ export class WormShow {
     const k = Math.max(0.56, Math.min(1.0, Math.min(L.h / 720, L.w / 1280)));
     const bw = Math.round((b.small ? 340 : 496) * k);
     const bh = Math.round((b.sub ? 68 : 46) * k);
-    const by = Math.round(L.h * (this.sim?.mutators.size ? 0.235 : 0.195));
+    const combatU = Math.min(L.w / 1536, L.h / (L.w / Math.max(1, L.h) > 1.6 ? 856 : 1024));
+    const minTopY = Math.round((this.sim?.mutators.size ? 188 : 150) * combatU + bh * 0.54);
+    const by = Math.max(Math.round(L.h * (this.sim?.mutators.size ? 0.235 : 0.195)), minTopY);
 
     this.qBanner.update(
       L,
@@ -3020,6 +3163,32 @@ export class WormShow {
         }
         return this.slingAimCur;
       },
+      setAim: (deg: number, facing?: 1 | -1) => {
+        const w = this.sim.activeWorm;
+        const rad = clamp((deg * Math.PI) / 180, -1.22, 1.48);
+        if (w) {
+          w.aim = rad;
+          if (facing) w.facing = facing;
+          this.pendingDirectAim = { aim: rad, facing };
+        }
+        return { aimDeg: Math.round((rad * 180) / Math.PI), facing: w?.facing ?? 1 };
+      },
+      chargePreview: (pct = 74, cancelHover = false, lastPct?: number) => {
+        const w = this.sim.activeWorm;
+        const norm = clamp(pct / 100, 0.1, 1.0);
+        if (lastPct !== undefined && w) {
+          const lm = clamp(lastPct / 100, 0, 1);
+          this.lastWormPower.set(w.id, lm);
+          this.lastTeamPower[this.sim.activeTeam] = lm;
+        }
+        this.oscChargeActive = true;
+        this.oscChargeVal = norm;
+        this.inp.stick.fireDown = true;
+        this.inp.stick.fireCancel = cancelHover;
+        this.sim.charging = !cancelHover;
+        this.sim.charge = cancelHover ? 0 : norm;
+        return { pct: Math.round(norm * 100), cancelHover };
+      },
       tapJump: (backflip = false) => {
         if (backflip) {
           this.hud.notifyBackflipVisual();
@@ -3031,6 +3200,8 @@ export class WormShow {
       },
       state: () => {
         const s = this.sim;
+        const aw = s.activeWorm;
+        const lastMem = aw ? (this.lastWormPower.get(aw.id) ?? this.lastTeamPower[s.activeTeam] ?? 0) : 0;
         return {
           screen: this.appScreen,
           paused: this.hud.paused,
@@ -3049,6 +3220,15 @@ export class WormShow {
           activeTeam: s.activeTeam,
           activeId: s.activeId,
           weapon: s.weapon,
+          aimDeg: aw ? Math.round((aw.aim * 180) / Math.PI) : 0,
+          facing: aw?.facing ?? 1,
+          charging: this.oscChargeActive || s.charging,
+          chargePct: Math.round((this.oscChargeActive ? this.oscChargeVal : s.charge) * 100),
+          chargeCancel: !!this.inp.stick.fireCancel,
+          lastShotPct: Math.round(lastMem * 100),
+          panActive: this.panActive,
+          camX: Math.round(this.camX * 100) / 100,
+          camY: Math.round(this.camY * 100) / 100,
           cardMana: s.cardMana,
           cardHand: [...s.cardHand],
           slingLeapArmed: s.slingLeapArmed,
@@ -3120,8 +3300,13 @@ export class WormShow {
           if (s.weapon === 'jetpack') {
             it.toggleJet = true;
           } else {
+            const shotPow = clamp(power, 0.1, 1);
             it.fireRelease = true;
-            it.firePower = clamp(power, 0.1, 1);
+            it.firePower = shotPow;
+            if (WEAPONS[s.weapon].charge) {
+              this.lastWormPower.set(w.id, shotPow);
+              this.lastTeamPower[s.activeTeam] = shotPow;
+            }
           }
           const evs = s.step(1 / 60, it);
           s.mode = prevMode;
