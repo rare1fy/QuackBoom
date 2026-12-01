@@ -88,6 +88,7 @@ def render_single_view(cam_loc, target, out_path, res_x=420, res_y=460, lens=55.
 
 
 def main():
+    pack_only = os.environ.get("DKV_PACK_ONLY", "0") == "1"
     models_pack = {}
     char_panels = []
     weap_panels = []
@@ -97,6 +98,8 @@ def main():
         reset_scene()
         _, part_map, pivots = build_character_by_id(cid)
         models_pack[f"char:{cid}"] = pack_character(part_map, pivots, scale=1.0)
+        if pack_only:
+            continue
 
         # Render 3/4 hero studio card for visual inspection
         is_goose = cid.startswith("goose_")
@@ -136,6 +139,8 @@ def main():
         reset_scene()
         objs = build_weapon_by_id(wid)
         models_pack[wid] = pack_weapon(objs)
+        if pack_only:
+            continue
 
         # Compute bounding box center & span so every weapon frames crisply in inspection sheet
         xs, ys, zs = [], [], []
@@ -171,6 +176,8 @@ def main():
         reset_scene()
         objs, gz, ao_d = build_prop_by_id(pid)
         models_pack[pid] = pack_prop(objs, ground_z=gz, ao_dist=ao_d)
+        if pack_only:
+            continue
 
         xs, ys, zs = [], [], []
         for o in objs:
@@ -200,19 +207,20 @@ def main():
     # ---------------------------------------------------------------- 3. Write Quantized DKV2 Binary Pack (with BVH AO!)
     write_dkv1_pack(models_pack, PACK_OUT)
 
-    # ---------------------------------------------------------------- 4. Stitch Visual Inspection Contact Sheets
-    reset_scene()
-    char_sheet = os.path.join(ASSETS_OUT, "sheet_characters.png")
-    stitch_grid_images(char_panels, cols=4, out_path=char_sheet)
-    print(f"[Sheet] Saved character contact sheet -> {char_sheet}")
+    if not pack_only:
+        # ---------------------------------------------------------------- 4. Stitch Visual Inspection Contact Sheets
+        reset_scene()
+        char_sheet = os.path.join(ASSETS_OUT, "sheet_characters.png")
+        stitch_grid_images(char_panels, cols=4, out_path=char_sheet)
+        print(f"[Sheet] Saved character contact sheet -> {char_sheet}")
 
-    weap_sheet = os.path.join(ASSETS_OUT, "sheet_weapons.png")
-    stitch_grid_images(weap_panels, cols=6, out_path=weap_sheet)
-    print(f"[Sheet] Saved weapon contact sheet -> {weap_sheet}")
+        weap_sheet = os.path.join(ASSETS_OUT, "sheet_weapons.png")
+        stitch_grid_images(weap_panels, cols=6, out_path=weap_sheet)
+        print(f"[Sheet] Saved weapon contact sheet -> {weap_sheet}")
 
-    prop_sheet = os.path.join(ASSETS_OUT, "sheet_props.png")
-    stitch_grid_images(prop_panels, cols=3, out_path=prop_sheet)
-    print(f"[Sheet] Saved diorama props contact sheet -> {prop_sheet}")
+        prop_sheet = os.path.join(ASSETS_OUT, "sheet_props.png")
+        stitch_grid_images(prop_panels, cols=3, out_path=prop_sheet)
+        print(f"[Sheet] Saved diorama props contact sheet -> {prop_sheet}")
 
     # ---------------------------------------------------------------- 5. Save Combined Showcase .blend File for User!
     reset_scene()

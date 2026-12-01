@@ -321,10 +321,117 @@ export interface WormRig {
   jetpackGroup: THREE.Group;
   jetFlameL: THREE.Mesh;
   jetFlameR: THREE.Mesh;
+  wingGripL?: THREE.Object3D;
+  wingGripR?: THREE.Object3D;
   aimPivot: THREE.Group;
   weaponHolder: THREE.Group;
   arrowMarker: THREE.Group;
   dispose(): void;
+}
+
+export interface WeaponBattleSpec {
+  scale: number;
+  fwd: number;
+  up: number;
+  outZ: number;
+  wingPitchScale: number;
+}
+
+/** 战斗 2.5D 侧视模式下各武器在「前导翼尖」挂点的比例与贴合偏置（紧凑手办比例，100% 避开角色头脸与躯干遮挡） */
+export const WEAPON_BATTLE_SPEC: Record<WeaponId, WeaponBattleSpec> = {
+  bazooka:   { scale: 0.60, fwd: 0.02, up:  0.02, outZ: -0.09, wingPitchScale: 0.66 },
+  shotgun:   { scale: 0.64, fwd: 0.03, up: -0.02, outZ: -0.06, wingPitchScale: 0.68 },
+  bat:       { scale: 0.70, fwd: 0.02, up: -0.01, outZ:  0.02, wingPitchScale: 0.70 },
+  blowtorch: { scale: 0.66, fwd: 0.02, up: -0.02, outZ:  0.02, wingPitchScale: 0.64 },
+  firepunch: { scale: 0.76, fwd: 0.00, up:  0.00, outZ:  0.03, wingPitchScale: 0.68 },
+  grenade:   { scale: 0.74, fwd: 0.02, up:  0.01, outZ:  0.04, wingPitchScale: 0.52 },
+  cluster:   { scale: 0.74, fwd: 0.02, up:  0.01, outZ:  0.04, wingPitchScale: 0.52 },
+  banana:    { scale: 0.72, fwd: 0.02, up:  0.02, outZ:  0.04, wingPitchScale: 0.52 },
+  holy:      { scale: 0.70, fwd: 0.02, up:  0.01, outZ:  0.04, wingPitchScale: 0.52 },
+  dynamite:  { scale: 0.66, fwd: 0.02, up:  0.01, outZ:  0.04, wingPitchScale: 0.28 },
+  petrol:    { scale: 0.66, fwd: 0.02, up:  0.01, outZ:  0.04, wingPitchScale: 0.52 },
+  airstrike: { scale: 0.72, fwd: 0.02, up:  0.01, outZ:  0.05, wingPitchScale: 0.24 },
+  sheep:     { scale: 0.70, fwd: 0.04, up:  0.02, outZ:  0.04, wingPitchScale: 0.24 },
+  jetpack:   { scale: 0.84, fwd: 0.00, up:  0.00, outZ:  0.00, wingPitchScale: 0.00 },
+};
+
+interface ShowcaseWeaponPoseSpec {
+  wingEuler: [number, number, number];
+  weaponBellyEuler: [number, number, number];
+  gripOffset: [number, number, number];
+  scale: number;
+}
+
+const SHOWCASE_WEAPON_POSE: Record<WeaponId, ShowcaseWeaponPoseSpec> = {
+  bazooka:   { wingEuler: [-0.74, 0, -0.38], weaponBellyEuler: [0, -2.24, 0.36], gripOffset: [-0.014, -0.006, 0.012], scale: 0.60 },
+  shotgun:   { wingEuler: [-0.78, 0, -0.38], weaponBellyEuler: [0, -2.18, 0.44], gripOffset: [-0.012, -0.006, 0.010], scale: 0.63 },
+  bat:       { wingEuler: [-0.74, 0, -0.38], weaponBellyEuler: [0, -2.02, 0.88], gripOffset: [-0.008, -0.004, 0.008], scale: 0.66 },
+  blowtorch: { wingEuler: [-0.82, 0, -0.36], weaponBellyEuler: [0, -1.88, 0.20], gripOffset: [-0.010, -0.006, 0.012], scale: 0.64 },
+  firepunch: { wingEuler: [-0.94, 0, -0.36], weaponBellyEuler: [0, -1.78, 0.24], gripOffset: [ 0.004, -0.012, 0.018], scale: 0.72 },
+  grenade:   { wingEuler: [-0.90, 0, -0.38], weaponBellyEuler: [0, -1.68, 0.14], gripOffset: [-0.008, -0.012, 0.020], scale: 0.68 },
+  cluster:   { wingEuler: [-0.90, 0, -0.38], weaponBellyEuler: [0, -1.68, 0.14], gripOffset: [-0.008, -0.012, 0.020], scale: 0.68 },
+  banana:    { wingEuler: [-0.86, 0, -0.38], weaponBellyEuler: [0, -1.72, 0.16], gripOffset: [-0.012, -0.010, 0.018], scale: 0.68 },
+  holy:      { wingEuler: [-0.90, 0, -0.38], weaponBellyEuler: [0, -1.68, 0.12], gripOffset: [-0.008, -0.012, 0.020], scale: 0.66 },
+  dynamite:  { wingEuler: [-0.88, 0, -0.38], weaponBellyEuler: [0, -1.74, 0.14], gripOffset: [-0.012, -0.012, 0.020], scale: 0.64 },
+  petrol:    { wingEuler: [-0.88, 0, -0.38], weaponBellyEuler: [0, -1.72, 0.12], gripOffset: [-0.010, -0.010, 0.018], scale: 0.62 },
+  airstrike: { wingEuler: [-0.92, 0, -0.38], weaponBellyEuler: [0, -0.28, 0.10], gripOffset: [-0.010, -0.012, 0.022], scale: 0.68 },
+  sheep:     { wingEuler: [-0.88, 0, -0.36], weaponBellyEuler: [0, -1.76, 0.08], gripOffset: [-0.014, -0.014, 0.026], scale: 0.66 },
+  jetpack:   { wingEuler: [ 0.00, 0,  0.00], weaponBellyEuler: [0,  0.00, 0.00], gripOffset: [ 0.000,  0.000, 0.000], scale: 0.84 },
+};
+
+const _showQWing = new THREE.Quaternion();
+const _showQWeap = new THREE.Quaternion();
+const _showEuler = new THREE.Euler();
+
+/**
+ * 将展示场景（大厅 / 装扮 / 开箱 / 图鉴 / 3D 头像）中的武器直接绑定到右翅（wingR）握持挂点：
+ * - 右翅抬起前伸稳稳托住握把，0 悬空脱节，呼吸/跳跃/表情动作 1:1 严丝合缝跟随；
+ * - 枪口/道具朝向前外侧（-X/+Z）完全避让面部、扁嘴、战术背心与肚腩，360° 检视零遮挡。
+ * 返回右翅的基准持握欧拉角，便于大厅 update() 围绕基准角做轻柔呼吸摆动。
+ */
+export function applyShowcaseWeaponPose(
+  rig: WormRig,
+  weapon: WeaponId | null,
+  opts?: { noShadow?: boolean },
+): THREE.Euler {
+  if (opts?.noShadow) {
+    rig.weaponHolder.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.castShadow = false;
+    });
+  }
+  const wingR = rig.bones.wingR;
+  if (!weapon || weapon === 'jetpack') {
+    if (wingR) wingR.rotation.set(0, 0, 0);
+    rig.aimPivot.visible = false;
+    return new THREE.Euler(0, 0, 0);
+  }
+
+  const spec = SHOWCASE_WEAPON_POSE[weapon] ?? SHOWCASE_WEAPON_POSE.bazooka;
+  if (wingR && rig.wingGripR) {
+    wingR.rotation.set(spec.wingEuler[0], spec.wingEuler[1], spec.wingEuler[2]);
+    wingR.add(rig.aimPivot);
+    rig.aimPivot.position.set(
+      rig.wingGripR.position.x + spec.gripOffset[0],
+      rig.wingGripR.position.y + spec.gripOffset[1],
+      rig.wingGripR.position.z + spec.gripOffset[2],
+    );
+    _showQWing.setFromEuler(wingR.rotation);
+    _showEuler.set(spec.weaponBellyEuler[0], spec.weaponBellyEuler[1], spec.weaponBellyEuler[2], 'XYZ');
+    _showQWeap.setFromEuler(_showEuler);
+    rig.aimPivot.quaternion.copy(_showQWing).invert().multiply(_showQWeap);
+    rig.aimPivot.scale.setScalar(spec.scale);
+    rig.aimPivot.visible = true;
+    return wingR.rotation.clone();
+  }
+
+  // 非 Blender 经典炮虫兼容回退
+  rig.turnGroup.add(rig.aimPivot);
+  rig.aimPivot.position.set(-0.27, 0.24, 0.09);
+  rig.aimPivot.rotation.set(spec.weaponBellyEuler[0], spec.weaponBellyEuler[1], spec.weaponBellyEuler[2]);
+  rig.aimPivot.scale.setScalar(spec.scale);
+  rig.aimPivot.visible = true;
+  return new THREE.Euler(0, 0, 0);
 }
 
 interface EyeSpec {
@@ -958,9 +1065,29 @@ function buildDuckovBlenderRig(
   const bellyBone = makeBone('belly', modelRoot, pBelly[0], pBelly[1], pBelly[2]);
   attachPart('belly', bellyBone, solidMat, true, true);
 
-  const pWings = piv('wings');
-  const wingsBone = makeBone('wings', bellyBone, pWings[0] - pBelly[0], pWings[1] - pBelly[1], pWings[2] - pBelly[2]);
-  attachPart('wings', wingsBone, solidMat, true, false);
+  let wingGripL: THREE.Object3D | undefined;
+  let wingGripR: THREE.Object3D | undefined;
+  if (parts.wingL && parts.wingR) {
+    const pWL = piv('wingL');
+    const wingLBone = makeBone('wingL', bellyBone, pWL[0] - pBelly[0], pWL[1] - pBelly[1], pWL[2] - pBelly[2]);
+    attachPart('wingL', wingLBone, solidMat, true, false);
+    wingGripL = new THREE.Object3D();
+    wingGripL.name = 'wing_grip_L';
+    wingGripL.position.set(0.052, -0.105, 0.032);
+    wingLBone.add(wingGripL);
+
+    const pWR = piv('wingR');
+    const wingRBone = makeBone('wingR', bellyBone, pWR[0] - pBelly[0], pWR[1] - pBelly[1], pWR[2] - pBelly[2]);
+    attachPart('wingR', wingRBone, solidMat, true, false);
+    wingGripR = new THREE.Object3D();
+    wingGripR.name = 'wing_grip_R';
+    wingGripR.position.set(-0.052, -0.105, 0.032);
+    wingRBone.add(wingGripR);
+  } else if (parts.wings) {
+    const pWings = piv('wings');
+    const wingsBone = makeBone('wings', bellyBone, pWings[0] - pBelly[0], pWings[1] - pBelly[1], pWings[2] - pBelly[2]);
+    attachPart('wings', wingsBone, solidMat, true, false);
+  }
 
   let headParent: THREE.Object3D = bellyBone;
   let headParentPiv = pBelly;
@@ -1063,10 +1190,10 @@ function buildDuckovBlenderRig(
   };
   syncFace();
 
-  // Back-mounted twin thruster jetpack (smooth Blender model, raw scale!)
+  // Back-mounted twin thruster jetpack (tucked snugly flush against back with zero air gap!)
   const jetpackGroup = new THREE.Group();
   jetpackGroup.name = 'jetpack_back';
-  jetpackGroup.position.set(0, 0.16, -0.26);
+  jetpackGroup.position.set(0, 0.14, -0.22);
   jetpackGroup.rotation.y = Math.PI;
   jetpackGroup.scale.setScalar(0.84);
   jetpackGroup.visible = false;
@@ -1096,14 +1223,14 @@ function buildDuckovBlenderRig(
 
   const turnGroup = new THREE.Group();
   turnGroup.name = 'turn_group';
-  turnGroup.rotation.y = 1.15;
+  turnGroup.rotation.y = 0.88;
   turnGroup.add(modelRoot);
   root.add(turnGroup);
 
-  // Foreground handheld weapon pivot positioned snugly beside the Option-B pear belly!
+  // Battle handheld weapon pivot synced 1:1 to live leading wingGrip socket
   const aimPivot = new THREE.Group();
   aimPivot.name = 'aim_pivot';
-  aimPivot.position.set(0.13, 0.31, 0.25);
+  aimPivot.position.set(0.24, 0.28, -0.14);
   root.add(aimPivot);
 
   const weaponHolder = new THREE.Group();
@@ -1162,6 +1289,8 @@ function buildDuckovBlenderRig(
     jetpackGroup,
     jetFlameL,
     jetFlameR,
+    wingGripL,
+    wingGripR,
     aimPivot,
     weaponHolder,
     arrowMarker,
@@ -1491,8 +1620,7 @@ export function buildWormSpecimen(
     slot: opts?.slot,
     isBoss: opts?.isBoss,
   });
-  rig.turnGroup.rotation.y = 0.22;
-  rig.aimPivot.position.set(0.16, 0.34, 0.22);
-  rig.aimPivot.rotation.set(0, 0.1, 0.22);
+  rig.turnGroup.rotation.y = 0.24;
+  applyShowcaseWeaponPose(rig, weapon ?? null, { noShadow: true });
   return rig.root;
 }

@@ -253,60 +253,87 @@ def build_pear_duck_body(mat_body, fat_scale=1.0, mallard_mats=None):
 
 
 def build_dumpling_wings(mat_wing, x_attach=0.205, z_attach=0.295, scale=0.88, scalloped=False):
-    objs = []
+    """
+    Build independent Left (+X) and Right (-X) wings with deep-socketed rounded shoulder ball-joints
+    embedded snugly inside the torso wall (`x_piv = x_attach - 0.032`) so wings NEVER detach from
+    the body during jumping, flapping, backflipping, or weapon-aiming at any angle up to 85 deg!
+    Returns (wing_L, wing_R, piv_L, piv_R).
+    """
+    x_piv = x_attach - 0.032
+    y_piv = 0.008
+    piv_l = ( x_piv, y_piv, z_attach)
+    piv_r = (-x_piv, y_piv, z_attach)
+    out = {}
+
     for side, sgn in (("L", 1.0), ("R", -1.0)):
+        parts = []
+        # Rounded shoulder ball-joint centered right on the pivot (embedded deep inside torso!)
+        shoulder = make_ellipsoid(
+            f"tmp_w_sh_{side}",
+            (0.0, 0.0, 0.0),
+            (0.056 * scale, 0.068 * scale, 0.064 * scale),
+            segs=12, rings=8,
+        )
+        parts.append(shoulder)
+
         if scalloped:
+            # Goose scalloped wing: smooth curved bridge from buried shoulder out to plump scalloped blade
             main = make_ellipsoid(
                 f"tmp_w_main_{side}",
-                (0.0, 0.0, -0.065 * scale),
-                (0.044 * scale, 0.092 * scale, 0.112 * scale),
+                (sgn * 0.036 * scale, 0.004, -0.062 * scale),
+                (0.048 * scale, 0.094 * scale, 0.118 * scale),
+                rot=(math.radians(-10.0), -sgn * math.radians(22.0), sgn * math.radians(5.0)),
                 segs=12, rings=8,
             )
             f1 = make_ellipsoid(
                 f"tmp_w_f1_{side}",
-                (0.0, 0.072 * scale, -0.015 * scale),
-                (0.030 * scale, 0.052 * scale, 0.034 * scale),
-                rot=(math.radians(15), 0.0, 0.0),
+                (sgn * 0.044 * scale, 0.072 * scale, -0.015 * scale),
+                (0.032 * scale, 0.054 * scale, 0.036 * scale),
+                rot=(math.radians(15), -sgn * math.radians(16.0), 0.0),
                 segs=8, rings=6,
             )
             f2 = make_ellipsoid(
                 f"tmp_w_f2_{side}",
-                (0.0, 0.082 * scale, -0.065 * scale),
-                (0.030 * scale, 0.056 * scale, 0.034 * scale),
-                rot=(math.radians(4), 0.0, 0.0),
+                (sgn * 0.048 * scale, 0.082 * scale, -0.066 * scale),
+                (0.032 * scale, 0.058 * scale, 0.036 * scale),
+                rot=(math.radians(4), -sgn * math.radians(18.0), 0.0),
                 segs=8, rings=6,
             )
             f3 = make_ellipsoid(
                 f"tmp_w_f3_{side}",
-                (0.0, 0.062 * scale, -0.112 * scale),
-                (0.028 * scale, 0.048 * scale, 0.032 * scale),
-                rot=(math.radians(-12), 0.0, 0.0),
+                (sgn * 0.044 * scale, 0.064 * scale, -0.114 * scale),
+                (0.030 * scale, 0.050 * scale, 0.034 * scale),
+                rot=(math.radians(-12), -sgn * math.radians(18.0), 0.0),
                 segs=8, rings=6,
             )
-            w = join_objects([main, f1, f2, f3], f"Wing_{side}")
-            voxel_remesh_smooth(w, voxel_size=0.010, smooth_iters=8, smooth_factor=0.5, decimate_ratio=0.075)
+            parts.extend([main, f1, f2, f3])
+            w = join_objects(parts, f"Wing_{side}")
+            voxel_remesh_smooth(w, voxel_size=0.010, smooth_iters=9, smooth_factor=0.5, decimate_ratio=0.085)
         else:
-            # Cute curved pear-hugging wing matching Option B side view
-            w = make_ellipsoid(
-                f"Wing_{side}",
-                (0.0, 0.0, -0.052 * scale),
-                (0.042 * scale, 0.084 * scale, 0.110 * scale),
+            # Cute curved pear-hugging duck wing seamlessly fused onto deep rounded shoulder joint!
+            blade = make_ellipsoid(
+                f"tmp_w_blade_{side}",
+                (sgn * 0.036 * scale, 0.004, -0.056 * scale),
+                (0.046 * scale, 0.088 * scale, 0.118 * scale),
+                rot=(math.radians(-12.0), -sgn * math.radians(22.0), sgn * math.radians(6.0)),
                 segs=14, rings=10,
             )
-            for v in w.data.vertices:
+            for v in blade.data.vertices:
                 if v.co.z < -0.05 * scale:
-                    t = min(1.0, abs(v.co.z + 0.05 * scale) / (0.11 * scale))
-                    v.co.x *= (1.0 - 0.25 * t)
-                    v.co.y *= (1.0 - 0.18 * t)
-            w.data.update()
+                    t = min(1.0, abs(v.co.z + 0.05 * scale) / (0.12 * scale))
+                    v.co.y *= (1.0 - 0.16 * t)
+            blade.data.update()
+            parts.append(blade)
+            w = join_objects(parts, f"Wing_{side}")
+            voxel_remesh_smooth(w, voxel_size=0.010, smooth_iters=9, smooth_factor=0.5, decimate_ratio=0.095)
 
-        w.location = (sgn * x_attach, 0.012, z_attach)
-        w.rotation_euler = (math.radians(-12.0), -sgn * math.radians(24.0), sgn * math.radians(6.0))
+        w.location = (sgn * x_piv, y_piv, z_attach)
         apply_transform(w, loc=True, rot=True, scale=True)
         set_smooth(w)
         assign_mat(w, mat_wing)
-        objs.append(w)
-    return objs
+        out[side] = w
+
+    return out["L"], out["R"], piv_l, piv_r
 
 
 def build_duck_bill(mat_top, mat_bot, mat_tongue, y_root=-0.158, z_mid=0.456, width_scale=0.88, open_mouth=False):
@@ -1069,7 +1096,7 @@ def build_seamless_goose_base(mat_body, mat_orange, mat_orange_lo, mat_tongue, m
     assign_mat(body, mat_body)
 
     feet = build_webbed_feet(mat_orange, x_span=0.098 * bs, leg_h=0.098, foot_scale=0.94)
-    wings = build_dumpling_wings(mat_body, x_attach=0.226 * bs, z_attach=0.308, scale=1.02 * bs, scalloped=True)
+    wing_l, wing_r, piv_wl, piv_wr = build_dumpling_wings(mat_body, x_attach=0.220 * bs, z_attach=0.308, scale=1.02 * bs, scalloped=True)
 
     bill_u, jaw_objs = build_duck_bill(
         mat_orange, mat_orange_lo, mat_tongue,
@@ -1087,7 +1114,7 @@ def build_seamless_goose_base(mat_body, mat_orange, mat_orange_lo, mat_tongue, m
         )
         head_objs.append(knob)
 
-    return [body] + feet, body_ref, wings, head_objs, body_ref, jaw_objs
+    return [body] + feet, body_ref, (wing_l, wing_r, piv_wl, piv_wr), head_objs, body_ref, jaw_objs
 
 
 # ---------------------------------------------------------------------------
@@ -1119,7 +1146,7 @@ def pack_character(part_map, pivots, scale=1.0):
             pivot_bl=piv,
             scale=scale,
             ao_bvh=None if pname in ("browL", "browR") else ao_bvh,
-            ao_ground_z=0.0 if pname in ("belly", "wings") else None,
+            ao_ground_z=0.0 if pname in ("belly", "wings", "wingL", "wingR") else None,
             ao_dist=0.22,
         )
         if data is not None:
@@ -1135,7 +1162,7 @@ def build_character_by_id(char_id):
         body, torso_ref = build_pear_duck_body(P["white"], fat_scale=1.00)
         feet = build_webbed_feet(P["orange"], x_span=0.100, leg_h=0.086)
         belt_objs = build_waist_belt(torso_ref, P["olive"], P["gold"], z_center=0.190, height=0.042, buckle_style="hollow")
-        wings = build_dumpling_wings(P["white"], x_attach=0.226, z_attach=0.278, scale=0.90)
+        wing_l, wing_r, piv_wl, piv_wr = build_dumpling_wings(P["white"], x_attach=0.220, z_attach=0.280, scale=0.92)
         bill_u, jaw_objs = build_duck_bill(P["orange"], P["orange_low"], P["tongue"], y_root=-0.168, z_mid=0.432, width_scale=0.90)
         # SNUG M1 helmet seated low right above the eyebrows, hugging the r=0.174 forehead dome — ZERO air gap!
         helmet_objs = build_snug_military_helmet(P["olive"], P["red"], P["gold"], loc=(0.0, -0.010, 0.520), head_r=0.173, tilt_deg=-7.0, solid_badge=True)
@@ -1146,7 +1173,8 @@ def build_character_by_id(char_id):
         bpy.data.objects.remove(torso_ref, do_unlink=True)
         part_map = {
             "belly": [body] + feet + belt_objs,
-            "wings": wings,
+            "wingL": [wing_l],
+            "wingR": [wing_r],
             "head": [bill_u] + helmet_objs,
             "jaw": jaw_objs,
             "eyeDots": eye_objs,
@@ -1155,7 +1183,8 @@ def build_character_by_id(char_id):
         }
         pivots = {
             "belly": (0.0, 0.0, 0.12),
-            "wings": (0.0, 0.01, 0.278),
+            "wingL": piv_wl,
+            "wingR": piv_wr,
             "head": (0.0, -0.01, 0.445),
             "jaw": (0.0, -0.166, 0.422),
             "eyeDots": (0.0, -0.174, 0.486),
@@ -1168,7 +1197,7 @@ def build_character_by_id(char_id):
         body, torso_ref = build_pear_duck_body(P["yellow"], fat_scale=1.00)
         feet = build_webbed_feet(P["orange"], x_span=0.100, leg_h=0.086)
         belt_objs = build_waist_belt(torso_ref, P["leather"], P["gold"], z_center=0.188, height=0.038, buckle_style="solid")
-        wings = build_dumpling_wings(P["yellow"], x_attach=0.226, z_attach=0.278, scale=0.90)
+        wing_l, wing_r, piv_wl, piv_wr = build_dumpling_wings(P["yellow"], x_attach=0.220, z_attach=0.280, scale=0.92)
         bill_u, jaw_objs = build_duck_bill(P["orange"], P["orange_low"], P["tongue"], y_root=-0.168, z_mid=0.432, width_scale=0.88, open_mouth=True)
         goggle_objs = build_goggles(torso_ref, P["leather"], P["brass"], P["lens_cyan"], z_center=0.546, radius_x=0.175, lens_r=0.048, y_front=-0.170, tilt_deg=-15.0)
         tuft1 = make_ellipsoid("Tuft1", (-0.010, -0.010, 0.666), (0.022, 0.020, 0.040), rot=(math.radians(-10), math.radians(15), 0), segs=10, rings=8, mat=P["yellow"])
@@ -1180,7 +1209,8 @@ def build_character_by_id(char_id):
         bpy.data.objects.remove(torso_ref, do_unlink=True)
         part_map = {
             "belly": [body] + feet + belt_objs,
-            "wings": wings,
+            "wingL": [wing_l],
+            "wingR": [wing_r],
             "head": [bill_u, tuft1, tuft2] + goggle_objs,
             "jaw": jaw_objs,
             "eyeDots": eye_objs,
@@ -1189,7 +1219,8 @@ def build_character_by_id(char_id):
         }
         pivots = {
             "belly": (0.0, 0.0, 0.12),
-            "wings": (0.0, 0.01, 0.278),
+            "wingL": piv_wl,
+            "wingR": piv_wr,
             "head": (0.0, -0.01, 0.445),
             "jaw": (0.0, -0.166, 0.422),
             "eyeDots": (0.0, -0.174, 0.488),
@@ -1204,7 +1235,7 @@ def build_character_by_id(char_id):
             mallard_mats=(P["mallard_grn"], P["white"], P["mallard_tan"]),
         )
         feet = build_webbed_feet(P["orange"], x_span=0.100, leg_h=0.086)
-        wings = build_dumpling_wings(P["mallard_tan"], x_attach=0.226, z_attach=0.278, scale=0.90)
+        wing_l, wing_r, piv_wl, piv_wr = build_dumpling_wings(P["mallard_tan"], x_attach=0.220, z_attach=0.280, scale=0.92)
         bill_u, jaw_objs = build_duck_bill(P["orange"], P["orange_low"], P["tongue"], y_root=-0.168, z_mid=0.432, width_scale=0.90)
 
         # Diagonal leather bandolier across pear belly + 2 shotgun shells
@@ -1257,7 +1288,8 @@ def build_character_by_id(char_id):
         bpy.data.objects.remove(torso_ref, do_unlink=True)
         part_map = {
             "belly": [body] + feet + [bandolier] + shells,
-            "wings": wings,
+            "wingL": [wing_l],
+            "wingR": [wing_r],
             "head": [bill_u] + band_head,
             "jaw": jaw_objs,
             "bandTail": band_tails,
@@ -1267,7 +1299,8 @@ def build_character_by_id(char_id):
         }
         pivots = {
             "belly": (0.0, 0.0, 0.12),
-            "wings": (0.0, 0.01, 0.278),
+            "wingL": piv_wl,
+            "wingR": piv_wr,
             "head": (0.0, -0.01, 0.445),
             "jaw": (0.0, -0.166, 0.422),
             "bandTail": tail_piv,
@@ -1280,7 +1313,7 @@ def build_character_by_id(char_id):
     elif char_id == "duck_chonker":
         body, torso_ref = build_pear_duck_body(P["cream"], fat_scale=1.04)
         feet = build_webbed_feet(P["orange"], x_span=0.104, leg_h=0.084)
-        wings = build_dumpling_wings(P["cream"], x_attach=0.236, z_attach=0.276, scale=0.92)
+        wing_l, wing_r, piv_wl, piv_wr = build_dumpling_wings(P["cream"], x_attach=0.230, z_attach=0.278, scale=0.94)
         bill_u, jaw_objs = build_duck_bill(P["orange"], P["orange_low"], P["tongue"], y_root=-0.176, z_mid=0.430, width_scale=0.92)
 
         # Clean full-wrap navy officer tunic collar + gold epaulettes + brass chest buttons (no floating side patches!)
@@ -1312,7 +1345,8 @@ def build_character_by_id(char_id):
         bpy.data.objects.remove(torso_ref, do_unlink=True)
         part_map = {
             "belly": [body] + feet + collar_objs,
-            "wings": wings,
+            "wingL": [wing_l],
+            "wingR": [wing_r],
             "head": [bill_u] + cap_objs,
             "jaw": jaw_objs,
             "eyeDots": eye_objs,
@@ -1321,7 +1355,8 @@ def build_character_by_id(char_id):
         }
         pivots = {
             "belly": (0.0, 0.0, 0.12),
-            "wings": (0.0, 0.01, 0.276),
+            "wingL": piv_wl,
+            "wingR": piv_wr,
             "head": (0.0, -0.01, 0.445),
             "jaw": (0.0, -0.174, 0.420),
             "eyeDots": (0.0, -0.181, 0.484),
@@ -1332,9 +1367,10 @@ def build_character_by_id(char_id):
 
     # ================================================================ 2 HERO GEESE (100% SEAMLESS Neck+Head!)
     elif char_id == "goose_white_boss":
-        belly_objs, torso_ref, wings, head_objs, head_ref, jaw_objs = build_seamless_goose_base(
+        belly_objs, torso_ref, wing_pack, head_objs, head_ref, jaw_objs = build_seamless_goose_base(
             P["white"], P["orange"], P["orange_low"], P["tongue"], mat_knob=None,
         )
+        wing_l, wing_r, piv_wl, piv_wr = wing_pack
         vest = build_flush_vest(torso_ref, P["cobalt"], z_lo=0.280, z_hi=0.448, open_front_cos=None, thickness=0.015)
         collar_ring = make_torus("GoldCollar", (0.0, -0.028, 0.446), major_r=0.140, minor_r=0.021, major_seg=22, minor_seg=8, mat=P["gold"])
         belly_objs.extend([vest, collar_ring])
@@ -1377,7 +1413,8 @@ def build_character_by_id(char_id):
             bpy.data.objects.remove(head_ref, do_unlink=True)
         part_map = {
             "belly": belly_objs,
-            "wings": wings,
+            "wingL": [wing_l],
+            "wingR": [wing_r],
             "head": head_objs,
             "jaw": jaw_objs,
             "eyeDots": eye_objs,
@@ -1386,7 +1423,8 @@ def build_character_by_id(char_id):
         }
         pivots = {
             "belly": (0.0, 0.0, 0.14),
-            "wings": (0.0, 0.01, 0.308),
+            "wingL": piv_wl,
+            "wingR": piv_wr,
             "head": (0.0, -0.044, 0.778),  # skull center pivot (whole belly+neck+head is one seamless mesh!)
             "jaw": (0.0, -0.160, 0.720),
             "eyeDots": (0.0, -0.172, 0.782),
@@ -1396,9 +1434,10 @@ def build_character_by_id(char_id):
         return char_id, part_map, pivots
 
     elif char_id == "goose_lion_king":
-        belly_objs, torso_ref, wings, head_objs, head_ref, jaw_objs = build_seamless_goose_base(
+        belly_objs, torso_ref, wing_pack, head_objs, head_ref, jaw_objs = build_seamless_goose_base(
             P["taupe"], P["orange"], P["orange_low"], P["tongue"], mat_knob=None,
         )
+        wing_l, wing_r, piv_wl, piv_wr = wing_pack
         vest = build_flush_vest(torso_ref, P["charcoal"], z_lo=0.265, z_hi=0.432, open_front_cos=None, thickness=0.015)
         zip_bar = make_rounded_box("LionZip", (0.0, -0.228, 0.345), (0.022, 0.014, 0.138), rot=(math.radians(14.0), 0.0, 0.0), bevel=0.004, segs=2, mat=P["gold"])
         belly_objs.extend([vest, zip_bar])
@@ -1447,7 +1486,8 @@ def build_character_by_id(char_id):
             bpy.data.objects.remove(head_ref, do_unlink=True)
         part_map = {
             "belly": belly_objs,
-            "wings": wings,
+            "wingL": [wing_l],
+            "wingR": [wing_r],
             "head": head_objs,
             "jaw": jaw_objs,
             "eyeDots": eye_objs,
@@ -1456,7 +1496,8 @@ def build_character_by_id(char_id):
         }
         pivots = {
             "belly": (0.0, 0.0, 0.14),
-            "wings": (0.0, 0.01, 0.308),
+            "wingL": piv_wl,
+            "wingR": piv_wr,
             "head": (0.0, -0.044, 0.778),
             "jaw": (0.0, -0.160, 0.720),
             "eyeDots": (0.0, -0.172, 0.778),
@@ -1472,10 +1513,11 @@ def build_character_by_id(char_id):
         bs = 1.06 if is_boss else 1.00
         ks = 1.32 if is_boss else 0.96
 
-        belly_objs, torso_ref, wings, head_objs, head_ref, jaw_objs = build_seamless_goose_base(
+        belly_objs, torso_ref, wing_pack, head_objs, head_ref, jaw_objs = build_seamless_goose_base(
             P["white"], P["orange"], P["orange_low"], P["tongue"],
             mat_knob=P["knob_red"], knob_scale=ks, body_scale=bs,
         )
+        wing_l, wing_r, piv_wl, piv_wr = wing_pack
 
         band_tails = []
         tail_piv = (0.0, 0.10, 0.83)
@@ -1537,7 +1579,8 @@ def build_character_by_id(char_id):
             bpy.data.objects.remove(head_ref, do_unlink=True)
         part_map = {
             "belly": belly_objs,
-            "wings": wings,
+            "wingL": [wing_l],
+            "wingR": [wing_r],
             "head": head_objs,
             "jaw": jaw_objs,
             "eyeDots": eye_objs,
@@ -1548,7 +1591,8 @@ def build_character_by_id(char_id):
             part_map["bandTail"] = band_tails
         pivots = {
             "belly": (0.0, 0.0, 0.14),
-            "wings": (0.0, 0.01, 0.308),
+            "wingL": piv_wl,
+            "wingR": piv_wr,
             "head": (0.0, -0.044, 0.778),
             "jaw": (0.0, -0.160, 0.720),
             "bandTail": tail_piv,

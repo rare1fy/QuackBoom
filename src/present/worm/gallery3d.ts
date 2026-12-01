@@ -43,7 +43,7 @@ import {
   PINE_WARM,
   WALNUT,
 } from './uiKit';
-import { buildWormRig, type WormRig } from './wormBody';
+import { applyShowcaseWeaponPose, buildWormRig, type WormRig } from './wormBody';
 
 export const GALLERY_ORIGIN = new THREE.Vector3(0, 36.0, 0);
 
@@ -393,15 +393,12 @@ export class WormGallery {
         isBoss: spec.isBoss,
         weapon: spec.weapon,
       });
-      // 图鉴 10 角色同框时仅主躯干与头部投射影（省 16 次影图 Draw Call 且视觉接触影 100% 饱满！）
+      // 图鉴 10 角色同框时仅主躯干与头部投射影（省 16+ 次影图 Draw Call 且视觉接触影 100% 饱满！）
       for (const m of rig.meshes) {
-        if (m.name === 'wings' || m.name === 'neck') m.castShadow = false;
+        if (m.name === 'wings' || m.name === 'wingL' || m.name === 'wingR' || m.name === 'neck') m.castShadow = false;
       }
-      // 武器挂架并入旋转组外侧展示位：随角色 360° 旋转且绝不遮挡正面战术背心与五官
-      rig.turnGroup.add(rig.aimPivot);
-      rig.aimPivot.position.set(-0.28, 0.23, 0.17);
-      rig.aimPivot.rotation.set(0, -1.15, 0.22);
-      rig.aimPivot.scale.setScalar(0.72);
+      // 将武器直接绑定到右翅握持挂点并朝前外侧展开：0 悬空脱节、0 遮挡胸口/面孔，同时关闭武器投影省 8 Draw Calls
+      applyShowcaseWeaponPose(rig, spec.weapon, { noShadow: true });
       rig.turnGroup.rotation.y = this.yaw;
       holder.add(rig.root);
       this.worldRoot.add(holder);

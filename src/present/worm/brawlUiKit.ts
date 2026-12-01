@@ -26,7 +26,7 @@ import {
   type BrawlFxId,
   type BrawlIconId,
 } from './brawlAtlasData';
-import { buildWormRig } from './wormBody';
+import { applyShowcaseWeaponPose, buildWormRig } from './wormBody';
 
 export { MUTATOR_ICON_MAP };
 export type { BrawlBackdropId, BrawlBannerId, BrawlEmoteIconId, BrawlFxId, BrawlIconId };
@@ -588,10 +588,7 @@ export function getHeroPortrait(heroId: HeroId): CanvasImageSource | null {
     slot: sp.slot,
     weapon: sp.favWeapon,
   });
-  rig.turnGroup.add(rig.aimPivot);
-  rig.aimPivot.position.set(-0.26, 0.25, 0.15);
-  rig.aimPivot.rotation.set(0, -1.08, 0.22);
-  rig.aimPivot.scale.setScalar(0.72);
+  applyShowcaseWeaponPose(rig, sp.favWeapon, { noShadow: true });
   rig.turnGroup.rotation.y = 0.48;
   tmpScene.add(rig.root);
 

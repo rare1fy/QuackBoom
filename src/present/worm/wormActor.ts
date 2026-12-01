@@ -3,12 +3,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { scene, camera } from '../engine/world';
-import { resetPose, rot, mov, Spring, curve } from '../actors/rig';
+import { resetPose, rot, mov, Spring, curve, type Bone } from '../actors/rig';
 import { glow } from '../look/toon';
 import { WEAPONS, type BirdKind, type SpeciesId, type WeaponId } from '../../core/worm/data';
 import type { EmoteId } from '../../core/worm/cosmetics';
 import type { Sim, Worm } from '../../core/worm/sim';
-import { buildWormRig, WORM_CELL, type WormRig } from './wormBody';
+import { buildWormRig, WEAPON_BATTLE_SPEC, WORM_CELL, type WormRig } from './wormBody';
 import { buildWeaponMesh } from './weapons3d';
 
 const FLASH_WHITE = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
@@ -50,6 +50,22 @@ function mergeGlowParts(parts: Array<{ geo: THREE.BufferGeometry; color: number;
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/**
+ * 纯肩关节旋转驱动独立双翅（wingL / wingR）：
+ * - flap > 0 向外上方展翅扑腾，sweep < 0 向前探出；
+ * - 彻底废弃旧版 B.wings.scale.x 拉伸，肩球深嵌躯干内部，跳跃/翻滚/冲锋全程 0 脱节！
+ */
+function poseWings(B: Record<string, Bone>, flap: number, sweep: number, asym = 0): void {
+  if (B.wingL && B.wingR) {
+    const fL = Math.max(-0.16, Math.min(1.26, flap + asym));
+    const fR = Math.max(-0.16, Math.min(1.26, flap - asym));
+    rot(B.wingL, sweep, 0, fL);
+    rot(B.wingR, sweep, 0, -fR);
+  } else if (B.wings) {
+    rot(B.wings, sweep * 0.65, 0, 0);
+  }
 }
 
 // ================================================================ 四物种程序化动作演员
@@ -94,6 +110,7 @@ export class WormActor {
   private atkDur = 0.32;
   private emoteId: EmoteId | null = null;
   private emoteT = 0;
+  private _gripPos = new THREE.Vector3();
 
   constructor(worm: Worm, species: SpeciesId = 'duck') {
     this.root = new THREE.Group();
@@ -110,7 +127,7 @@ export class WormActor {
     this.root.add(this.rig.root);
     this.root.position.set(worm.x, worm.y, 0);
     this.root.scale.setScalar(worm.bodyScale || 1);
-    this.yawSpring = new Spring(worm.facing > 0 ? 1.15 : -1.15, 220, 20);
+    this.yawSpring = new Spring(worm.facing > 0 ? 0.88 : -0.88, 220, 20);
     this.scaleSpring = new Spring(worm.bodyScale || 1, 210, 18);
     this.idleSeed = worm.id * 1.73 + worm.slot * 0.91;
     this.lastX = worm.x;
@@ -283,9 +300,11 @@ export class WormActor {
     this.rig.pupilL.position.set(0, this.rig.pupilHomeY, this.rig.pupilHomeZ);
     this.rig.pupilL.scale.setScalar(1);
 
-    const targetYaw = worm.facing > 0 ? 1.15 : -1.15;
+    // 2.5D 英雄 3/4 侧身朝向（±50°）：双眼/头盔/胸甲 100% 展示，且前导翼（朝右用 wingL、朝左用 wingR）自然前伸托枪不挡脸！
+    const targetYaw = worm.facing > 0 ? 0.88 : -0.88;
     const yaw = this.yawSpring.step(targetYaw, stepDt);
     const sq = this.squashSpring.step(0, stepDt);
+    const tightHead = !B.neck;
 
     let pitchBody = 0;
     let rollZ = 0;
@@ -305,7 +324,8 @@ export class WormActor {
       sz = sx;
       this.rig.browL.rotation.z = 0.45;
       this.rig.browR.rotation.z = -0.45;
-      if (B.jaw) rot(B.jaw, 0.72, 0, 0);
+      poseWings(B, 0.36 + Math.sin(time * 22) * 0.16, 0.12);
+      if (B.jaw) rot(B.jaw, 0.42, 0, 0);
     }
     // a1) 贴坡滑行 Skid：后仰急刹脚底生烟！
     else if (worm.skid && worm.grounded) {
@@ -316,17 +336,14 @@ export class WormActor {
       sz = sx;
       this.rig.browL.rotation.z = 0.36;
       this.rig.browR.rotation.z = -0.36;
-      if (B.wings) {
-        B.wings.scale.set(1.36, 1.1, 1);
-        rot(B.wings, Math.sin(time * 38) * 0.5, 0, 0);
-      }
-      if (B.jaw) rot(B.jaw, 0.55, 0, 0);
+      poseWings(B, 0.72 + Math.sin(time * 34) * 0.32, -0.30);
+      if (B.jaw) rot(B.jaw, 0.36, 0, 0);
     }
     // a2) 喷火钻地枪激活中：前倾剧烈抖动推进！
     else if ((worm.drillT ?? 0) > 0) {
       pitchBody = 0.3 + Math.sin(time * 48) * 0.06;
       rollZ = Math.cos(time * 44) * 0.08;
-      if (B.wings) rot(B.wings, Math.sin(time * 32) * 0.3, 0, 0);
+      poseWings(B, 0.42, Math.sin(time * 32) * 0.26);
     }
     // a) 被炸飞 sliding 或高速击飞：空中连续翻滚 + 各物种受惊神态
     else if (
@@ -340,13 +357,9 @@ export class WormActor {
       this.rig.browR.rotation.z = -0.42;
       this.rig.pupilL.scale.set(0.82, 0.7, 1);
       if (B.tail) rot(B.tail, 0.35, 0, 0);
-      if (B.jaw) rot(B.jaw, 0.72, 0, 0);
-      if (B.wings) {
-        B.wings.scale.set(1.42, 1.15, 1);
-        rot(B.wings, Math.sin(time * 42) * 0.55, 0, 0);
-      }
+      if (B.jaw) rot(B.jaw, 0.42, 0, 0);
+      poseWings(B, 0.86 + Math.sin(time * 38) * 0.34, -0.24 + Math.cos(time * 38) * 0.24);
       if (B.flippers) {
-        B.flippers.scale.set(0.76 + 0.28 * Math.abs(Math.sin(time * 38)), 1, 1);
         rot(B.flippers, Math.sin(time * 38) * 0.5, 0, 0);
       }
     }
@@ -362,24 +375,18 @@ export class WormActor {
         pitchBody = clamp01((10 - worm.vy) / 20) * 0.55 - 0.28;
       }
       if (B.tail) rot(B.tail, -0.32, 0, 0);
-      if (B.wings) {
-        B.wings.scale.set(1.38, 1.12, 1);
-        rot(B.wings, Math.sin(time * 36) * 0.48, 0, 0);
-      }
-      if (B.jaw) rot(B.jaw, 0.45, 0, 0);
+      poseWings(B, 0.76 + Math.sin(time * 32) * 0.36, -0.20 + Math.cos(time * 32) * 0.24);
+      if (B.jaw) rot(B.jaw, 0.34, 0, 0);
     }
-    // c) 普通腾空 / 喷气飞行姿态
+    // c) 普通腾空 / 喷气飞行姿态：深嵌肩关节高速扑腾，绝不离开躯干！
     else if (!worm.grounded) {
       const stretch = Math.max(-0.14, Math.min(0.18, worm.vy * 0.025));
       sy *= 1 + stretch;
       sx *= 1 - stretch * 0.55;
       sz = sx;
       if (B.tail) rot(B.tail, worm.vy > 0 ? 0.32 : -0.22, 0, 0);
-      if (B.wings) {
-        B.wings.scale.set(1.3, 1.08, 1);
-        rot(B.wings, Math.sin(time * 32) * 0.42, 0, 0);
-      }
-      if (B.jaw && worm.vy < -4) rot(B.jaw, 0.48, 0, 0);
+      poseWings(B, 0.62 + Math.sin(time * 28) * 0.34, -0.18 + Math.sin(time * 28) * 0.16);
+      if (B.jaw && worm.vy < -4) rot(B.jaw, 0.36, 0, 0);
     }
     // d) 地面移动：战术肥鸭「肚滑扑翅/扭臀摇步」 vs 村霸大鹅「低头伸长脖子哈气冲锋」！
     else if (groundSpeed > 0.16 && !worm.sliding) {
@@ -397,41 +404,37 @@ export class WormActor {
           rot(B.neck, 0.58 + Math.sin(p * 2.9) * 0.08, -waddle * 0.18, 0);
           rot(B.head, -0.42, 0, 0);
         } else {
-          // 全无缝一体大鹅躯干+长颈：整身前倾俯冲，头部小幅抬昂保持头盔与鸟喙紧贴颅穹！
-          pitchBody = 0.28;
-          mov(B.belly, 0, hop * 1.15 * u, 0.35 * u);
-          rot(B.belly, 0.18 + Math.sin(p * 2.9) * 0.05, waddle * 0.24, waddle * 0.14);
-          rot(B.head, -0.14, -waddle * 0.10, 0);
+          // 全无缝一体大鹅躯干+长颈：整身前倾俯冲，头部微抬保持头盔与鸟喙 100% 紧贴颅穹！
+          pitchBody = 0.26;
+          mov(B.belly, 0, hop * 1.05 * u, 0.32 * u);
+          rot(B.belly, 0.16 + Math.sin(p * 2.9) * 0.05, waddle * 0.22, waddle * 0.14);
+          rot(B.head, -0.07, -waddle * 0.05, 0);
         }
-        if (B.wings) {
-          B.wings.scale.set(1.42, 1.15, 1.05);
-          rot(B.wings, Math.sin(p * 2.8) * 0.48, 0, 0);
-        }
-        if (B.jaw) rot(B.jaw, 0.38 + 0.24 * Math.abs(Math.sin(p * 2.2)), 0, 0);
+        poseWings(B, 0.58 + Math.sin(p * 2.8) * 0.28, 0.22 + Math.cos(p * 2.8) * 0.18);
+        if (B.jaw) rot(B.jaw, 0.26 + 0.14 * Math.abs(Math.sin(p * 2.2)), 0, 0);
       } else {
         // 战术肥鸭：急行时俯身扑翅贴地肚滑，慢走时呆萌扭屁股颠步 + 扁嘴嘎嘎开合
         const fastSlide = worm.moveGoalX !== null && Math.abs(worm.moveGoalX - worm.x) > 0.9;
         if (fastSlide) {
-          pitchBody = 0.34;
-          mov(B.belly, 0, Math.abs(Math.sin(p * 1.4)) * 0.65 * u, 0.75 * u);
-          rot(B.belly, 0.16, Math.sin(p * 1.6) * 0.28, Math.cos(p * 1.6) * 0.18);
-          rot(B.head, -0.32, 0, 0);
-          if (B.wings) {
-            B.wings.scale.set(1.36, 1.12, 1);
-            rot(B.wings, Math.sin(p * 2.6) * 0.52, 0, 0);
-          }
-          if (B.jaw) rot(B.jaw, 0.32 + 0.22 * Math.abs(Math.sin(p * 1.8)), 0, 0);
+          pitchBody = 0.32;
+          mov(B.belly, 0, Math.abs(Math.sin(p * 1.4)) * 0.60 * u, 0.68 * u);
+          rot(B.belly, 0.14, Math.sin(p * 1.6) * 0.24, Math.cos(p * 1.6) * 0.16);
+          rot(B.head, tightHead ? -0.08 : -0.30, 0, 0);
+          poseWings(B, 0.66 + Math.sin(p * 2.6) * 0.30, -0.24 + Math.cos(p * 2.6) * 0.20);
+          if (B.jaw) rot(B.jaw, 0.22 + 0.14 * Math.abs(Math.sin(p * 1.8)), 0, 0);
         } else {
           const waddle = Math.sin(p * 1.35);
           const hop = Math.abs(Math.cos(p * 1.35));
-          mov(B.belly, 0, hop * 1.35 * u, 0);
-          rot(B.belly, 0.08, waddle * 0.36, waddle * 0.22);
-          rot(B.head, -0.06 - hop * 0.08, -waddle * 0.24, -waddle * 0.12);
-          if (B.wings) {
-            B.wings.scale.set(1.14 + hop * 0.14, 1, 1);
-            rot(B.wings, waddle * 0.25, 0, 0);
-          }
-          if (B.jaw) rot(B.jaw, 0.16 * hop, 0, 0);
+          mov(B.belly, 0, hop * 1.25 * u, 0);
+          rot(B.belly, 0.08, waddle * 0.32, waddle * 0.20);
+          rot(
+            B.head,
+            tightHead ? -0.03 - hop * 0.03 : -0.06 - hop * 0.08,
+            tightHead ? -waddle * 0.06 : -waddle * 0.22,
+            tightHead ? -waddle * 0.04 : -waddle * 0.12,
+          );
+          poseWings(B, 0.20 + hop * 0.24, waddle * 0.22, waddle * 0.14);
+          if (B.jaw) rot(B.jaw, 0.14 * hop, 0, 0);
         }
       }
     }
@@ -441,7 +444,7 @@ export class WormActor {
       pitchBody = this.rollAngle;
 
       const breathRate = lowState ? 6.8 : 2.7;
-      const breathAmp = lowState ? 0.062 : 0.026;
+      const breathAmp = lowState ? 0.056 : 0.024;
       const br = Math.sin(time * breathRate + this.idleSeed);
       sy *= 1 + br * breathAmp;
       sx *= 1 - br * breathAmp * 0.55;
@@ -454,30 +457,33 @@ export class WormActor {
         }
         if (nearDanger || lowState) {
           if (B.neck) rot(B.neck, 0.28, 0, 0);
-          else rot(B.belly, 0.14, 0, 0);
-          if (B.jaw) rot(B.jaw, 0.5 + 0.22 * Math.abs(Math.sin(time * 18)), 0, 0);
-          if (B.wings) {
-            B.wings.scale.set(1.32, 1.08, 1);
-            rot(B.wings, Math.sin(time * 28) * 0.38, 0, 0);
-          }
+          else rot(B.belly, 0.12, 0, 0);
+          if (B.jaw) rot(B.jaw, 0.28 + 0.14 * Math.abs(Math.sin(time * 18)), 0, 0);
+          poseWings(B, 0.44 + Math.sin(time * 26) * 0.26, -0.14);
+        } else {
+          poseWings(B, 0.05 + br * 0.035, 0.02);
         }
       } else {
         rot(B.belly, 0, Math.sin(time * 2.0 + this.idleSeed) * 0.08, 0);
         if (nearDanger || lowState) {
-          if (B.jaw) rot(B.jaw, 0.52 + 0.2 * Math.abs(Math.sin(time * 18)), 0, 0);
-          if (B.wings) {
-            B.wings.scale.set(1.24, 1.06, 1);
-            rot(B.wings, Math.sin(time * 28) * 0.35, 0, 0);
-          }
+          if (B.jaw) rot(B.jaw, 0.28 + 0.14 * Math.abs(Math.sin(time * 18)), 0, 0);
+          poseWings(B, 0.38 + Math.sin(time * 26) * 0.24, -0.14);
           this.rig.browL.rotation.z = 0.28;
           this.rig.browR.rotation.z = -0.28;
+        } else {
+          poseWings(B, 0.05 + br * 0.035, 0.02);
         }
       }
 
       if (lowState) {
-        rot(B.head, 0.14 + br * 0.08, 0, 0);
+        rot(B.head, (tightHead ? 0.06 : 0.14) + br * (tightHead ? 0.03 : 0.08), 0, 0);
       } else {
-        rot(B.head, Math.sin(time * 1.5 + this.idleSeed) * 0.04, Math.sin(time * 0.9 + this.idleSeed) * 0.08, 0);
+        rot(
+          B.head,
+          Math.sin(time * 1.5 + this.idleSeed) * (tightHead ? 0.025 : 0.04),
+          Math.sin(time * 0.9 + this.idleSeed) * (tightHead ? 0.045 : 0.08),
+          0,
+        );
       }
     }
 
@@ -495,45 +501,42 @@ export class WormActor {
       if (em === 'laugh') {
         pitchBody -= 0.18 + Math.sin(time * 22) * 0.12;
         sy *= 1 + Math.abs(Math.sin(time * 18)) * 0.12;
-        if (B.wings) { B.wings.scale.set(1.36, 1.12, 1); rot(B.wings, Math.sin(time * 36) * 0.56, 0, 0); }
-        if (B.jaw) rot(B.jaw, 0.55 + Math.abs(Math.sin(time * 22)) * 0.25, 0, 0);
+        poseWings(B, 0.64 + Math.sin(time * 32) * 0.32, -0.25);
+        if (B.jaw) rot(B.jaw, 0.28 + Math.abs(Math.sin(time * 22)) * 0.14, 0, 0);
       } else if (em === 'taunt') {
         // 经典百战天虫式转身撅臀摇尾巴挑衅！
         emoteYawAdd = Math.PI * 0.85 * worm.facing + Math.sin(time * 24) * 0.35;
         pitchBody += 0.28;
         rollZ += Math.sin(time * 24) * 0.24;
-        if (B.wings) rot(B.wings, Math.sin(time * 26) * 0.4, 0, 0);
+        poseWings(B, 0.44 + Math.abs(Math.sin(time * 24)) * 0.22, 0.18);
       } else if (em === 'question') {
         rollZ += 0.24 * worm.facing;
-        if (B.head) rot(B.head, 0.04, 0.12, 0.12 * worm.facing);
+        if (B.head) rot(B.head, 0.03, tightHead ? 0.06 : 0.12, (tightHead ? 0.06 : 0.12) * worm.facing);
         this.rig.browL.rotation.z = -0.35;
         this.rig.browR.rotation.z = 0.12;
       } else if (em === 'yawn') {
         sy *= 0.92;
         pitchBody -= 0.12;
-        if (B.jaw) rot(B.jaw, 0.74, 0, 0);
+        if (B.jaw) rot(B.jaw, 0.42, 0, 0);
       } else if (em === 'sweat') {
         sy *= 0.86;
         rollZ += Math.sin(time * 46) * 0.14;
-        if (B.wings) { B.wings.scale.set(1.22, 1.3, 1); rot(B.wings, -0.95 + Math.sin(time * 38) * 0.18, 0, 0); }
-        if (B.jaw) rot(B.jaw, 0.62, 0, 0);
+        poseWings(B, 0.56 + Math.sin(time * 34) * 0.14, -0.82);
+        if (B.jaw) rot(B.jaw, 0.36, 0, 0);
       } else if (em === 'bye') {
         sy *= 1 + Math.abs(Math.sin(time * 14)) * 0.16;
-        if (B.wings) { B.wings.scale.set(1.38, 1.15, 1); rot(B.wings, -0.5 + Math.sin(time * 32) * 0.55, 0, 0); }
-        if (B.jaw) rot(B.jaw, 0.35, 0, 0);
+        poseWings(B, 0.72 + Math.sin(time * 28) * 0.32, -0.45);
+        if (B.jaw) rot(B.jaw, 0.26, 0, 0);
       } else if (em === 'salute') {
         sy *= 1.08;
-        if (B.wings) rot(B.wings, -0.82, 0, 0);
+        poseWings(B, 0.58, -0.82, 0.28);
       } else if (em === 'dizzy') {
         rollZ += Math.sin(time * 12) * 0.28;
         pitchBody += Math.cos(time * 10) * 0.18;
-        if (B.head) rot(B.head, 0.2, Math.sin(time * 14) * 0.35, 0);
+        if (B.head) rot(B.head, tightHead ? 0.06 : 0.2, Math.sin(time * 14) * (tightHead ? 0.08 : 0.35), 0);
       }
       if (this.emoteT <= 0) this.emoteId = null;
     }
-
-    this.rig.turnGroup.rotation.set(pitchBody, yaw + emoteYawAdd, rollZ);
-    this.rig.turnGroup.scale.set(sx, sy, sz);
 
     // ---------------------------------------------------------------- 5. 背部双罐喷气背囊与火焰特效
     const showJetpack = worm.jetpack || (isActive && sim.phase === 'turn' && sim.weapon === 'jetpack');
@@ -551,7 +554,7 @@ export class WormActor {
       }
     }
 
-    // ---------------------------------------------------------------- 6. 瞄准转头、拉弓压眉张嘴与手持 3D 武器动作
+    // ---------------------------------------------------------------- 6. 瞄准转头、拉弓压眉张嘴与前导翼 1:1 实时跟随手持武器
     this.atkT += stepDt;
     const inAtk = this.atkWeapon !== null && this.atkT < this.atkDur;
     const leapArmedNow =
@@ -567,13 +570,21 @@ export class WormActor {
         : null;
 
     this.ensureWeaponShown(holdWeapon);
-    const hasHandWeapon = holdWeapon !== null && holdWeapon !== 'jetpack';
+    const hideWeaponInMotion =
+      this.backflipT >= 0 || worm.leapFlight || worm.sliding || worm.skid || worm.pendingDeath;
+    const hasHandWeapon = holdWeapon !== null && holdWeapon !== 'jetpack' && !hideWeaponInMotion;
     this.rig.aimPivot.visible = hasHandWeapon;
 
     if (isActive && sim.phase === 'turn') {
       const aimClamped = Math.max(-1.35, Math.min(1.35, worm.aim));
       if (Math.abs(pitchBody) < 0.45) {
-        rot(B.head, -aimClamped * (B.neck ? 0.46 : 0.20), -worm.facing * 0.10, 0);
+        if (tightHead) {
+          // 无缝一体角色：用轻微躯干后仰/前倾承担仰角，头部仅微转确保头盔与颅穹零错位！
+          rot(B.belly, -aimClamped * 0.10, 0, 0);
+          rot(B.head, -aimClamped * 0.06, -worm.facing * 0.04, 0);
+        } else {
+          rot(B.head, -aimClamped * 0.46, -worm.facing * 0.10, 0);
+        }
       }
       const lookY = Math.sin(aimClamped) * 0.42 * u;
       const lookX = worm.facing * 0.22 * u;
@@ -587,9 +598,9 @@ export class WormActor {
         this.rig.browR.rotation.z = anger;
         this.rig.pupilL.scale.set(1, 1 + 0.16 * ch, 1);
         if (B.neck) rot(B.neck, 0.34 * ch, 0, 0);
-        if (B.jaw) rot(B.jaw, 0.22 + 0.52 * ch, 0, 0);
+        if (B.jaw) rot(B.jaw, 0.16 + 0.26 * ch, 0, 0);
         if (ch > 0.72) {
-          mov(B.head, Math.sin(time * 55) * 0.008 * ch, Math.cos(time * 61) * 0.008 * ch, 0);
+          mov(tightHead ? B.belly : B.head, Math.sin(time * 55) * 0.008 * ch, Math.cos(time * 61) * 0.006 * ch, 0);
         }
       }
     }
@@ -597,9 +608,10 @@ export class WormActor {
     // 同步双粗眉单 InstancedMesh 矩阵
     this.rig.syncFace();
 
-    if (hasHandWeapon) {
+    if (hasHandWeapon && holdWeapon) {
       const eq = this.equipSpring.step(1, stepDt);
       const ch = isActive && sim.charging ? sim.charge : 0;
+      const wSpec = WEAPON_BATTLE_SPEC[holdWeapon] ?? WEAPON_BATTLE_SPEC.bazooka;
       let extraPitch = 0;
       let recoilBack = 0;
       let swingYaw = 0;
@@ -617,21 +629,21 @@ export class WormActor {
         } else if (this.atkWeapon === 'bazooka' || this.atkWeapon === 'shotgun') {
           recoilBack = curve(k, [
             [0, 0],
-            [0.18, -0.16],
+            [0.18, -0.14],
             [1, 0],
           ]);
           extraPitch = curve(k, [
             [0, 0],
-            [0.2, 0.34],
+            [0.2, 0.30],
             [1, 0],
           ]);
         } else {
           extraPitch = curve(k, [
-            [0, 0.45],
-            [0.35, -0.35],
+            [0, 0.42],
+            [0.35, -0.32],
             [1, 0],
           ]);
-          recoilBack = Math.sin(k * Math.PI) * 0.08;
+          recoilBack = Math.sin(k * Math.PI) * 0.07;
         }
       } else if (
         ch > 0.02 &&
@@ -641,8 +653,8 @@ export class WormActor {
           holdWeapon === 'holy' ||
           holdWeapon === 'petrol')
       ) {
-        extraPitch = 0.38 * ch;
-        recoilBack = -0.06 * ch;
+        extraPitch = 0.34 * ch;
+        recoilBack = -0.05 * ch;
       }
 
       const aimTrack =
@@ -659,16 +671,52 @@ export class WormActor {
               : worm.aim;
 
       const totalPitch = aimTrack + extraPitch;
-      const jitter = ch > 0.78 ? Math.sin(time * 58) * 0.012 : 0;
-      const px = worm.facing * (0.11 + recoilBack) + jitter;
-      this.rig.aimPivot.position.set(px, 0.33, 0.25);
-      this.rig.aimPivot.scale.setScalar(Math.max(0.2, eq));
 
+      // 让前导翼（朝右用 wingL、朝左用 wingR）真实前伸并随仰角与后坐力摆动托稳武器，近镜头侧翼保留自然平衡与扑腾！
+      const leadWing = worm.facing > 0 ? B.wingL : B.wingR;
+      const leadGrip = worm.facing > 0 ? this.rig.wingGripL : this.rig.wingGripR;
+      const leadSgn = worm.facing > 0 ? 1 : -1;
+      if (leadWing) {
+        const pitchClamped = Math.max(-0.88, Math.min(1.08, totalPitch));
+        const airBob = !worm.grounded ? Math.sin(time * 26) * 0.10 : 0;
+        leadWing.rotation.set(
+          -1.26 - pitchClamped * wSpec.wingPitchScale + recoilBack * 1.9 + airBob,
+          0,
+          leadSgn * (0.28 + Math.max(0, pitchClamped) * 0.12),
+        );
+      }
+
+      this.rig.turnGroup.rotation.set(pitchBody, yaw + emoteYawAdd, rollZ);
+      this.rig.turnGroup.scale.set(sx, sy, sz);
+
+      const jitter = ch > 0.78 ? Math.sin(time * 58) * 0.010 : 0;
+      if (leadGrip) {
+        this.root.updateMatrixWorld(true);
+        leadGrip.getWorldPosition(this._gripPos);
+        this.rig.root.worldToLocal(this._gripPos);
+        this.rig.aimPivot.position.set(
+          this._gripPos.x + worm.facing * (wSpec.fwd + recoilBack) + jitter,
+          this._gripPos.y + wSpec.up,
+          this._gripPos.z + wSpec.outZ,
+        );
+      } else {
+        this.rig.aimPivot.position.set(
+          worm.facing * (0.24 + wSpec.fwd + recoilBack) + jitter,
+          0.28 + wSpec.up,
+          -0.14 + wSpec.outZ,
+        );
+      }
+      this.rig.aimPivot.scale.setScalar(wSpec.scale * Math.max(0.2, eq));
+
+      // 修复朝左瞄准俯仰反向 Bug：XYZ 欧拉顺序下 Ry(π)*Rz(+totalPitch) 将 +X 精准映射到 (-cos, +sin, 0) 且武器 100% 朝上不倒置！
       if (worm.facing > 0) {
         this.rig.aimPivot.rotation.set(0, swingYaw, totalPitch);
       } else {
-        this.rig.aimPivot.rotation.set(0, Math.PI - swingYaw, -totalPitch);
+        this.rig.aimPivot.rotation.set(0, Math.PI - swingYaw, totalPitch);
       }
+    } else {
+      this.rig.turnGroup.rotation.set(pitchBody, yaw + emoteYawAdd, rollZ);
+      this.rig.turnGroup.scale.set(sx, sy, sz);
     }
 
     // ---------------------------------------------------------------- 7. 行动箭头已统一交由 C1 轻量 HUD 头顶金三角渲染，隐藏 3D 重复箭头消除叠压

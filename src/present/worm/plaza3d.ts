@@ -30,7 +30,7 @@ import {
   matLamp,
   type BoxSpec,
 } from './uiKit';
-import { buildWormRig, type WormRig } from './wormBody';
+import { applyShowcaseWeaponPose, buildWormRig, type WormRig } from './wormBody';
 
 /** 从 Blender 5.2 DKV2 资源包实例化软陶微缩舞台道具（自带 48 射线 BVH 烘焙 AO + 软陶 PBR 着色，0 额外贴图） */
 function buildDioramaProp(
@@ -294,11 +294,13 @@ export class PlazaStage {
 
   private captainAnchor = new THREE.Group();
   private captainRig: WormRig | null = null;
+  private captainHoldEuler = new THREE.Euler();
   private captainShadow: THREE.Mesh;
   private shownHeroId: HeroId | null = null;
 
   private squadGroup = new THREE.Group();
   private squadRigs: WormRig[] = [];
+  private squadHoldEulers: THREE.Euler[] = [];
   private squadShadows: THREE.Mesh[] = [];
   private squadSig = '';
 
@@ -314,6 +316,7 @@ export class PlazaStage {
   private chestSunburst: THREE.Group;
   private rewardHeroAnchor = new THREE.Group();
   private rewardHeroRig: WormRig | null = null;
+  private rewardHoldEuler = new THREE.Euler();
 
   private gravePreviewGroup = new THREE.Group();
   private gravePreviewMeshes!: Record<GraveId, THREE.Object3D>;
@@ -1136,10 +1139,7 @@ export class PlazaStage {
         slot: sp.slot,
         weapon: sp.favWeapon,
       });
-      this.captainRig.turnGroup.add(this.captainRig.aimPivot);
-      this.captainRig.aimPivot.position.set(-0.30, 0.21, 0.21);
-      this.captainRig.aimPivot.rotation.set(0, -1.02, 0.14);
-      this.captainRig.aimPivot.scale.setScalar(0.75);
+      this.captainHoldEuler = applyShowcaseWeaponPose(this.captainRig, sp.favWeapon);
       this.captainAnchor.add(this.captainRig.root);
       const baseSc = 0.96 * sp.bodyScale;
       this.captainAnchor.scale.setScalar(baseSc);
@@ -1152,6 +1152,7 @@ export class PlazaStage {
       this.squadSig = sig;
       for (const r of this.squadRigs) r.dispose();
       this.squadRigs = [];
+      this.squadHoldEulers = [];
       for (const sm of this.squadShadows) sm.removeFromParent();
       this.squadShadows = [];
 
@@ -1169,10 +1170,7 @@ export class PlazaStage {
           slot: sp.slot,
           weapon: sp.favWeapon,
         });
-        rig.turnGroup.add(rig.aimPivot);
-        rig.aimPivot.position.set(-0.28, 0.23, 0.17);
-        rig.aimPivot.rotation.set(0, -1.1, 0.2);
-        rig.aimPivot.scale.setScalar(0.72);
+        this.squadHoldEulers.push(applyShowcaseWeaponPose(rig, sp.favWeapon, { noShadow: true }));
         rig.turnGroup.rotation.y = syaw;
         rig.root.position.set(sx, sy, sz);
         rig.root.scale.setScalar(0.72 * sp.bodyScale);
@@ -1301,10 +1299,7 @@ export class PlazaStage {
       slot: sp.slot,
       weapon: sp.favWeapon,
     });
-    this.rewardHeroRig.turnGroup.add(this.rewardHeroRig.aimPivot);
-    this.rewardHeroRig.aimPivot.position.set(-0.30, 0.21, 0.21);
-    this.rewardHeroRig.aimPivot.rotation.set(0, -1.02, 0.14);
-    this.rewardHeroRig.aimPivot.scale.setScalar(0.75);
+    this.rewardHoldEuler = applyShowcaseWeaponPose(this.rewardHeroRig, sp.favWeapon);
     this.rewardHeroAnchor.add(this.rewardHeroRig.root);
     this.rewardPopT = 0.01;
     return 'opened';
@@ -1458,8 +1453,17 @@ export class PlazaStage {
         this.rewardHeroAnchor.position.set(0, landY, landZ);
         this.rewardHeroAnchor.scale.setScalar(sc);
         this.rewardHeroRig.turnGroup.rotation.y = 0.28 + Math.sin(time * 2.2) * 0.48;
-        if (this.rewardHeroRig.bones.jaw) {
-          this.rewardHeroRig.bones.jaw.rotation.x = 0.30 + Math.abs(Math.sin(time * 8)) * 0.18;
+        const rB = this.rewardHeroRig.bones;
+        if (rB.wingL && rB.wingR) {
+          rB.wingL.rotation.set(-0.24 + Math.sin(time * 16) * 0.18, 0, 0.48 + Math.sin(time * 16) * 0.28);
+          rB.wingR.rotation.set(
+            this.rewardHoldEuler.x + Math.sin(time * 12) * 0.08,
+            this.rewardHoldEuler.y,
+            this.rewardHoldEuler.z - Math.abs(Math.sin(time * 12)) * 0.12,
+          );
+        }
+        if (rB.jaw) {
+          rB.jaw.rotation.x = 0.24 + Math.abs(Math.sin(time * 8)) * 0.14;
         }
       }
       return;
@@ -1507,46 +1511,60 @@ export class PlazaStage {
               ? Math.cos(time * 11) * 0.18
               : 0;
       const B = this.captainRig.bones;
+      const tightHead = !B.neck;
       if (B.head) {
         if (em === 'question') {
-          B.head.rotation.set(0.04, 0.10, 0.12);
+          B.head.rotation.set(0.03, tightHead ? 0.06 : 0.10, tightHead ? 0.08 : 0.12);
         } else if (em === 'laugh') {
-          B.head.rotation.set(-0.14 + Math.sin(time * 20) * 0.09, 0, 0);
+          B.head.rotation.set((tightHead ? -0.07 : -0.14) + Math.sin(time * 20) * (tightHead ? 0.04 : 0.09), 0, 0);
         } else if (em === 'sweat') {
-          B.head.rotation.set(0.10, Math.sin(time * 36) * 0.10, 0);
+          B.head.rotation.set(tightHead ? 0.05 : 0.10, Math.sin(time * 36) * (tightHead ? 0.05 : 0.10), 0);
         } else {
-          B.head.rotation.set(Math.sin(time * 1.8) * 0.04, Math.cos(time * 1.2) * 0.07, 0);
+          B.head.rotation.set(Math.sin(time * 1.8) * (tightHead ? 0.025 : 0.04), Math.cos(time * 1.2) * (tightHead ? 0.045 : 0.07), 0);
         }
       }
       if (B.neck) {
         B.neck.rotation.set(Math.sin(time * 2.1) * 0.06, 0, 0);
       }
-      if (B.wings) {
-        if (em === 'laugh' || em === 'bye') {
-          B.wings.scale.set(1.34, 1.12, 1);
-          B.wings.rotation.x = Math.sin(time * 34) * 0.55;
+      if (B.wingL && B.wingR) {
+        const h = this.captainHoldEuler;
+        const airborne = this.jumpY > 0.02;
+        if (airborne) {
+          const fl = Math.sin(time * 30);
+          B.wingL.rotation.set(-0.22 + fl * 0.14, 0, 0.58 + fl * 0.34);
+          B.wingR.rotation.set(h.x - 0.10 + fl * 0.08, h.y, h.z - 0.18 - fl * 0.12);
+        } else if (em === 'laugh' || em === 'bye') {
+          const fl = Math.sin(time * 28);
+          B.wingL.rotation.set(-0.42 + fl * 0.25, 0, 0.62 + fl * 0.36);
+          B.wingR.rotation.set(h.x - 0.08 + fl * 0.09, h.y, h.z - 0.10 - Math.abs(fl) * 0.10);
         } else if (em === 'sweat') {
-          B.wings.scale.set(1.18, 1.28, 1);
-          B.wings.rotation.x = -0.95 + Math.sin(time * 38) * 0.15;
+          const fl = Math.sin(time * 36);
+          B.wingL.rotation.set(-0.78 + fl * 0.14, 0, 0.52 + fl * 0.12);
+          B.wingR.rotation.set(h.x - 0.14 + fl * 0.08, h.y, h.z - 0.08);
         } else if (em === 'salute') {
-          B.wings.scale.set(1.15, 1.15, 1);
-          B.wings.rotation.x = -0.78;
+          B.wingL.rotation.set(-0.88, 0, 0.64);
+          B.wingR.rotation.set(h.x, h.y, h.z);
         } else if (em === 'taunt') {
-          B.wings.scale.set(1.25, 1.05, 1);
-          B.wings.rotation.x = Math.sin(time * 24) * 0.35;
+          const fl = Math.sin(time * 22);
+          B.wingL.rotation.set(0.15 + fl * 0.22, 0, 0.44 + Math.abs(fl) * 0.24);
+          B.wingR.rotation.set(h.x + fl * 0.08, h.y, h.z - 0.08);
         } else {
-          B.wings.scale.set(1, 1, 1);
-          B.wings.rotation.x = Math.sin(time * 2.8) * 0.06;
+          // 柔和待机呼吸：右翅保持稳固托枪微晃，左翅自然随呼吸轻摆（0 缩放、0 脱节！）
+          B.wingL.rotation.set(Math.sin(time * 2.4) * 0.05, 0, 0.06 + Math.sin(time * 2.8) * 0.04);
+          B.wingR.rotation.set(h.x + Math.sin(time * 2.4) * 0.04, h.y, h.z + Math.cos(time * 2.2) * 0.03);
         }
+      } else if (B.wings) {
+        B.wings.scale.set(1, 1, 1);
+        B.wings.rotation.x = Math.sin(time * 2.8) * 0.06;
       }
       if (B.jaw) {
         B.jaw.rotation.x =
           em === 'yawn'
-            ? 0.72
+            ? 0.44
             : em === 'laugh' || em === 'sweat'
-              ? 0.42 + Math.abs(Math.sin(time * 22)) * 0.25
+              ? 0.24 + Math.abs(Math.sin(time * 22)) * 0.18
               : em
-                ? 0.22
+                ? 0.18
                 : 0;
       }
     }
@@ -1556,7 +1574,14 @@ export class PlazaStage {
       const b = Math.sin(time * 3.1 + i * 1.4) * 0.025;
       r.turnGroup.scale.set(1 - b * 0.4, 1 + b, 1 - b * 0.4);
       if (r.bones.head) {
-        r.bones.head.rotation.y = Math.sin(time * 1.6 + i) * 0.14;
+        r.bones.head.rotation.y = Math.sin(time * 1.6 + i) * (r.bones.neck ? 0.12 : 0.06);
+      }
+      if (r.bones.wingL && r.bones.wingR) {
+        const sh = this.squadHoldEulers[i];
+        r.bones.wingL.rotation.set(Math.sin(time * 2.2 + i) * 0.04, 0, 0.06 + Math.sin(time * 2.6 + i) * 0.04);
+        if (sh) {
+          r.bones.wingR.rotation.set(sh.x + Math.sin(time * 2.2 + i) * 0.035, sh.y, sh.z + Math.cos(time * 2.0 + i) * 0.025);
+        }
       }
     }
   }
