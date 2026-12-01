@@ -308,21 +308,21 @@ export const RENDER_LOOK_PRESETS: Record<RenderLookId, RenderLookPreset> = {
       rimCol: 0xfff3d6,
       rimAmt: 0.38,
       bevelHi: 0.24,
-      specBoost: 1.32,
-      heroSat: 1.06,
+      specBoost: 1.44,
+      heroSat: 1.09,
       charInk: 0.0,
-      envSatMul: 0.92,
-      envWrap: 0.02,
+      envSatMul: 0.96,
+      envWrap: 0.01,
     },
     grade: {
       ink: 0.0,
-      exposure: 1.14,
-      sat: 1.08,
-      curve: 0.05,
-      vig: 0.13,
-      bloomStrength: 0.27,
-      bloomRadius: 0.52,
-      bloomThreshold: 1.00,
+      exposure: 1.08,
+      sat: 1.11,
+      curve: 0.12,
+      vig: 0.11,
+      bloomStrength: 0.15,
+      bloomRadius: 0.35,
+      bloomThreshold: 1.38,
       gain: [1.02, 1.005, 0.985],
       shTint: [0.91, 0.95, 1.04],
       hiTint: [1.035, 1.00, 0.935],
@@ -1011,15 +1011,15 @@ float clayNoise3(vec3 x) {
 
           vec3 specOut = (reflectedLight.directSpecular * aoDir + reflectedLight.indirectSpecular * aoSpec) * uSpecBoost;
           // 1) 哑光植绒微纤维光泽 (Velvet Microfiber Sheen)：让帆布/棕榈叶/软陶哑光面拥有皮克斯级绒面柔边！
-          float sheenMask = smoothstep(0.42, 0.72, roughnessFactor) * (1.0 - metalnessFactor);
-          float sheenVal = pow(1.0 - nDotV, 2.5) * sheenMask * (0.28 + 0.72 * finalLit) * aoDir;
-          vec3 sheenCol = mix(baseAlb * 1.18 + vec3(0.06), vec3(1.0, 0.98, 0.93), 0.32);
+          float sheenMask = smoothstep(0.46, 0.76, roughnessFactor) * (1.0 - metalnessFactor);
+          float sheenVal = pow(1.0 - nDotV, 2.8) * sheenMask * (0.22 + 0.78 * finalLit) * aoDir;
+          vec3 sheenCol = mix(baseAlb * 1.12, vec3(1.0, 0.98, 0.93), 0.20);
           // 2) 瓷釉双瓣清漆高光 (Wet Porcelain Dual-Lobe Clearcoat)：给油漆桶/灯塔穹顶/枪械漆面拉出清脆湿润高光！
           float coatGloss = smoothstep(0.56, 0.18, roughnessFactor) * (1.0 - metalnessFactor * 0.5);
           float coatFres = pow(1.0 - nDotV, 3.8) * coatGloss * aoSpec;
           vec3 reflV = reflect(-vDir, nV);
-          float coatGlint = pow(clamp(dot(reflV, normalize(vec3(-0.42, 0.74, 0.52))), 0.0, 1.0), 56.0) * coatGloss * aoDir * (0.35 + 0.65 * finalLit);
-          vec3 outCol = styledDiff + specOut + sheenCol * sheenVal * 0.16 + vec3(0.96, 0.99, 1.05) * (coatFres * 0.24 + coatGlint * 0.34) + totalEmissiveRadiance;
+          float coatGlint = pow(clamp(dot(reflV, normalize(vec3(-0.42, 0.74, 0.52))), 0.0, 1.0), 64.0) * coatGloss * aoDir * (0.35 + 0.65 * finalLit);
+          vec3 outCol = styledDiff + specOut + sheenCol * sheenVal * 0.06 + vec3(0.96, 0.99, 1.05) * (coatFres * 0.24 + coatGlint * 0.38) + totalEmissiveRadiance;
           ${
             boxBev
               ? `
@@ -1423,15 +1423,15 @@ float actNoise3(vec3 x) {
             //   - 绒羽/哑光棉布：Velvet Microfiber Sheen 植绒微纤维光泽（皮克斯毛毡/高级盲盒手感！）
             //   - 橘嘴/黑眼/风镜/头盔：Wet Porcelain Dual-Lobe Clearcoat 湿润瓷釉清漆与柔光窗眼神反光！
             vec3 specOut = (reflectedLight.directSpecular * aoDir + reflectedLight.indirectSpecular * aoSpec) * uSpecBoost;
-            float sheenMask = smoothstep(0.42, 0.72, roughnessFactor) * (1.0 - metalnessFactor);
-            float sheenVal = pow(1.0 - nDotV, 2.4) * sheenMask * (0.28 + 0.72 * finalLit) * aoDir;
-            vec3 sheenCol = mix(baseAlb * 1.22 + vec3(0.06), vec3(1.0, 0.98, 0.94), 0.35);
+            float sheenMask = smoothstep(0.46, 0.76, roughnessFactor) * (1.0 - metalnessFactor);
+            float sheenVal = pow(1.0 - nDotV, 2.8) * sheenMask * (0.22 + 0.78 * finalLit) * aoDir;
+            vec3 sheenCol = mix(baseAlb * 1.14, vec3(1.0, 0.98, 0.94), 0.22);
 
             float coatGloss = smoothstep(0.58, 0.18, roughnessFactor) * (1.0 - metalnessFactor * 0.52);
             float coatFres = pow(1.0 - nDotV, 3.6) * coatGloss * aoSpec;
             vec3 reflV = reflect(-vDir, nView);
-            float coatKey = pow(clamp(dot(reflV, normalize(vec3(-0.42, 0.76, 0.50))), 0.0, 1.0), 64.0) * coatGloss * aoDir * (0.35 + 0.65 * finalLit);
-            vec3 outCol = styledDiff + specOut + sheenCol * sheenVal * 0.19 + vec3(0.98, 0.99, 1.06) * (coatFres * 0.28 + coatKey * 0.42) + totalEmissiveRadiance;
+            float coatKey = pow(clamp(dot(reflV, normalize(vec3(-0.42, 0.76, 0.50))), 0.0, 1.0), 72.0) * coatGloss * aoDir * (0.35 + 0.65 * finalLit);
+            vec3 outCol = styledDiff + specOut + sheenCol * sheenVal * 0.07 + vec3(0.98, 0.99, 1.06) * (coatFres * 0.26 + coatKey * 0.48) + totalEmissiveRadiance;
 
             // 5. 仅顶侧背光边缘干净勾出阳光轮廓丝光（受 AO 与受光面调制，绝不整体泛白）
             float topSide = smoothstep(-0.10, 0.74, nView.y);

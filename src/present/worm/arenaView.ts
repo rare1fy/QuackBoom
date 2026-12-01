@@ -79,7 +79,7 @@ const BIOME_LOOKS: Record<BiomeId, BiomeLook> = {
     sunDisc: 0xfff8d8,
     sunPos: [-0.28, 0.32],
     fog: 0x7acaf2,
-    fogDensity: 0.0038,
+    fogDensity: 0.0014,
     hemiSky: 0xc2e2fc,
     hemiGround: 0x9c6240,
     sunColor: 0xffe8cb,
@@ -110,7 +110,7 @@ const BIOME_LOOKS: Record<BiomeId, BiomeLook> = {
     sunDisc: 0xffdc9c,
     sunPos: [0.3, 0.24],
     fog: 0x74a9cc,
-    fogDensity: 0.0036,
+    fogDensity: 0.0016,
     hemiSky: 0xd0e8fa,
     hemiGround: 0x5c4033,
     sunColor: 0xffe6c4,
@@ -142,7 +142,7 @@ const BIOME_LOOKS: Record<BiomeId, BiomeLook> = {
     sunDisc: 0xffc262,
     sunPos: [0.05, 0.28],
     fog: 0x6e2836,
-    fogDensity: 0.0035,
+    fogDensity: 0.0017,
     hemiSky: 0xffbe96,
     hemiGround: 0x4a1a20,
     sunColor: 0xffd8a8,
@@ -258,11 +258,11 @@ function getSoftCloudMat(): THREE.Material {
     sharedCloudMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      emissive: 0x4d6688,
-      emissiveIntensity: 0.38,
+      emissive: 0x425b7d,
+      emissiveIntensity: 0.20,
       roughness: 0.90,
       metalness: 0.0,
-      envMapIntensity: 0.34,
+      envMapIntensity: 0.32,
     });
   }
   return sharedCloudMat;
@@ -2304,7 +2304,7 @@ export function buildArenaView(sim: Sim): ArenaView {
   const cutMat = new THREE.MeshBasicMaterial({
     color: initLook.waterCut,
     transparent: true,
-    opacity: 0.44,
+    opacity: 0.28,
     depthWrite: false,
   });
   const waterCut = new THREE.Mesh(cutGeo, cutMat);

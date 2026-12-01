@@ -3007,17 +3007,17 @@ export class WormShow {
       });
       if (focus === 'brawlers' || focus === 'chest') {
         GRADE.dofFocus = this.camZ - 0.52;
-        GRADE.dofRange = 1.65;
-        GRADE.dofAmt = 0.26;
-        GRADE.sscsAmt = 0.62;
+        GRADE.dofRange = 2.60;
+        GRADE.dofAmt = 0.0;
+        GRADE.sscsAmt = 0.68;
         GRADE.godRayAmt = 0.0;
         GRADE.skyDepth = 10.0;
       } else {
-        GRADE.dofFocus = this.camZ - 0.12;
-        GRADE.dofRange = 1.90;
-        GRADE.dofAmt = focus === 'home' ? 0.80 : 0.72;
-        GRADE.sscsAmt = 0.68;
-        GRADE.godRayAmt = focus === 'home' ? 0.34 : 0.22;
+        GRADE.dofFocus = this.camZ - 0.35;
+        GRADE.dofRange = 3.10;
+        GRADE.dofAmt = focus === 'home' ? 0.52 : 0.42;
+        GRADE.sscsAmt = 0.74;
+        GRADE.godRayAmt = focus === 'home' ? 0.14 : 0.10;
         GRADE.godRayUv.set(0.16, 0.86);
         GRADE.godRayCol.setHex(0xffe6a6);
         GRADE.skyDepth = this.camZ + 14.5;
@@ -3196,21 +3196,21 @@ export class WormShow {
 
     const bId = sim.terrain.biome;
     GRADE.dofFocus = this.camZ;
-    GRADE.dofRange = Math.max(3.8, this.camZ * 0.17);
-    GRADE.dofAmt = this.overviewOn ? 0.36 : 0.86;
-    GRADE.sscsAmt = 0.58;
+    GRADE.dofRange = Math.max(6.8, this.camZ * 0.28);
+    GRADE.dofAmt = this.overviewOn ? 0.18 : 0.45;
+    GRADE.sscsAmt = 0.66;
     GRADE.skyDepth = this.camZ + 72.0;
     if (bId === 'magma') {
-      GRADE.godRayAmt = 0.24;
-      GRADE.godRayUv.set(0.52, 0.80);
+      GRADE.godRayAmt = 0.12;
+      GRADE.godRayUv.set(0.52, 0.82);
       GRADE.godRayCol.setHex(0xff924c);
     } else if (bId === 'rust') {
-      GRADE.godRayAmt = 0.28;
-      GRADE.godRayUv.set(0.72, 0.78);
+      GRADE.godRayAmt = 0.13;
+      GRADE.godRayUv.set(0.72, 0.80);
       GRADE.godRayCol.setHex(0xffc07a);
     } else {
-      GRADE.godRayAmt = 0.30;
-      GRADE.godRayUv.set(0.28, 0.84);
+      GRADE.godRayAmt = 0.14;
+      GRADE.godRayUv.set(0.28, 0.86);
       GRADE.godRayCol.setHex(0xffe8b2);
     }
     GRADE.flash = Math.max(0, GRADE.flash - rdt * 2.4);

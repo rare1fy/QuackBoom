@@ -555,8 +555,8 @@ export class PlazaStage {
 
           vec3 vDir = normalize(cameraPosition - vWorldPos);
           vec3 sunDir = normalize(vec3(-0.58, 0.42, -0.70));
-          float fresnel = pow(1.0 - max(0.0, dot(n, vDir)), 3.5);
-          waterCol = mix(waterCol, uHorizon * 0.96, clamp(fresnel * 0.48 + smoothstep(0.72, 1.0, vUv.y) * 0.52, 0.0, 0.88));
+          float fresnel = pow(1.0 - max(0.0, dot(n, vDir)), 3.8);
+          waterCol = mix(waterCol, uHorizon * 0.96, clamp(fresnel * 0.34 + smoothstep(0.80, 1.0, vUv.y) * 0.26, 0.0, 0.68));
 
           // 跃动碎金阳光反射高光带
           vec3 hVec = normalize(sunDir + vDir);
@@ -599,15 +599,15 @@ export class PlazaStage {
     const puffGeo = new THREE.IcosahedronGeometry(1, 2);
     const cloudTopMat = new THREE.MeshStandardMaterial({
       color: 0xfffcf5,
-      emissive: 0x5c7294,
-      emissiveIntensity: 0.36,
+      emissive: 0x4b6285,
+      emissiveIntensity: 0.22,
       roughness: 0.88,
       metalness: 0.0,
     });
     const cloudBotMat = new THREE.MeshStandardMaterial({
-      color: 0xcce4fa,
-      emissive: 0x3b5880,
-      emissiveIntensity: 0.34,
+      color: 0xc2def7,
+      emissive: 0x2f4b72,
+      emissiveIntensity: 0.20,
       roughness: 0.92,
       metalness: 0.0,
     });
@@ -1389,8 +1389,8 @@ export class PlazaStage {
     if (this.sunMotesMesh) {
       this.sunMotesMesh.visible = !showChest;
       if (this.sunMotesMesh.visible) {
-        (this.sunMotesMat.uniforms.uCol.value as THREE.Color).setHex(isHangar ? 0x6ce4ff : 0xffe296);
-        this.sunMotesMat.uniforms.uOpacity.value = isHangar ? 0.34 : 0.48;
+        (this.sunMotesMat.uniforms.uCol.value as THREE.Color).setHex(isHangar ? 0x6ce4ff : 0xffe49c);
+        this.sunMotesMat.uniforms.uOpacity.value = isHangar ? 0.22 : 0.26;
         this._folQuat.identity();
         for (let i = 0; i < this.sunMotesBase.length; i++) {
           const m = this.sunMotesBase[i];

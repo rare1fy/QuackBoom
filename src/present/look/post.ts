@@ -125,30 +125,32 @@ void main() {
     }
   }
 
-  // 2) 12-Tap 丁达尔阳光体积光束 (Volumetric Tyndall Sun God-Rays)：穿透椰叶/云朵/山峰洒下丝滑金色斜光！
+  // 2) 12-Tap 丁达尔阳光体积光束 (Volumetric Tyndall Sun God-Rays)：仅在远空与云隙洒下清澈金光，严禁给近景主角与战场盖上白雾！
   if (uGodRayAmt > 0.005) {
-    vec2 toSun = uGodRayUv - vUv;
-    float sunDist = length(toSun);
-    vec2 rayVec = toSun * min(1.0, 0.62 / max(sunDist, 1e-4));
-    vec2 stepUv = rayVec / 12.0;
-    vec2 curUv = vUv + stepUv * jitter;
-    float rayAcc = 0.0;
-    float decay = 1.0;
-    for (int i = 0; i < 12; i++) {
-      curUv += stepUv;
-      vec2 clampedUv = clamp(curUv, vec2(0.002), vec2(0.998));
-      float ds = lin(texture2D(tDepth, clampedUv).r);
-      float skyPass = smoothstep(uSkyDepth * 0.80, uSkyDepth * 0.98, ds);
-      rayAcc += skyPass * decay;
-      decay *= 0.89;
+    float fgMask = smoothstep(uSkyDepth * 0.38, uSkyDepth * 0.92, d0);
+    if (fgMask > 0.01) {
+      vec2 toSun = uGodRayUv - vUv;
+      float sunDist = length(toSun);
+      vec2 rayVec = toSun * min(1.0, 0.55 / max(sunDist, 1e-4));
+      vec2 stepUv = rayVec / 12.0;
+      vec2 curUv = vUv + stepUv * jitter;
+      float rayAcc = 0.0;
+      float decay = 1.0;
+      for (int i = 0; i < 12; i++) {
+        curUv += stepUv;
+        vec2 clampedUv = clamp(curUv, vec2(0.002), vec2(0.998));
+        float ds = lin(texture2D(tDepth, clampedUv).r);
+        float skyPass = smoothstep(uSkyDepth * 0.80, uSkyDepth * 0.98, ds);
+        rayAcc += skyPass * decay;
+        decay *= 0.87;
+      }
+      float radialAtten = exp(-sunDist * 2.35);
+      float vertAtten = smoothstep(0.18, 0.58, vUv.y);
+      float ang = atan(toSun.y, toSun.x);
+      float shafts = 0.55 + 0.45 * (0.5 + 0.5 * sin(ang * 15.0 + uTime * 0.25)) * (0.55 + 0.45 * cos(ang * 27.0 - uTime * 0.18));
+      float rayEnergy = pow(clamp(rayAcc / 6.4, 0.0, 1.15), 1.35) * radialAtten * vertAtten * shafts * fgMask;
+      col += uGodRayCol * rayEnergy * uGodRayAmt;
     }
-    float radialAtten = exp(-sunDist * 1.38);
-    float vertAtten = smoothstep(0.06, 0.48, vUv.y);
-    // 细腻角度光束纹理 + 真实椰叶/云朵/山脊深度遮蔽，形成肉眼可见的斜射丁达尔金色光柱！
-    float ang = atan(toSun.y, toSun.x);
-    float shafts = 0.62 + 0.38 * (0.5 + 0.5 * sin(ang * 15.0 + uTime * 0.25)) * (0.55 + 0.45 * cos(ang * 27.0 - uTime * 0.18));
-    float rayEnergy = pow(clamp(rayAcc / 6.2, 0.0, 1.25), 1.15) * radialAtten * (0.40 + 0.60 * vertAtten) * shafts;
-    col += uGodRayCol * rayEnergy * uGodRayAmt;
   }
 
   gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
@@ -190,18 +192,19 @@ vec3 agxPunchy(vec3 val) {
   );
   const float min_ev = -12.47393;
   const float max_ev = 4.026069;
-  // 1.36 阳光中灰曝光校准：保留完整 AgX 奶油高光卷落与电影暗部立体感，同时展现任天堂级明媚阳光活力！
-  val = max(val * 1.36, vec3(1e-6));
+  // 1.32 透亮阳光曝光校准 + 真 AgX Punchy 压实黑阶（彻底消除灰蒙感，暗部沉实清澈、亮部奶油高光！）
+  val = max(val * 1.32, vec3(1e-6));
   val = agx_mat * val;
   val = clamp(log2(val), min_ev, max_ev);
   val = (val - min_ev) / (max_ev - min_ev);
   val = agxContrastApprox(val);
   val = agx_mat_inv * val;
   val = clamp(val, 0.0, 1.0);
-  // AgX Punchy 胶片质感微调（透亮阳光对比 + 宝石般中调色泽 + 奶油高光卷落）
-  val = pow(max(val, vec3(1e-6)), vec3(1.10));
+  // 锚定黑位去雾 + AgX Punchy 强反差胶片感（高通透宝石色泽、0 泛白灰纱）
+  val = clamp((val - vec3(0.016)) / 0.984, 0.0, 1.0);
+  val = pow(max(val, vec3(1e-6)), vec3(1.24));
   float luma = dot(val, vec3(0.2126, 0.7152, 0.0722));
-  val = clamp(mix(vec3(luma), val, 1.26), 0.0, 1.0);
+  val = clamp(mix(vec3(luma), val, 1.30), 0.0, 1.0);
   // 转回线性空间供后续暗/亮部分离调色、暗角与精确 sRGB 编码使用
   return pow(val, vec3(2.2));
 }
@@ -236,13 +239,13 @@ void main(){
     col += bl * bq / max(bm, 1e-4);
   } else col += bl;   // 1× art pixels: a smooth halo (stepped bands read as rings at full resolution)
 #else
-  // 1) 任天堂微缩移轴微距圆形散景景深 (16-Tap Golden-Angle Circular Bokeh DoF + HDR 高光散景圆斑 + 前景清晰防渗色)
-  float lensCa = 0.00055 * smoothstep(0.32, 0.86, length((vUv - 0.5) * vec2(1.1, 1.0)));
+  // 1) 克制光学微距散景景深（仅柔化极远景地平线，杜绝近视眼糊屏！）+ 4K 前景微反差锐化提透 (Clarity Pop)
+  float lensCa = 0.00035 * smoothstep(0.45, 0.92, length((vUv - 0.5) * vec2(1.1, 1.0)));
   vec2 caDir = (vUv - 0.5) * (uSplit * 0.012 + lensCa);
   vec3 col;
   float centerCoc = (uDofAmt > 0.01) ? computeCoc(d0) * uDofAmt : 0.0;
-  if (centerCoc > 0.025) {
-    float maxRadPx = clamp(uRes.y / 145.0, 3.2, 8.8);
+  if (centerCoc > 0.03) {
+    float maxRadPx = clamp(uRes.y / 320.0, 1.8, 3.6);
     float radPx = centerCoc * maxRadPx;
     float rot = ign(gl_FragCoord.xy) * 6.2831853;
     vec3 acc = texture2D(tColor, vUv).rgb;
@@ -254,25 +257,28 @@ void main(){
       vec2 suv = clamp(vUv + vec2(cos(a), sin(a)) * px * r, vec2(0.001), vec2(0.999));
       float ds = lin(texture2D(tDepth, suv).r);
       float sCoc = computeCoc(ds) * uDofAmt;
-      // 前景清晰主角绝不向虚化背景渗色，保证发丝/头盔/岛沿锐利如刀！
       float fgGuard = (ds < d0 - 0.35) ? smoothstep(0.05, 0.28, sCoc) : 1.0;
       vec3 sc = texture2D(tColor, suv).rgb;
       float sLum = dot(sc, vec3(0.2126, 0.7152, 0.0722));
-      float bokehW = (1.0 + clamp(sLum - 0.75, 0.0, 2.4) * 1.15) * fgGuard;
+      float bokehW = (1.0 + clamp(sLum - 0.85, 0.0, 2.2) * 0.95) * fgGuard;
       acc += sc * bokehW;
       wSum += bokehW;
     }
     col = acc / max(wSum, 1e-4);
-    if (length(caDir) > 1e-5) {
-      col.r = mix(col.r, texture2D(tColor, clamp(vUv + caDir, 0.001, 0.999)).r, 0.45);
-      col.b = mix(col.b, texture2D(tColor, clamp(vUv - caDir, 0.001, 0.999)).b, 0.45);
-    }
   } else {
     col = vec3(
       texture2D(tColor, clamp(vUv + caDir, 0.001, 0.999)).r,
       texture2D(tColor, vUv).g,
       texture2D(tColor, clamp(vUv - caDir, 0.001, 0.999)).b
     );
+    // 前景清晰区域注入 4K 局部微反差锐化 (HDR Clarity / Contrast-Adaptive Sharpen)，彻底扫除丝毫朦胧感！
+    vec3 cL = texture2D(tColor, clamp(vUv - vec2(px.x, 0.0), vec2(0.001), vec2(0.999))).rgb;
+    vec3 cR = texture2D(tColor, clamp(vUv + vec2(px.x, 0.0), vec2(0.001), vec2(0.999))).rgb;
+    vec3 cU = texture2D(tColor, clamp(vUv + vec2(0.0, px.y), vec2(0.001), vec2(0.999))).rgb;
+    vec3 cD = texture2D(tColor, clamp(vUv - vec2(0.0, px.y), vec2(0.001), vec2(0.999))).rgb;
+    vec3 localAvg = (cL + cR + cU + cD) * 0.25;
+    vec3 detail = clamp(col - localAvg, vec3(-0.22), vec3(0.22));
+    col = max(col + detail * 0.32, vec3(0.0));
   }
 #endif
   float dl = lin(texture2D(tDepth, vUv - vec2(px.x,0.0)).r), dr = lin(texture2D(tDepth, vUv + vec2(px.x,0.0)).r);
@@ -343,19 +349,19 @@ const BLIT_FS = `precision highp float; uniform sampler2D tLo; uniform vec2 uLoR
 void main(){ vec2 p = floor((gl_FragCoord.xy - uOff) / uK); gl_FragColor = texture2D(tLo, (clamp(p, vec2(0.0), uLoRes - 1.0) + 0.5) / uLoRes); }`;
 
 export const GRADE = {
-  ink: 0.0, exposure: 1.06, sat: 1.06, vig: 0.14, desat: 0, curve: 0.12,
+  ink: 0.0, exposure: 1.08, sat: 1.10, vig: 0.11, desat: 0, curve: 0.12,
   lift: new THREE.Color(0, 0, 0), gain: new THREE.Color(1.02, 1.005, 0.985), inkCol: new THREE.Color(0.05, 0.03, 0.08),
   shTint: new THREE.Color(0.91, 0.95, 1.04), hiTint: new THREE.Color(1.035, 1.0, 0.935),
   flash: 0, flashCol: new THREE.Color(1, 1, 1), split: 0,
-  bloomStrength: 0.24, bloomRadius: 0.48, bloomThreshold: 1.08,
+  bloomStrength: 0.15, bloomRadius: 0.35, bloomThreshold: 1.38,
   // 次世代微缩电影镜头与体积光实时控制参数（由 show.ts 按场景自动同步！）
   dofFocus: 4.2,
-  dofRange: 1.85,
-  dofAmt: 0.78,
-  sscsAmt: 0.68,
-  godRayAmt: 0.30,
-  godRayUv: new THREE.Vector2(0.18, 0.84),
-  godRayCol: new THREE.Color(0xffe6ad),
+  dofRange: 2.9,
+  dofAmt: 0.48,
+  sscsAmt: 0.72,
+  godRayAmt: 0.14,
+  godRayUv: new THREE.Vector2(0.16, 0.86),
+  godRayCol: new THREE.Color(0xffe6a6),
   skyDepth: 17.5,
 };
 
