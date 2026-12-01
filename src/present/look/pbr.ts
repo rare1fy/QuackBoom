@@ -316,13 +316,13 @@ export const RENDER_LOOK_PRESETS: Record<RenderLookId, RenderLookPreset> = {
     },
     grade: {
       ink: 0.0,
-      exposure: 1.05,
+      exposure: 1.14,
       sat: 1.08,
-      curve: 0.16,
-      vig: 0.14,
-      bloomStrength: 0.24,
-      bloomRadius: 0.48,
-      bloomThreshold: 1.08,
+      curve: 0.05,
+      vig: 0.13,
+      bloomStrength: 0.27,
+      bloomRadius: 0.52,
+      bloomThreshold: 1.00,
       gain: [1.02, 1.005, 0.985],
       shTint: [0.91, 0.95, 1.04],
       hiTint: [1.035, 1.00, 0.935],
@@ -873,13 +873,13 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
     sh.uniforms.uEnvWrap = LOOK_UNIFORMS.uEnvWrap;
     sh.vertexShader =
       (boxBev ? 'attribute vec3 aUnitBox;\nvarying vec3 vUnitBox;\nvarying mat3 vNrmMat;\n' : '') +
-      (smoothHero ? 'attribute float aAo;\nvarying float vAo;\nvarying vec3 vObjPos;\nvarying vec3 vWorldNrm;\n' : '') +
+      (smoothHero ? 'attribute float aAo;\nvarying float vAo;\nvarying vec3 vObjPos;\nvarying vec3 vWorldNrm;\nvarying mat3 vObjToView;\n' : '') +
       'attribute vec2 aPbr;\nvarying vec2 vPbr;\n' +
       sh.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
           '#include <beginnormal_vertex>' +
-            (smoothHero ? '\n vWorldNrm = normalize(mat3(modelMatrix) * objectNormal);' : ''),
+            (smoothHero ? '\n vWorldNrm = normalize(mat3(modelMatrix) * objectNormal);\n vObjToView = normalMatrix;' : ''),
         )
         .replace(
           '#include <begin_vertex>',
@@ -889,7 +889,7 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
         );
     let frag =
       (boxBev ? 'varying vec3 vUnitBox;\nvarying mat3 vNrmMat;\n' : '') +
-      (smoothHero ? 'varying float vAo;\nvarying vec3 vObjPos;\nvarying vec3 vWorldNrm;\n' : '') +
+      (smoothHero ? 'varying float vAo;\nvarying vec3 vObjPos;\nvarying vec3 vWorldNrm;\nvarying mat3 vObjToView;\n' : '') +
       'varying vec2 vPbr;\nuniform vec3 uRimCol;\nuniform float uRimS;\nuniform float uRoundMode;\n' +
       'uniform float uWrap;\nuniform float uBandSoft;\nuniform vec3 uShCool;\nuniform vec3 uShWarm;\nuniform float uShTintAmt;\n' +
       'uniform vec3 uLookRimCol;\nuniform float uRimAmt;\nuniform float uBevelHi;\nuniform float uSpecBoost;\nuniform float uHeroSat;\n' +
@@ -925,6 +925,27 @@ float clayNoise3(vec3 x) {
           if (length(sgn) > 0.01) {
             vec3 roundViewN = normalize(vNrmMat * normalize(sgn + 1e-5));
             normal = normalize(mix(normal, roundViewN, uRoundMode > 1.5 ? 0.85 : 0.72));
+          }
+        }`,
+      );
+    } else if (smoothHero) {
+      frag = frag.replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec2 pbrPre = (vPbr.x + vPbr.y < 0.001) ? vec2(${defR.toFixed(3)}, ${defM.toFixed(3)}) : vPbr;
+          if (pbrPre.y < 0.48) {
+            vec3 cp = vObjPos * 52.0;
+            float c0 = clayNoise3(cp);
+            vec3 cGrad = vec3(
+              clayNoise3(cp + vec3(0.09, 0.0, 0.0)) - c0,
+              clayNoise3(cp + vec3(0.0, 0.09, 0.0)) - c0,
+              clayNoise3(cp + vec3(0.0, 0.0, 0.09)) - c0
+            );
+            vec3 bumpV = vObjToView * cGrad;
+            bumpV -= normal * dot(bumpV, normal);
+            float bScale = mix(0.06, 0.28, smoothstep(0.24, 0.68, pbrPre.x)) * (1.0 - pbrPre.y);
+            normal = normalize(normal + bumpV * bScale);
           }
         }`,
       );
@@ -989,10 +1010,16 @@ float clayNoise3(vec3 x) {
           styledDiff = mix(vec3(dLum), styledDiff, uHeroSat);
 
           vec3 specOut = (reflectedLight.directSpecular * aoDir + reflectedLight.indirectSpecular * aoSpec) * uSpecBoost;
-          // 细腻搪胶清漆漫高光（给头盔/嘴/风镜增加手办级湿润质感）
-          float coatGloss = smoothstep(0.58, 0.22, roughnessFactor) * (1.0 - metalnessFactor * 0.5);
-          float coatFres = pow(1.0 - nDotV, 4.0) * coatGloss * aoSpec;
-          vec3 outCol = styledDiff + specOut + vec3(0.95, 0.98, 1.04) * coatFres * 0.22 + totalEmissiveRadiance;
+          // 1) 哑光植绒微纤维光泽 (Velvet Microfiber Sheen)：让帆布/棕榈叶/软陶哑光面拥有皮克斯级绒面柔边！
+          float sheenMask = smoothstep(0.42, 0.72, roughnessFactor) * (1.0 - metalnessFactor);
+          float sheenVal = pow(1.0 - nDotV, 2.5) * sheenMask * (0.28 + 0.72 * finalLit) * aoDir;
+          vec3 sheenCol = mix(baseAlb * 1.18 + vec3(0.06), vec3(1.0, 0.98, 0.93), 0.32);
+          // 2) 瓷釉双瓣清漆高光 (Wet Porcelain Dual-Lobe Clearcoat)：给油漆桶/灯塔穹顶/枪械漆面拉出清脆湿润高光！
+          float coatGloss = smoothstep(0.56, 0.18, roughnessFactor) * (1.0 - metalnessFactor * 0.5);
+          float coatFres = pow(1.0 - nDotV, 3.8) * coatGloss * aoSpec;
+          vec3 reflV = reflect(-vDir, nV);
+          float coatGlint = pow(clamp(dot(reflV, normalize(vec3(-0.42, 0.74, 0.52))), 0.0, 1.0), 56.0) * coatGloss * aoDir * (0.35 + 0.65 * finalLit);
+          vec3 outCol = styledDiff + specOut + sheenCol * sheenVal * 0.16 + vec3(0.96, 0.99, 1.05) * (coatFres * 0.24 + coatGlint * 0.34) + totalEmissiveRadiance;
           ${
             boxBev
               ? `
@@ -1032,7 +1059,7 @@ float clayNoise3(vec3 x) {
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `worm_pbr_vc_v4_${key}`;
+  mat.customProgramCacheKey = () => `worm_pbr_vc_v5_${key}`;
   mat.userData.shared = true;
   sharedPbrCache.set(key, mat);
   return mat;
@@ -1267,12 +1294,13 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
     sh.uniforms.uCharInk = LOOK_UNIFORMS.uCharInk;
 
     sh.vertexShader =
-      'attribute vec2 aPbr;\nattribute float aAo;\nvarying vec2 vPbr;\nvarying float vAo;\nvarying vec3 vWorldNrm;\nvarying vec3 vObjPos;\n' +
+      'attribute vec2 aPbr;\nattribute float aAo;\nvarying vec2 vPbr;\nvarying float vAo;\nvarying vec3 vWorldNrm;\nvarying vec3 vObjPos;\nvarying mat3 vObjToView;\n' +
       sh.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
           `#include <beginnormal_vertex>
-          vWorldNrm = normalize(mat3(modelMatrix) * objectNormal);`,
+          vWorldNrm = normalize(mat3(modelMatrix) * objectNormal);
+          vObjToView = normalMatrix;`,
         )
         .replace(
           '#include <begin_vertex>',
@@ -1283,7 +1311,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
         );
 
     sh.fragmentShader =
-      'varying vec2 vPbr;\nvarying float vAo;\nvarying vec3 vWorldNrm;\nvarying vec3 vObjPos;\n' +
+      'varying vec2 vPbr;\nvarying float vAo;\nvarying vec3 vWorldNrm;\nvarying vec3 vObjPos;\nvarying mat3 vObjToView;\n' +
       'uniform float uRoast;\nuniform float uWrap;\nuniform float uBandSoft;\n' +
       'uniform vec3 uShCool;\nuniform vec3 uShWarm;\nuniform float uShTintAmt;\nuniform vec3 uGroundBounce;\nuniform float uBounceAmt;\n' +
       'uniform vec3 uRimCol;\nuniform float uRimAmt;\nuniform float uSpecBoost;\nuniform float uHeroSat;\nuniform float uCharInk;\n' +
@@ -1305,6 +1333,27 @@ float actNoise3(vec3 x) {
 }
 ` +
       sh.fragmentShader
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          // 真 3D 软陶手工微法线扰动（三平面切空间投影，真正弯曲光照法线，羽毛哑光细腻、橘嘴风镜瓷滑！）
+          {
+            vec2 pmPre = (vPbr.x + vPbr.y < 0.001) ? vec2(0.56, 0.02) : vPbr;
+            if (pmPre.y < 0.45) {
+              vec3 cp = vObjPos * 58.0;
+              float c0 = actNoise3(cp);
+              vec3 cGrad = vec3(
+                actNoise3(cp + vec3(0.085, 0.0, 0.0)) - c0,
+                actNoise3(cp + vec3(0.0, 0.085, 0.0)) - c0,
+                actNoise3(cp + vec3(0.0, 0.0, 0.085)) - c0
+              );
+              vec3 bumpV = vObjToView * cGrad;
+              bumpV -= normal * dot(bumpV, normal);
+              float bScale = mix(0.05, 0.30, smoothstep(0.24, 0.68, pmPre.x)) * (1.0 - pmPre.y);
+              normal = normalize(normal + bumpV * bScale);
+            }
+          }`,
+        )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
@@ -1335,7 +1384,7 @@ float actNoise3(vec3 x) {
             float aoDir = mix(0.56, 1.0, pow(rawAo, 0.82));
             float aoSpec = mix(0.18, 1.0, rawAo * rawAo);
 
-            // 极细软陶微颗粒起伏（打破塑料平滑纯色感）
+            // 极细软陶微颗粒起伏（与真法线凹凸呼应，彻底打破廉价塑料纯色感）
             float microGrain = (actNoise3(vObjPos * 46.0) - 0.5) * 0.036 * nonMetal;
             baseAlb = clamp(baseAlb * (1.0 + microGrain), vec3(0.0), vec3(1.0));
 
@@ -1355,10 +1404,11 @@ float actNoise3(vec3 x) {
             vec3 dirPart = reflectedLight.directDiffuse * aoDir * mix(1.0, 0.88 + 0.24 * finalLit, 0.35 + 0.45 * uBandSoft);
             vec3 indPart = reflectedLight.indirectDiffuse * aoInd * mix(vec3(0.96), shTint * 0.96, creviceK);
 
-            // 明暗交界线柔润暖色次表面透光（只亮在受光-背光过渡带，呈现昂贵手办软胶质感！）
+            // 明暗交界线 + 薄边缘逆光暖色软胶次表面透光 (Subsurface Translucency SSS：鸭嘴/脚蹼/红帽带透出温润果冻光！)
             float termBand = smoothstep(0.02, 0.36, finalLit) * (1.0 - smoothstep(0.34, 0.80, finalLit));
-            vec3 sssCol = mix(vec3(1.0, 0.85, 0.72), vec3(1.0, 0.66, 0.42), warmK);
-            vec3 sssTerm = baseAlb * nonMetal * sssCol * termBand * (0.13 + uWrap * 0.75) * rawAo;
+            float thinEdgeSss = pow(1.0 - nDotV, 2.3) * (0.18 + 0.82 * finalLit) * (0.35 + 0.65 * warmK);
+            vec3 sssCol = mix(vec3(1.0, 0.86, 0.74), vec3(1.0, 0.64, 0.36), warmK);
+            vec3 sssTerm = baseAlb * nonMetal * sssCol * (termBand * (0.13 + uWrap * 0.75) + thinEdgeSss * 0.14) * rawAo;
 
             // 克制的底部暖地面反弹光（同样受真实 AO 约束，绝不洗亮脚底缝隙）
             vec3 wNrm = normalize(vWorldNrm);
@@ -1369,11 +1419,19 @@ float actNoise3(vec3 x) {
             float dLum = dot(styledDiff, vec3(0.2126, 0.7152, 0.0722));
             styledDiff = mix(vec3(dLum), styledDiff, uHeroSat);
 
-            // 4. 物理高光分层 + 细腻搪胶表层清漆光泽（绒羽哑光柔润、橘嘴/风镜/金扣清脆亮泽！）
+            // 4. 多瓣物理高光分层：
+            //   - 绒羽/哑光棉布：Velvet Microfiber Sheen 植绒微纤维光泽（皮克斯毛毡/高级盲盒手感！）
+            //   - 橘嘴/黑眼/风镜/头盔：Wet Porcelain Dual-Lobe Clearcoat 湿润瓷釉清漆与柔光窗眼神反光！
             vec3 specOut = (reflectedLight.directSpecular * aoDir + reflectedLight.indirectSpecular * aoSpec) * uSpecBoost;
-            float coatGloss = smoothstep(0.60, 0.20, roughnessFactor) * (1.0 - metalnessFactor * 0.55);
-            float coatFres = pow(1.0 - nDotV, 3.8) * coatGloss * aoSpec;
-            vec3 outCol = styledDiff + specOut + vec3(0.98, 0.99, 1.05) * coatFres * 0.28 + totalEmissiveRadiance;
+            float sheenMask = smoothstep(0.42, 0.72, roughnessFactor) * (1.0 - metalnessFactor);
+            float sheenVal = pow(1.0 - nDotV, 2.4) * sheenMask * (0.28 + 0.72 * finalLit) * aoDir;
+            vec3 sheenCol = mix(baseAlb * 1.22 + vec3(0.06), vec3(1.0, 0.98, 0.94), 0.35);
+
+            float coatGloss = smoothstep(0.58, 0.18, roughnessFactor) * (1.0 - metalnessFactor * 0.52);
+            float coatFres = pow(1.0 - nDotV, 3.6) * coatGloss * aoSpec;
+            vec3 reflV = reflect(-vDir, nView);
+            float coatKey = pow(clamp(dot(reflV, normalize(vec3(-0.42, 0.76, 0.50))), 0.0, 1.0), 64.0) * coatGloss * aoDir * (0.35 + 0.65 * finalLit);
+            vec3 outCol = styledDiff + specOut + sheenCol * sheenVal * 0.19 + vec3(0.98, 0.99, 1.06) * (coatFres * 0.28 + coatKey * 0.42) + totalEmissiveRadiance;
 
             // 5. 仅顶侧背光边缘干净勾出阳光轮廓丝光（受 AO 与受光面调制，绝不整体泛白）
             float topSide = smoothstep(-0.10, 0.74, nView.y);
@@ -1393,7 +1451,7 @@ float actNoise3(vec3 x) {
           #include <opaque_fragment>`,
         );
   };
-  mat.customProgramCacheKey = () => `worm_actor_smooth_pbr_v2_${isUi ? 'ui' : 'w'}`;
+  mat.customProgramCacheKey = () => `worm_actor_smooth_pbr_v3_${isUi ? 'ui' : 'w'}`;
   return mat;
 }
 

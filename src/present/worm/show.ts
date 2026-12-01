@@ -2964,6 +2964,10 @@ export class WormShow {
       CAM.base.set(0, 35.84, this.camZ);
       this.syncCameraMatrixNow();
       this.gallery.draw(rdt, clock.rtime);
+      GRADE.dofAmt = 0.0;
+      GRADE.sscsAmt = 0.66;
+      GRADE.godRayAmt = 0.0;
+      GRADE.skyDepth = 18.0;
       GRADE.flash = Math.max(0, GRADE.flash - rdt * 2.4);
       if (this.inp.escapePressed) {
         this.openLobby();
@@ -3001,6 +3005,23 @@ export class WormShow {
         visualTier: this.plaza.chestVisualTier,
         result: this.plaza.chestResult,
       });
+      if (focus === 'brawlers' || focus === 'chest') {
+        GRADE.dofFocus = this.camZ - 0.52;
+        GRADE.dofRange = 1.65;
+        GRADE.dofAmt = 0.26;
+        GRADE.sscsAmt = 0.62;
+        GRADE.godRayAmt = 0.0;
+        GRADE.skyDepth = 10.0;
+      } else {
+        GRADE.dofFocus = this.camZ - 0.12;
+        GRADE.dofRange = 1.90;
+        GRADE.dofAmt = focus === 'home' ? 0.80 : 0.72;
+        GRADE.sscsAmt = 0.68;
+        GRADE.godRayAmt = focus === 'home' ? 0.34 : 0.22;
+        GRADE.godRayUv.set(0.16, 0.86);
+        GRADE.godRayCol.setHex(0xffe6a6);
+        GRADE.skyDepth = this.camZ + 14.5;
+      }
       GRADE.flash = Math.max(0, GRADE.flash - rdt * 2.4);
       if (this.inp.escapePressed && this.lobby.mode !== 'home') {
         if (this.lobby.mode !== 'chest' || this.plaza.chestOpened) {
@@ -3173,6 +3194,25 @@ export class WormShow {
       !this.onlineMatch && this.pveAimUnlocked,
     );
 
+    const bId = sim.terrain.biome;
+    GRADE.dofFocus = this.camZ;
+    GRADE.dofRange = Math.max(3.8, this.camZ * 0.17);
+    GRADE.dofAmt = this.overviewOn ? 0.36 : 0.86;
+    GRADE.sscsAmt = 0.58;
+    GRADE.skyDepth = this.camZ + 72.0;
+    if (bId === 'magma') {
+      GRADE.godRayAmt = 0.24;
+      GRADE.godRayUv.set(0.52, 0.80);
+      GRADE.godRayCol.setHex(0xff924c);
+    } else if (bId === 'rust') {
+      GRADE.godRayAmt = 0.28;
+      GRADE.godRayUv.set(0.72, 0.78);
+      GRADE.godRayCol.setHex(0xffc07a);
+    } else {
+      GRADE.godRayAmt = 0.30;
+      GRADE.godRayUv.set(0.28, 0.84);
+      GRADE.godRayCol.setHex(0xffe8b2);
+    }
     GRADE.flash = Math.max(0, GRADE.flash - rdt * 2.4);
 
     if (this.endT < 0 && sim.phase === 'over') {

@@ -275,6 +275,9 @@ export class PlazaStage {
   private cloudGroups: Array<{ group: THREE.Group; baseX: number; speed: number }> = [];
   private lawnFoliageMesh!: THREE.InstancedMesh;
   private lawnFoliageBase: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; sway: number }> = [];
+  private sunMotesMesh!: THREE.InstancedMesh;
+  private sunMotesMat!: THREE.ShaderMaterial;
+  private sunMotesBase: Array<{ x: number; y: number; z: number; spd: number; ph: number; sc: number }> = [];
   private _folM4 = new THREE.Matrix4();
   private _folPos = new THREE.Vector3();
   private _folQuat = new THREE.Quaternion();
@@ -434,6 +437,7 @@ export class PlazaStage {
     this.buildPropsWithAngles();
     this.buildHangarProps();
     this.buildTurntable();
+    this.buildSunbeamMotes();
     this.buildSupplyChestStage();
 
     this.captainAnchor.position.set(0, 0.245, 0.52);
@@ -591,10 +595,22 @@ export class PlazaStage {
   }
 
   private buildPuffyClouds(): void {
-    // 升级为受真实阳光与天空色照亮的软陶体积浮云（告别无光照白蛋！）
+    // 升级为受真实阳光与暖天光次表面散射照亮的宫崎骏级奶油棉云（通透蓬松绝不发灰！）
     const puffGeo = new THREE.IcosahedronGeometry(1, 2);
-    const cloudTopMat = new THREE.MeshStandardMaterial({ color: 0xfffaf2, roughness: 0.85, metalness: 0.0 });
-    const cloudBotMat = new THREE.MeshStandardMaterial({ color: 0xc2ddf5, roughness: 0.90, metalness: 0.0 });
+    const cloudTopMat = new THREE.MeshStandardMaterial({
+      color: 0xfffcf5,
+      emissive: 0x5c7294,
+      emissiveIntensity: 0.36,
+      roughness: 0.88,
+      metalness: 0.0,
+    });
+    const cloudBotMat = new THREE.MeshStandardMaterial({
+      color: 0xcce4fa,
+      emissive: 0x3b5880,
+      emissiveIntensity: 0.34,
+      roughness: 0.92,
+      metalness: 0.0,
+    });
     this.disposables.push(puffGeo, cloudTopMat, cloudBotMat);
 
     const specs: Array<{ x: number; y: number; z: number; sc: number; spd: number }> = [
@@ -851,6 +867,70 @@ export class PlazaStage {
 
     this.turntableRing.position.set(0, 0.252, 0.52);
     this.pedestalGroup.add(this.turntableRing);
+  }
+
+  private buildSunbeamMotes(): void {
+    // 单 Draw Call 40 粒菲涅尔柔焦光晕丁达尔阳光金尘 / 机库冷青浮尘（中心暖亮边缘羽化，绝无生硬白圆点！）
+    const COUNT = 40;
+    const geo = new THREE.IcosahedronGeometry(0.036, 1);
+    this.sunMotesMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uCol: { value: new THREE.Color(0xffe49c) },
+        uOpacity: { value: 0.56 },
+      },
+      vertexShader: `
+        varying vec3 vNrm;
+        varying vec3 vView;
+        void main() {
+          vec4 mv = vec4(position, 1.0);
+          vec3 objN = normal;
+          #ifdef USE_INSTANCING
+            mv = instanceMatrix * mv;
+            objN = mat3(instanceMatrix) * objN;
+          #endif
+          mv = modelViewMatrix * mv;
+          vNrm = normalize(normalMatrix * objN);
+          vView = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform vec3 uCol;
+        uniform float uOpacity;
+        varying vec3 vNrm;
+        varying vec3 vView;
+        void main() {
+          float ndv = clamp(dot(normalize(vNrm), normalize(vView)), 0.0, 1.0);
+          float softOrb = pow(ndv, 2.8);
+          float core = pow(ndv, 7.0) * 0.65;
+          gl_FragColor = vec4(uCol * (1.25 + core), softOrb * uOpacity);
+        }
+      `,
+    });
+    this.sunMotesMesh = new THREE.InstancedMesh(geo, this.sunMotesMat, COUNT);
+    this.sunMotesMesh.frustumCulled = false;
+    this.sunMotesMesh.renderOrder = 8;
+    let seed = 0x243f6a88;
+    const rnd = () => {
+      seed = (Math.imul(seed ^ (seed >>> 15), 0x85ebca6b) + 0xc2b2ae35) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < COUNT; i++) {
+      this.sunMotesBase.push({
+        x: (rnd() - 0.56) * 5.2,
+        y: 0.32 + rnd() * 2.15,
+        z: -2.4 + rnd() * 3.8,
+        spd: 0.22 + rnd() * 0.42,
+        ph: rnd() * Math.PI * 2,
+        sc: 0.52 + rnd() * 1.05,
+      });
+    }
+    this.disposables.push(geo, this.sunMotesMat);
+    this.root.add(this.sunMotesMesh);
   }
 
   private buildSupplyChestStage(): void {
@@ -1303,6 +1383,29 @@ export class PlazaStage {
     } else {
       this.backdropPlane.visible = false;
       this.hangarFloor.visible = false;
+    }
+
+    // 同步丁达尔阳光金尘（A1 广场）与摄影棚冷青聚光浮尘（B1 机库）
+    if (this.sunMotesMesh) {
+      this.sunMotesMesh.visible = !showChest;
+      if (this.sunMotesMesh.visible) {
+        (this.sunMotesMat.uniforms.uCol.value as THREE.Color).setHex(isHangar ? 0x6ce4ff : 0xffe296);
+        this.sunMotesMat.uniforms.uOpacity.value = isHangar ? 0.34 : 0.48;
+        this._folQuat.identity();
+        for (let i = 0; i < this.sunMotesBase.length; i++) {
+          const m = this.sunMotesBase[i];
+          const t = time * m.spd + m.ph;
+          const mx = isHangar ? m.x * 0.42 + Math.sin(t * 0.9) * 0.14 : m.x + Math.sin(t * 0.7) * 0.26;
+          const my = 0.28 + ((((m.y + time * 0.08 * m.spd) % 2.15) + 2.15) % 2.15);
+          const mz = isHangar ? 0.52 + (m.z + 0.5) * 0.28 : m.z + Math.cos(t * 0.65) * 0.18;
+          const pulse = m.sc * (0.55 + 0.45 * Math.sin(time * 2.2 + m.ph * 2.0));
+          this._folPos.set(mx, my, mz);
+          this._folScl.setScalar(pulse);
+          this._folM4.compose(this._folPos, this._folQuat, this._folScl);
+          this.sunMotesMesh.setMatrixAt(i, this._folM4);
+        }
+        this.sunMotesMesh.instanceMatrix.needsUpdate = true;
+      }
     }
 
     this.turntableRing.rotation.y = time * 0.65;
