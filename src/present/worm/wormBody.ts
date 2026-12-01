@@ -860,20 +860,22 @@ function getDuckovBrowRestEuler(charId: string): {
 } {
   // Right-handed Three.js (+X = char left, +Y = up, +Z = forward):
   // +Z rot tilts +X end UP (so for left brow at +X: +Z tilts outer UP / inner DOWN = fierce \ / !)
-  const yaw = 0.36; // wrap gently along curved forehead
+  const yaw = 0.38; // wrap snugly along curved forehead
   switch (charId) {
     case 'char:duck_snowball':
     case 'char:duck_chonker':
-      return { l: [0, yaw, 0], r: [0, -yaw, 0], scaleX: 1.02 };
+      return { l: [0, yaw, 0], r: [0, -yaw, 0], scaleX: 0.94 };
     case 'char:duck_squeaky':
-      return { l: [0, yaw, -0.22], r: [0, -yaw, 0.22], scaleX: 0.84 };
+      return { l: [0, yaw, -0.22], r: [0, -yaw, 0.22], scaleX: 0.80 };
+    case 'char:duck_mallard':
+      return { l: [0, yaw, 0.42], r: [0, -yaw, -0.42], scaleX: 0.96 };
     case 'char:goose_white_boss':
-      return { l: [0, yaw, -0.24], r: [0, -yaw, 0.05], scaleX: 0.92 };
+      return { l: [0, yaw, -0.22], r: [0, -yaw, 0.05], scaleX: 0.74 };
     case 'char:goose_lion_king':
-      return { l: [0, yaw, 0.26], r: [0, -yaw, -0.26], scaleX: 0.96 };
+      return { l: [0, yaw, 0.24], r: [0, -yaw, -0.24], scaleX: 0.76 };
     default:
-      // Mallard, enemy geese, red boss, emperor boss: fierce V-scowl (\ /)
-      return { l: [0, yaw, 0.42], r: [0, -yaw, -0.42], scaleX: 1.04 };
+      // Enemy geese, red boss, emperor boss: fierce V-scowl (\ /) sized flush to sleek goose forehead
+      return { l: [0, yaw, 0.40], r: [0, -yaw, -0.40], scaleX: 0.80 };
   }
 }
 
@@ -968,6 +970,18 @@ function buildDuckovBlenderRig(
     attachPart('neck', neckBone, solidMat, true, true);
     headParent = neckBone;
     headParentPiv = pNeck;
+  } else if (bird === 'goose') {
+    // Seamless single-mesh goose neck+head: keep lightweight collar `neck` pivot so charge/idle animations bend forward naturally!
+    const pHeadCollar = piv('head');
+    const neckBone = makeBone(
+      'neck',
+      bellyBone,
+      pHeadCollar[0] - pBelly[0],
+      pHeadCollar[1] - pBelly[1],
+      pHeadCollar[2] - pBelly[2],
+    );
+    headParent = neckBone;
+    headParentPiv = pHeadCollar;
   }
 
   const pHead = piv('head');
@@ -1098,10 +1112,10 @@ function buildDuckovBlenderRig(
   turnGroup.add(modelRoot);
   root.add(turnGroup);
 
-  // Foreground handheld weapon pivot positioned clear of the chubby dumpling belly!
+  // Foreground handheld weapon pivot positioned snugly beside the Option-B pear belly!
   const aimPivot = new THREE.Group();
   aimPivot.name = 'aim_pivot';
-  aimPivot.position.set(0.14, 0.32, 0.28);
+  aimPivot.position.set(0.13, 0.31, 0.25);
   root.add(aimPivot);
 
   const weaponHolder = new THREE.Group();

@@ -1018,7 +1018,7 @@ export class PlazaStage {
         weapon: sp.favWeapon,
       });
       this.captainRig.turnGroup.add(this.captainRig.aimPivot);
-      this.captainRig.aimPivot.position.set(-0.34, 0.21, 0.23);
+      this.captainRig.aimPivot.position.set(-0.30, 0.21, 0.21);
       this.captainRig.aimPivot.rotation.set(0, -1.02, 0.14);
       this.captainRig.aimPivot.scale.setScalar(0.75);
       this.captainAnchor.add(this.captainRig.root);
@@ -1051,7 +1051,7 @@ export class PlazaStage {
           weapon: sp.favWeapon,
         });
         rig.turnGroup.add(rig.aimPivot);
-        rig.aimPivot.position.set(-0.31, 0.24, 0.18);
+        rig.aimPivot.position.set(-0.28, 0.23, 0.17);
         rig.aimPivot.rotation.set(0, -1.1, 0.2);
         rig.aimPivot.scale.setScalar(0.72);
         rig.turnGroup.rotation.y = syaw;
@@ -1183,7 +1183,7 @@ export class PlazaStage {
       weapon: sp.favWeapon,
     });
     this.rewardHeroRig.turnGroup.add(this.rewardHeroRig.aimPivot);
-    this.rewardHeroRig.aimPivot.position.set(-0.34, 0.21, 0.23);
+    this.rewardHeroRig.aimPivot.position.set(-0.30, 0.21, 0.21);
     this.rewardHeroRig.aimPivot.rotation.set(0, -1.02, 0.14);
     this.rewardHeroRig.aimPivot.scale.setScalar(0.75);
     this.rewardHeroAnchor.add(this.rewardHeroRig.root);

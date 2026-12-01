@@ -44,12 +44,12 @@ from build_weapons import (
 )
 
 HERO_PORTRAIT_MAP = {
-    "duck_snowball":    ("snowball",   0.48, 1.38),
-    "duck_squeaky":     ("squeaky",    0.49, 1.38),
-    "duck_mallard":     ("mallard",    0.49, 1.38),
-    "duck_chonker":     ("chonker",    0.50, 1.44),
-    "goose_white_boss": ("white_boss", 0.68, 1.46),
-    "goose_lion_king":  ("lion_king",  0.68, 1.48),
+    "duck_snowball":    ("snowball",   0.47, 1.26),
+    "duck_squeaky":     ("squeaky",    0.47, 1.26),
+    "duck_mallard":     ("mallard",    0.47, 1.26),
+    "duck_chonker":     ("chonker",    0.48, 1.32),
+    "goose_white_boss": ("white_boss", 0.69, 1.44),
+    "goose_lion_king":  ("lion_king",  0.69, 1.46),
 }
 
 
