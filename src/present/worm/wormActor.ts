@@ -387,16 +387,22 @@ export class WormActor {
       const p = this.walkPhase;
 
       if (bird === 'goose') {
-        // 村霸大鹅招牌动作：展开双翅、S 型长鹅脖向前低伏伸直，张嘴哈气凶悍冲锋！
+        // 村霸大鹅招牌动作：展开双翅、低伏前倾冲锋 + 张嘴哈气！
         const waddle = Math.sin(p * 1.45);
         const hop = Math.abs(Math.cos(p * 1.45));
-        pitchBody = 0.16;
-        mov(B.belly, 0, hop * 1.15 * u, 0.35 * u);
-        rot(B.belly, 0.12, waddle * 0.26, waddle * 0.16);
         if (B.neck) {
+          pitchBody = 0.16;
+          mov(B.belly, 0, hop * 1.15 * u, 0.35 * u);
+          rot(B.belly, 0.12, waddle * 0.26, waddle * 0.16);
           rot(B.neck, 0.58 + Math.sin(p * 2.9) * 0.08, -waddle * 0.18, 0);
+          rot(B.head, -0.42, 0, 0);
+        } else {
+          // 全无缝一体大鹅躯干+长颈：整身前倾俯冲，头部小幅抬昂保持头盔与鸟喙紧贴颅穹！
+          pitchBody = 0.28;
+          mov(B.belly, 0, hop * 1.15 * u, 0.35 * u);
+          rot(B.belly, 0.18 + Math.sin(p * 2.9) * 0.05, waddle * 0.24, waddle * 0.14);
+          rot(B.head, -0.14, -waddle * 0.10, 0);
         }
-        rot(B.head, -0.42, 0, 0);
         if (B.wings) {
           B.wings.scale.set(1.42, 1.15, 1.05);
           rot(B.wings, Math.sin(p * 2.8) * 0.48, 0, 0);
@@ -448,6 +454,7 @@ export class WormActor {
         }
         if (nearDanger || lowState) {
           if (B.neck) rot(B.neck, 0.28, 0, 0);
+          else rot(B.belly, 0.14, 0, 0);
           if (B.jaw) rot(B.jaw, 0.5 + 0.22 * Math.abs(Math.sin(time * 18)), 0, 0);
           if (B.wings) {
             B.wings.scale.set(1.32, 1.08, 1);
@@ -497,7 +504,8 @@ export class WormActor {
         rollZ += Math.sin(time * 24) * 0.24;
         if (B.wings) rot(B.wings, Math.sin(time * 26) * 0.4, 0, 0);
       } else if (em === 'question') {
-        if (B.head) rot(B.head, 0.05, 0.22, 0.46 * worm.facing);
+        rollZ += 0.24 * worm.facing;
+        if (B.head) rot(B.head, 0.04, 0.12, 0.12 * worm.facing);
         this.rig.browL.rotation.z = -0.35;
         this.rig.browR.rotation.z = 0.12;
       } else if (em === 'yawn') {
@@ -565,7 +573,7 @@ export class WormActor {
     if (isActive && sim.phase === 'turn') {
       const aimClamped = Math.max(-1.35, Math.min(1.35, worm.aim));
       if (Math.abs(pitchBody) < 0.45) {
-        rot(B.head, -aimClamped * 0.46, -worm.facing * 0.12, 0);
+        rot(B.head, -aimClamped * (B.neck ? 0.46 : 0.20), -worm.facing * 0.10, 0);
       }
       const lookY = Math.sin(aimClamped) * 0.42 * u;
       const lookX = worm.facing * 0.22 * u;

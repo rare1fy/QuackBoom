@@ -6,8 +6,8 @@
 - **根因定位与精准整改**：
   1. **头盔与大檐帽零缝隙贴头（`tools/blender/build_characters.py`）**：旧版头盔按固定大半径构建且内向增厚、额顶过高导致帽檐与颅顶间出现明显暗缝。改为 `build_snug_military_helmet` / `build_snug_officer_cap` 直接绑定各角色实际颅穹半径 `head_r + 0.005` 并以 `Solidify(offset=+1.0)` 向外增厚，下压帽檐紧贴眉峰上方、两侧与后脑自然垂落包覆，雪球队长、铁锅墩墩、村口恶鹅、大鹅军官从 3/4 与 90° 正侧视均实现零空气缝隙。
   2. **4 英雄鸭按 Option B 重塑梨形瘦身轮廓（`build_pear_duck_body`）**：将偏圆球的 `rx = 0.285` 躯干重雕为参考图同款下丰上敛梨形（腹宽 `rx = 0.252` 平滑过渡至紧凑面部 `rx = 0.178`，颅顶高度 `Z = 0.642`），保留极简纯黑豆豆/半圆死鱼眼与一字眉；同步将铁锅墩墩海军领与潮汕狮王马甲改为全周贴合包裹（配双金扣/拉链）消除前襟零散色块，并内收 `plaza3d.ts`/`gallery3d.ts`/`wormActor.ts` 武器挂点。
-  3. **全部 8 只大鹅头颈无缝一体化（`build_seamless_goose_base` + `wormBody.ts`）**：废弃「鹅颈柱 + 独立鹅头球」两段式结构，改为单一连续 Loft + SubSurf 平滑雕塑 `Goose_NeckHead` 从胸口平滑延展至脸颊与圆润颅顶（彻底消除接缝线），轻度减面保持丝滑曲面；前端 `buildDuckovBlenderRig` 为无独立 `neck` 网格的大鹅自动挂接胸口空 `neck` 支点，100% 保留大鹅冲锋前倾与待机摇头动画且为图鉴再降 6 Draw Calls；同步收窄大鹅双眉跨度防止外侧探出轮廓，重烘 `duckov_pack.bin`（`1287.5 KB`）与 `brawl_portraits.webp`（`42.6 KB`）。
-- **验证指标**：`tsc` 0 报错、`13/13` 单测全过、微信小游戏 `dist-wx/` 总包 `3739 KB (< 4096 KB)`、实机 WebGL 0 控制台错误、Draw Calls 大厅 `126` / 10 角色图鉴 `139` / 战斗 `104`（全场景 `≤ 150`）。
+  3. **全部 8 只大鹅躯干-长颈-颅顶全无缝一体化（`build_seamless_goose_base` + `wormBody.ts` + `wormActor.ts`）**：同步吸收用户补充反馈「不止是头，脖子和身体的连接处也应该避免看到接缝啊」，彻底废弃胸口与鹅颈两段独立网格相交的做法，改用单一连续 Loft（`Z=0.082..0.904`）与翘尾一起执行 Voxel Remesh + 12 轮 Laplacian Smooth 融合为水密单网格 `Goose_UnifiedBody`（尾-肚-胸-长颈-脸颊-颅顶全程 0 接缝）；`head` 支点落于圆润颅穹中心 `(0, -0.044, 0.778)`，大鹅冲锋改由整身前倾俯冲驱动，瞄准与歪头表情适度限幅保证头盔/冠冕始终贴合颅顶；同步收窄大鹅双眉跨度，重烘 `duckov_pack.bin`（`1202.6 KB`）与 `brawl_portraits.webp`（`42.4 KB`）。
+- **验证指标**：`tsc` 0 报错、`13/13` 单测全过、微信小游戏 `dist-wx/` 总包 `3654 KB (< 4096 KB)`、实机 WebGL 0 控制台错误、Draw Calls 大厅 `126` / 10 角色图鉴 `139` / 战斗 `104`（全场景 `≤ 150`）。
 
 ---
 

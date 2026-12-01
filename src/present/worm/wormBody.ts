@@ -970,18 +970,6 @@ function buildDuckovBlenderRig(
     attachPart('neck', neckBone, solidMat, true, true);
     headParent = neckBone;
     headParentPiv = pNeck;
-  } else if (bird === 'goose') {
-    // Seamless single-mesh goose neck+head: keep lightweight collar `neck` pivot so charge/idle animations bend forward naturally!
-    const pHeadCollar = piv('head');
-    const neckBone = makeBone(
-      'neck',
-      bellyBone,
-      pHeadCollar[0] - pBelly[0],
-      pHeadCollar[1] - pBelly[1],
-      pHeadCollar[2] - pBelly[2],
-    );
-    headParent = neckBone;
-    headParentPiv = pHeadCollar;
   }
 
   const pHead = piv('head');

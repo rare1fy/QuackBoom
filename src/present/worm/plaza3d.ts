@@ -1360,21 +1360,23 @@ export class PlazaStage {
             : 0;
       this.captainRig.turnGroup.rotation.y = this.heroYaw + Math.sin(time * 1.1) * 0.04 + yawExtra;
       this.captainRig.turnGroup.rotation.z =
-        em === 'sweat'
-          ? Math.sin(time * 42) * 0.1
-          : em === 'dizzy'
-            ? Math.cos(time * 11) * 0.18
-            : 0;
+        em === 'question'
+          ? 0.26
+          : em === 'sweat'
+            ? Math.sin(time * 42) * 0.1
+            : em === 'dizzy'
+              ? Math.cos(time * 11) * 0.18
+              : 0;
       const B = this.captainRig.bones;
       if (B.head) {
         if (em === 'question') {
-          B.head.rotation.set(0.06, 0.18, 0.44);
+          B.head.rotation.set(0.04, 0.10, 0.12);
         } else if (em === 'laugh') {
-          B.head.rotation.set(-0.26 + Math.sin(time * 20) * 0.14, 0, 0);
+          B.head.rotation.set(-0.14 + Math.sin(time * 20) * 0.09, 0, 0);
         } else if (em === 'sweat') {
-          B.head.rotation.set(0.18, Math.sin(time * 36) * 0.16, 0);
+          B.head.rotation.set(0.10, Math.sin(time * 36) * 0.10, 0);
         } else {
-          B.head.rotation.set(Math.sin(time * 1.8) * 0.05, Math.cos(time * 1.2) * 0.08, 0);
+          B.head.rotation.set(Math.sin(time * 1.8) * 0.04, Math.cos(time * 1.2) * 0.07, 0);
         }
       }
       if (B.neck) {

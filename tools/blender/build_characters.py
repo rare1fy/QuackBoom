@@ -1012,33 +1012,46 @@ def build_flush_vest(torso_ref, mat_vest, z_lo=0.285, z_hi=0.455, open_front_cos
 
 def build_seamless_goose_base(mat_body, mat_orange, mat_orange_lo, mat_tongue, mat_knob=None, knob_scale=1.0, body_scale=1.0):
     """
-    Rebuilt Goose Base with ZERO neck-to-head seam:
-      - `belly`: plump pear-boat goose body + upturned tail + webbed feet
-      - `head` (pivoted cleanly at neck base inside chest!): ONE SINGLE continuous smooth lofted
-        Neck + Cheek + Round Skull Crown mesh (flared smoothly at base into chest, gently widening
-        into plump cheeks & rounded dome — ZERO ball-on-cylinder crease!!).
+    100% UNIFIED SEAMLESS Goose Body (Belly + Tail + Chest + Neck + Head = ONE SINGLE Watertight Mesh!):
+      - Literally ZERO seam between tail & belly, ZERO seam between chest & neck, ZERO seam between neck & head!
+      - Smooth continuous loft from plump boat-belly (Z=0.08..0.34) organically flaring into the long goose neck
+        (Z=0.40..0.64) and smoothly rounding into plump cheeks & skull dome (Z=0.70..0.904), fused with upturned tail
+        via Voxel Remesh + 12-pass Laplacian Smooth.
+      - `head` bone carries bill, eyes, brows, knob & headgear pivoted right at skull center (0, -0.044, 0.778),
+        identical to how the 4 seamless pear ducks work!
     """
     bs = body_scale
-    # 1. Plump boat-dumpling goose torso (Z = 0.08..0.46)
-    stations = [
-        (0.082,  0.015, 0.068 * bs, 0.068 * bs, 0.072 * bs),
-        (0.115,  0.015, 0.168 * bs, 0.160 * bs, 0.178 * bs),
-        (0.180,  0.012, 0.232 * bs, 0.218 * bs, 0.252 * bs),
-        (0.255,  0.008, 0.244 * bs, 0.228 * bs, 0.262 * bs),
-        (0.335,  0.000, 0.218 * bs, 0.204 * bs, 0.228 * bs),
-        (0.405, -0.014, 0.168 * bs, 0.160 * bs, 0.168 * bs),
-        (0.455, -0.028, 0.128 * bs, 0.126 * bs, 0.126 * bs),
+    # Single continuous Loft from bottom belly all the way to top of goose skull!
+    # (z, y_center, rx, ry_front, ry_back)
+    full_stations = [
+        (0.082,  0.016, 0.068 * bs, 0.068 * bs, 0.072 * bs),
+        (0.115,  0.016, 0.168 * bs, 0.160 * bs, 0.178 * bs),
+        (0.180,  0.012, 0.232 * bs, 0.218 * bs, 0.254 * bs),
+        (0.255,  0.008, 0.244 * bs, 0.228 * bs, 0.262 * bs),  # widest plump boat-belly
+        (0.325,  0.000, 0.220 * bs, 0.204 * bs, 0.228 * bs),  # upper plump chest
+        (0.385, -0.012, 0.176 * bs, 0.166 * bs, 0.176 * bs),  # smooth organic chest-to-neck fillet!
+        (0.440, -0.024, 0.136 * bs, 0.132 * bs, 0.134 * bs),  # seamless lower neck flare (ZERO crease!)
+        (0.500, -0.034, 0.116 * bs, 0.114 * bs, 0.114 * bs),  # sleek lower-mid neck
+        (0.565, -0.039, 0.112 * bs, 0.112 * bs, 0.112 * bs),  # mid neck
+        (0.628, -0.041, 0.115 * bs, 0.115 * bs, 0.115 * bs),  # upper neck gently thickening
+        (0.688, -0.043, 0.127 * bs, 0.129 * bs, 0.127 * bs),  # seamless jaw/cheek transition
+        (0.745, -0.044, 0.138 * bs, 0.140 * bs, 0.138 * bs),  # plump cheeks
+        (0.800, -0.044, 0.138 * bs, 0.140 * bs, 0.138 * bs),  # eye / forehead level (fills helmets 100%!)
+        (0.850, -0.044, 0.122 * bs, 0.124 * bs, 0.122 * bs),  # upper skull dome
+        (0.884, -0.044, 0.084 * bs, 0.086 * bs, 0.084 * bs),
+        (0.904, -0.044, 0.036 * bs, 0.036 * bs, 0.036 * bs),
     ]
-    torso = build_loft_z("tmp_g_torso", stations, n_seg=24, mat=mat_body)
-    sub = torso.modifiers.new("Subsurf", 'SUBSURF')
+    unified_loft = build_loft_z("tmp_g_full", full_stations, n_seg=24, mat=mat_body)
+    sub = unified_loft.modifiers.new("Subsurf", 'SUBSURF')
     sub.levels = 1
     sub.render_levels = 1
-    apply_all_modifiers(torso)
+    apply_all_modifiers(unified_loft)
 
-    torso_ref = torso.copy()
-    torso_ref.data = torso.data.copy()
-    torso_ref.name = "tmp_g_torso_ref"
-    bpy.context.collection.objects.link(torso_ref)
+    # Keep clean high-res reference mesh for Shrinkwrapping vests, belts, goggles & headbands!
+    body_ref = unified_loft.copy()
+    body_ref.data = unified_loft.data.copy()
+    body_ref.name = "tmp_g_body_ref"
+    bpy.context.collection.objects.link(body_ref)
 
     tail_pts = [
         (0.0, 0.145 * bs, 0.215),
@@ -1049,47 +1062,20 @@ def build_seamless_goose_base(mat_body, mat_orange, mat_orange_lo, mat_tongue, m
     ]
     tail = build_tube_along_points("tmp_g_tail", tail_pts, [0.128 * bs, 0.102 * bs, 0.070 * bs, 0.040 * bs, 0.017 * bs], n_seg=12, mat=mat_body)
 
-    belly = join_objects([torso, tail], "Goose_Body")
-    voxel_remesh_smooth(belly, voxel_size=0.011, smooth_iters=10, smooth_factor=0.5, decimate_ratio=0.052)
-    assign_mat(belly, mat_body)
+    # Fuse Belly + Tail + Neck + Head into ONE single watertight clay sculpture (ZERO seams anywhere!)
+    body = join_objects([unified_loft, tail], "Goose_UnifiedBody")
+    voxel_remesh_smooth(body, voxel_size=0.011, smooth_iters=12, smooth_factor=0.5, decimate_ratio=0.048)
+    assign_mat(body, mat_body)
 
     feet = build_webbed_feet(mat_orange, x_span=0.098 * bs, leg_h=0.098, foot_scale=0.94)
     wings = build_dumpling_wings(mat_body, x_attach=0.226 * bs, z_attach=0.308, scale=1.02 * bs, scalloped=True)
-
-    # 2. ONE SINGLE CONTINUOUS SEAMLESS GOOSE NECK + HEAD SCULPT (Z = 0.36..0.90) — ZERO CREASE!
-    nh_stations = [
-        (0.355, -0.022, 0.155 * bs, 0.152 * bs, 0.152 * bs),  # seated deeply & smoothly inside chest
-        (0.415, -0.028, 0.136 * bs, 0.134 * bs, 0.134 * bs),  # smooth chest-to-neck flare
-        (0.475, -0.034, 0.118 * bs, 0.116 * bs, 0.116 * bs),  # sleek lower neck
-        (0.545, -0.038, 0.112 * bs, 0.112 * bs, 0.112 * bs),  # mid neck
-        (0.615, -0.040, 0.114 * bs, 0.114 * bs, 0.114 * bs),  # upper neck gently thickening
-        (0.680, -0.042, 0.126 * bs, 0.128 * bs, 0.126 * bs),  # soft transition into jaw/cheeks
-        (0.742, -0.044, 0.138 * bs, 0.140 * bs, 0.138 * bs),  # plump cheek fullness (ZERO hard step!)
-        (0.798, -0.044, 0.138 * bs, 0.140 * bs, 0.138 * bs),  # eye / forehead level (fills helmets snugly!)
-        (0.848, -0.044, 0.122 * bs, 0.124 * bs, 0.122 * bs),  # upper skull dome
-        (0.884, -0.044, 0.084 * bs, 0.086 * bs, 0.084 * bs),
-        (0.904, -0.044, 0.036 * bs, 0.036 * bs, 0.036 * bs),
-    ]
-    neck_head = build_loft_z("Goose_NeckHead", nh_stations, n_seg=20, mat=mat_body)
-    sub_nh = neck_head.modifiers.new("Subsurf", 'SUBSURF')
-    sub_nh.levels = 1
-    sub_nh.render_levels = 1
-    dec_nh = neck_head.modifiers.new("Decimate", 'DECIMATE')
-    dec_nh.ratio = 0.62
-    apply_all_modifiers(neck_head)
-    set_smooth(neck_head)
-
-    head_ref = neck_head.copy()
-    head_ref.data = neck_head.data.copy()
-    head_ref.name = "tmp_g_head_ref"
-    bpy.context.collection.objects.link(head_ref)
 
     bill_u, jaw_objs = build_duck_bill(
         mat_orange, mat_orange_lo, mat_tongue,
         y_root=-0.160 * bs, z_mid=0.730, width_scale=0.82 * bs, open_mouth=False,
     )
 
-    head_objs = [neck_head, bill_u]
+    head_objs = [bill_u]
     if mat_knob is not None:
         ks = knob_scale * bs
         knob = make_ellipsoid(
@@ -1100,7 +1086,7 @@ def build_seamless_goose_base(mat_body, mat_orange, mat_orange_lo, mat_tongue, m
         )
         head_objs.append(knob)
 
-    return [belly] + feet, torso_ref, wings, head_objs, head_ref, jaw_objs
+    return [body] + feet, body_ref, wings, head_objs, body_ref, jaw_objs
 
 
 # ---------------------------------------------------------------------------
@@ -1336,7 +1322,7 @@ def build_character_by_id(char_id):
         collar_ring = make_torus("GoldCollar", (0.0, -0.028, 0.446), major_r=0.140, minor_r=0.021, major_seg=22, minor_seg=8, mat=P["gold"])
         belly_objs.extend([vest, collar_ring])
 
-        # Continuous dorsal blue armor ridge along back of seamless neck+head
+        # Continuous dorsal blue armor ridge along back of seamless unified neck
         for k, nz in enumerate([0.495, 0.562, 0.630]):
             plate = make_rounded_box(
                 f"NeckArmor_{k}",
@@ -1346,7 +1332,7 @@ def build_character_by_id(char_id):
                 segs=2,
                 mat=P["cobalt"],
             )
-            head_objs.append(plate)
+            belly_objs.append(plate)
 
         # Snug cobalt hood wrapping back & crown of seamless goose head + bold crimson mohawk!
         hood = make_ellipsoid("CobaltHood", (0.0, -0.008, 0.790), (0.152, 0.146, 0.140), segs=20, rings=12, mat=P["cobalt"])
@@ -1370,7 +1356,8 @@ def build_character_by_id(char_id):
             half_lid=True, brow_style="cocky", brow_z_off=0.028, brow_scale=0.80,
         )
         bpy.data.objects.remove(torso_ref, do_unlink=True)
-        bpy.data.objects.remove(head_ref, do_unlink=True)
+        if head_ref is not torso_ref:
+            bpy.data.objects.remove(head_ref, do_unlink=True)
         part_map = {
             "belly": belly_objs,
             "wings": wings,
@@ -1383,7 +1370,7 @@ def build_character_by_id(char_id):
         pivots = {
             "belly": (0.0, 0.0, 0.14),
             "wings": (0.0, 0.01, 0.308),
-            "head": (0.0, -0.028, 0.435),  # pivots seamlessly inside chest/gold collar!
+            "head": (0.0, -0.044, 0.778),  # skull center pivot (whole belly+neck+head is one seamless mesh!)
             "jaw": (0.0, -0.160, 0.720),
             "eyeDots": (0.0, -0.172, 0.782),
             "browL": pbl,
@@ -1439,7 +1426,8 @@ def build_character_by_id(char_id):
             half_lid=False, brow_style="stern", brow_z_off=0.028, brow_scale=0.80,
         )
         bpy.data.objects.remove(torso_ref, do_unlink=True)
-        bpy.data.objects.remove(head_ref, do_unlink=True)
+        if head_ref is not torso_ref:
+            bpy.data.objects.remove(head_ref, do_unlink=True)
         part_map = {
             "belly": belly_objs,
             "wings": wings,
@@ -1452,7 +1440,7 @@ def build_character_by_id(char_id):
         pivots = {
             "belly": (0.0, 0.0, 0.14),
             "wings": (0.0, 0.01, 0.308),
-            "head": (0.0, -0.028, 0.435),
+            "head": (0.0, -0.044, 0.778),
             "jaw": (0.0, -0.160, 0.720),
             "eyeDots": (0.0, -0.172, 0.778),
             "browL": pbl,
@@ -1528,7 +1516,8 @@ def build_character_by_id(char_id):
             )
 
         bpy.data.objects.remove(torso_ref, do_unlink=True)
-        bpy.data.objects.remove(head_ref, do_unlink=True)
+        if head_ref is not torso_ref:
+            bpy.data.objects.remove(head_ref, do_unlink=True)
         part_map = {
             "belly": belly_objs,
             "wings": wings,
@@ -1543,7 +1532,7 @@ def build_character_by_id(char_id):
         pivots = {
             "belly": (0.0, 0.0, 0.14),
             "wings": (0.0, 0.01, 0.308),
-            "head": (0.0, -0.028, 0.435),
+            "head": (0.0, -0.044, 0.778),
             "jaw": (0.0, -0.160, 0.720),
             "bandTail": tail_piv,
             "eyeDots": (0.0, -0.164 * bs, 0.774),
