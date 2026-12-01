@@ -81,10 +81,10 @@ function bakeEnvTarget(key: BiomeId | 'ui'): THREE.Texture | null {
     depthWrite: false,
     toneMapped: false,
     uniforms: {
-      uZenith: { value: new THREE.Color(cfg.zenith).multiplyScalar(isUiEnv ? 0.85 : 1.05) },
-      uHorizon: { value: new THREE.Color(cfg.horizon).multiplyScalar(isUiEnv ? 0.95 : 1.18) },
-      uGround: { value: new THREE.Color(cfg.ground).multiplyScalar(0.68) },
-      uSunCol: { value: new THREE.Color(cfg.sunCol).multiplyScalar(isUiEnv ? 2.4 : 3.8) },
+      uZenith: { value: new THREE.Color(cfg.zenith).multiplyScalar(isUiEnv ? 0.68 : 0.82) },
+      uHorizon: { value: new THREE.Color(cfg.horizon).multiplyScalar(isUiEnv ? 0.88 : 1.02) },
+      uGround: { value: new THREE.Color(cfg.ground).multiplyScalar(0.52) },
+      uSunCol: { value: new THREE.Color(cfg.sunCol).multiplyScalar(isUiEnv ? 4.2 : 5.6) },
       uSunDir: { value: new THREE.Vector3(...cfg.sunDir).normalize() },
     },
     vertexShader: `
@@ -100,45 +100,45 @@ function bakeEnvTarget(key: BiomeId | 'ui'): THREE.Texture | null {
       void main() {
         vec3 d = normalize(vDir);
         vec3 col = d.y >= 0.0
-          ? mix(uHorizon, uZenith, pow(clamp(d.y, 0.0, 1.0), 0.58))
-          : mix(uHorizon * 0.72, uGround, pow(clamp(-d.y, 0.0, 1.0), 0.45));
+          ? mix(uHorizon, uZenith, pow(clamp(d.y, 0.0, 1.0), 0.52))
+          : mix(uHorizon * 0.56, uGround, pow(clamp(-d.y, 0.0, 1.0), 0.42));
         float sunDot = max(0.0, dot(d, uSunDir));
-        col += uSunCol * (pow(sunDot, 64.0) * 1.15 + pow(sunDot, 8.0) * 0.14);
+        col += uSunCol * (pow(sunDot, 96.0) * 1.45 + pow(sunDot, 12.0) * 0.16);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
   envScene.add(new THREE.Mesh(skyGeo, skyMat));
 
-  // 宽大柔光摄影棚反射板（哑光体素软陶柔润过渡 + 亮黄铜/护目镜清透高光）
-  const softboxGeo = new THREE.PlaneGeometry(32, 20);
+  // 高对比摄影棚主柔光窗 + 侧后天光勾边窗（让嘴/风镜/黄铜/头盔映出清脆手办高光，同时不洗白漫反射暗部！）
+  const softboxGeo = new THREE.PlaneGeometry(24, 16);
   const keyCardMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(cfg.sunCol).multiplyScalar(isUiEnv ? 1.45 : 1.95),
+    color: new THREE.Color(cfg.sunCol).multiplyScalar(isUiEnv ? 2.6 : 3.2),
     side: THREE.DoubleSide,
     toneMapped: false,
   });
   const keyCard = new THREE.Mesh(softboxGeo, keyCardMat);
-  keyCard.position.set(cfg.sunDir[0] * 32, 24, 22);
+  keyCard.position.set(-34, 28, 16);
   keyCard.lookAt(0, 0, 0);
   envScene.add(keyCard);
 
   const rimCardMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(cfg.rimCol).multiplyScalar(isUiEnv ? 1.02 : 1.42),
+    color: new THREE.Color(cfg.rimCol).multiplyScalar(isUiEnv ? 1.85 : 2.25),
     side: THREE.DoubleSide,
     toneMapped: false,
   });
   const rimCard = new THREE.Mesh(softboxGeo, rimCardMat);
-  rimCard.position.set(-cfg.sunDir[0] * 28, 18, -24);
+  rimCard.position.set(32, 20, -24);
   rimCard.lookAt(0, 0, 0);
   envScene.add(rimCard);
 
   const bounceMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(cfg.bounceCol).multiplyScalar(isUiEnv ? 0.95 : 1.15),
+    color: new THREE.Color(cfg.bounceCol).multiplyScalar(isUiEnv ? 0.58 : 0.72),
     side: THREE.DoubleSide,
     toneMapped: false,
   });
   const bounceCard = new THREE.Mesh(softboxGeo, bounceMat);
-  bounceCard.position.set(0, -24, 12);
+  bounceCard.position.set(0, -26, 8);
   bounceCard.lookAt(0, 0, 0);
   envScene.add(bounceCard);
 
@@ -295,86 +295,86 @@ export const RENDER_LOOK_PRESETS: Record<RenderLookId, RenderLookPreset> = {
   toy: {
     id: 'toy',
     label: '阳光潮玩',
-    desc: '任天堂微缩阳光软陶 · 0描边 · 清透护眼高辨识',
+    desc: '任天堂微缩软陶大片 · 4:1 侧阳雕刻光 · 真光追 AO 立体质感',
     pillColors: ['#22c968', '#0d8840', '#065426'],
     shader: {
-      wrap: 0.16,
-      bandSoft: 0.16,
-      shCool: [0.68, 0.77, 0.96],
-      shWarm: [0.94, 0.65, 0.46],
-      shTintAmt: 0.56,
-      groundBounce: 0xc89068,
-      bounceAmt: 0.15,
-      rimCol: 0xfff6e2,
-      rimAmt: 0.30,
+      wrap: 0.05,
+      bandSoft: 0.08,
+      shCool: [0.54, 0.67, 0.92],
+      shWarm: [0.88, 0.54, 0.34],
+      shTintAmt: 0.72,
+      groundBounce: 0xc27e52,
+      bounceAmt: 0.14,
+      rimCol: 0xfff3d6,
+      rimAmt: 0.38,
       bevelHi: 0.24,
-      specBoost: 1.15,
-      heroSat: 1.07,
+      specBoost: 1.32,
+      heroSat: 1.06,
       charInk: 0.0,
-      envSatMul: 0.90,
-      envWrap: 0.07,
+      envSatMul: 0.92,
+      envWrap: 0.02,
     },
     grade: {
       ink: 0.0,
-      exposure: 1.03,
-      sat: 1.03,
-      curve: 0.05,
-      vig: 0.06,
-      bloomStrength: 0.18,
-      bloomRadius: 0.42,
-      bloomThreshold: 1.30,
-      gain: [1.01, 1.005, 0.99],
-      shTint: [0.96, 0.985, 1.03],
-      hiTint: [1.02, 1.00, 0.955],
+      exposure: 1.05,
+      sat: 1.08,
+      curve: 0.16,
+      vig: 0.14,
+      bloomStrength: 0.24,
+      bloomRadius: 0.48,
+      bloomThreshold: 1.08,
+      gain: [1.02, 1.005, 0.985],
+      shTint: [0.91, 0.95, 1.04],
+      hiTint: [1.035, 1.00, 0.935],
     },
     plaza: {
-      sunCol: 0xfff0d8,
-      sunInt: 2.08,
-      hemiSky: 0xc4e6ff,
-      hemiGround: 0xb27e5a,
-      hemiInt: 0.86,
-      rimCol: 0xcceeff,
-      rimInt: 0.62,
-      lawnTint: 0xedf6e6,
-      foliageTint: 0xeaf5e2,
+      sunCol: 0xffe8c4,
+      sunInt: 2.68,
+      hemiSky: 0x8cc4f5,
+      hemiGround: 0x8c5b3e,
+      hemiInt: 0.52,
+      rimCol: 0xc2e8ff,
+      rimInt: 0.88,
+      lawnTint: 0xdfebd2,
+      foliageTint: 0xdce8ce,
       skyTint: 0xf7fbff,
       seaTint: 0xf2fcff,
     },
     gallery: {
-      backdrop: 0x355a8c,
-      keyCol: 0xffefd6,
-      keyInt: 2.05,
-      hemiSky: 0xc2e4fc,
-      hemiGround: 0xb07c58,
-      hemiInt: 0.88,
-      rimCol: 0xd0ecff,
-      rimInt: 0.64,
+      backdrop: 0x1e385c,
+      keyCol: 0xffecd4,
+      keyInt: 2.58,
+      hemiSky: 0x98c8f5,
+      hemiGround: 0x8a5d40,
+      hemiInt: 0.54,
+      rimCol: 0xcceaff,
+      rimInt: 0.92,
     },
     arena: {
-      sunMul: 1.12,
-      hemiMul: 0.72,
-      fillMul: 0.24,
-      rimMul: 0.74,
+      sunMul: 1.24,
+      hemiMul: 0.48,
+      fillMul: 0.14,
+      rimMul: 0.88,
       meadow: {
-        skyZenith: 0x2a7cd4,
-        skyMid: 0x62bcf5,
-        skyHorizon: 0xfff3da,
-        fog: 0x8fd2f4,
-        sunColor: 0xffeed2,
-        hemiSky: 0xcce8ff,
-        hemiGround: 0xa47452,
-        capTop: 0x67be4e,
-        capRim: 0x489a38,
-        midBands: [0xb9875d, 0x9f6f49, 0x825638],
-        deepBands: [0x4c5d78, 0x38465e],
-        waterShallow: 0x26bfd4,
-        waterDeep: 0x136399,
-        waterCut: 0x1d93b8,
-        midRock: 0x8e6b50,
-        midCap: 0x5ca84c,
+        skyZenith: 0x1d68c4,
+        skyMid: 0x52b0ec,
+        skyHorizon: 0xffefd0,
+        fog: 0x89caec,
+        sunColor: 0xffe6c2,
+        hemiSky: 0xa6d4fa,
+        hemiGround: 0x825136,
+        capTop: 0x5eb844,
+        capRim: 0x3f8c2d,
+        midBands: [0xb87646, 0x995d35, 0x764427],
+        deepBands: [0x3c4d68, 0x28354a],
+        waterShallow: 0x19b2cc,
+        waterDeep: 0x0b4c7a,
+        waterCut: 0x1380a6,
+        midRock: 0x856854,
+        midCap: 0x5a9e52,
       },
-      otherTerrainSat: 0.90,
-      otherTerrainLum: 1.00,
+      otherTerrainSat: 0.92,
+      otherTerrainLum: 0.98,
     },
   },
   duckov: {
@@ -873,18 +873,46 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
     sh.uniforms.uEnvWrap = LOOK_UNIFORMS.uEnvWrap;
     sh.vertexShader =
       (boxBev ? 'attribute vec3 aUnitBox;\nvarying vec3 vUnitBox;\nvarying mat3 vNrmMat;\n' : '') +
+      (smoothHero ? 'attribute float aAo;\nvarying float vAo;\nvarying vec3 vObjPos;\nvarying vec3 vWorldNrm;\n' : '') +
       'attribute vec2 aPbr;\nvarying vec2 vPbr;\n' +
-      sh.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\n vPbr = aPbr;' +
-          (boxBev ? '\n vUnitBox = aUnitBox;\n vNrmMat = normalMatrix;' : ''),
-      );
+      sh.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          '#include <beginnormal_vertex>' +
+            (smoothHero ? '\n vWorldNrm = normalize(mat3(modelMatrix) * objectNormal);' : ''),
+        )
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n vPbr = aPbr;' +
+            (smoothHero ? '\n vAo = aAo;\n vObjPos = position;' : '') +
+            (boxBev ? '\n vUnitBox = aUnitBox;\n vNrmMat = normalMatrix;' : ''),
+        );
     let frag =
       (boxBev ? 'varying vec3 vUnitBox;\nvarying mat3 vNrmMat;\n' : '') +
+      (smoothHero ? 'varying float vAo;\nvarying vec3 vObjPos;\nvarying vec3 vWorldNrm;\n' : '') +
       'varying vec2 vPbr;\nuniform vec3 uRimCol;\nuniform float uRimS;\nuniform float uRoundMode;\n' +
       'uniform float uWrap;\nuniform float uBandSoft;\nuniform vec3 uShCool;\nuniform vec3 uShWarm;\nuniform float uShTintAmt;\n' +
       'uniform vec3 uLookRimCol;\nuniform float uRimAmt;\nuniform float uBevelHi;\nuniform float uSpecBoost;\nuniform float uHeroSat;\n' +
       'uniform float uCharInk;\nuniform float uEnvSatMul;\nuniform float uEnvWrap;\n' +
+      (smoothHero
+        ? `
+float clayHash3(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float clayNoise3(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(clayHash3(i + vec3(0,0,0)), clayHash3(i + vec3(1,0,0)), f.x),
+        mix(clayHash3(i + vec3(0,1,0)), clayHash3(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(clayHash3(i + vec3(0,0,1)), clayHash3(i + vec3(1,0,1)), f.x),
+        mix(clayHash3(i + vec3(0,1,1)), clayHash3(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+`
+        : '') +
       sh.fragmentShader;
     if (boxBev) {
       frag = frag.replace(
@@ -923,27 +951,48 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
           ${
             heroStyled
               ? `
-          // 武器同步真实世界光照的潮玩软陶 PBR + 色彩偏移阴影 + 柔和边缘光（0 脏黑线）
+          // 真光追 BVH AO + 4:1 雕刻明暗素描 + 软陶微肌理 + 色彩偏移阴影（彻底消除塑料洗白感！）
           vec3 baseAlb = max(diffuseColor.rgb, vec3(0.015));
           float albLum = max(dot(baseAlb, vec3(0.299, 0.587, 0.114)), 0.04);
-          float nonMetal = max(0.15, 1.0 - metalnessFactor);
+          float nonMetal = max(0.12, 1.0 - metalnessFactor);
+          float rawAo = ${smoothHero ? '(vAo > 0.01 ? clamp(vAo, 0.22, 1.0) : 1.0)' : '1.0'};
+          float aoInd = mix(0.32, 1.0, pow(rawAo, 1.05));
+          float aoDir = mix(0.56, 1.0, pow(rawAo, 0.85));
+          float aoSpec = mix(0.20, 1.0, rawAo * rawAo);
+          ${
+            smoothHero
+              ? `
+          float clayMicro = (clayNoise3(vObjPos * 38.0) - 0.5) * 0.045 * nonMetal;
+          baseAlb = clamp(baseAlb * (1.0 + clayMicro), vec3(0.0), vec3(1.0));
+          `
+              : ''
+          }
           float dirIrr = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114)) / max(albLum * nonMetal, 0.03);
-          float lit = clamp(dirIrr * 1.48, 0.0, 1.0);
-          float softLit = mix(lit, smoothstep(0.06, 0.72, lit), 0.32);
-          float bandLit = smoothstep(0.14, 0.30, lit) * 0.62 + smoothstep(0.56, 0.74, lit) * 0.38;
+          float lit = clamp(dirIrr * 1.12, 0.0, 1.0);
+          float softLit = mix(lit, smoothstep(0.04, 0.76, lit), 0.28);
+          float bandLit = smoothstep(0.12, 0.30, lit) * 0.62 + smoothstep(0.56, 0.74, lit) * 0.38;
           float finalLit = mix(softLit, bandLit, uBandSoft);
-          float shMask = 1.0 - smoothstep(0.06, 0.62, finalLit);
+          float shMask = 1.0 - smoothstep(0.06, 0.58, finalLit);
 
+          // 色彩偏移清透暗部与缝隙压暗（冷天蓝白暗面 + 焦糖琥珀暖暗面，绝不发灰也绝不洗白！）
           float warmK = clamp((baseAlb.r - baseAlb.b) * 1.35 + (baseAlb.r + baseAlb.g * 0.45 - baseAlb.b * 1.45) * 0.35, 0.0, 1.0);
           vec3 shTint = mix(uShCool, uShWarm, warmK);
-          vec3 styledDiff = reflectedLight.directDiffuse * mix(1.0, 0.76 + 0.46 * finalLit, 0.45 + 0.45 * uBandSoft)
-                          + reflectedLight.indirectDiffuse * mix(vec3(1.0), shTint * 1.24, shMask * uShTintAmt)
-                          + baseAlb * (1.0 - metalnessFactor) * uWrap * (0.32 + 0.68 * finalLit);
+          float creviceK = clamp(shMask * uShTintAmt + (1.0 - rawAo) * 0.75, 0.0, 1.0);
+          vec3 dirPart = reflectedLight.directDiffuse * aoDir * mix(1.0, 0.84 + 0.28 * finalLit, 0.35 + 0.45 * uBandSoft);
+          vec3 indPart = reflectedLight.indirectDiffuse * aoInd * mix(vec3(0.95), shTint * 0.94, creviceK);
+          // 仅在明暗交界带注入细腻软陶次表面暖光（绝不给暗部加平涂自发光！）
+          float termBand = smoothstep(0.02, 0.34, finalLit) * (1.0 - smoothstep(0.32, 0.78, finalLit));
+          vec3 sssTerm = baseAlb * nonMetal * mix(vec3(1.0, 0.86, 0.74), vec3(1.0, 0.72, 0.48), warmK) * termBand * (0.10 + uWrap * 0.8) * rawAo;
+
+          vec3 styledDiff = dirPart + indPart + sssTerm;
           float dLum = dot(styledDiff, vec3(0.2126, 0.7152, 0.0722));
           styledDiff = mix(vec3(dLum), styledDiff, uHeroSat);
 
-          vec3 specOut = (reflectedLight.directSpecular + reflectedLight.indirectSpecular) * uSpecBoost;
-          vec3 outCol = styledDiff + specOut + totalEmissiveRadiance;
+          vec3 specOut = (reflectedLight.directSpecular * aoDir + reflectedLight.indirectSpecular * aoSpec) * uSpecBoost;
+          // 细腻搪胶清漆漫高光（给头盔/嘴/风镜增加手办级湿润质感）
+          float coatGloss = smoothstep(0.58, 0.22, roughnessFactor) * (1.0 - metalnessFactor * 0.5);
+          float coatFres = pow(1.0 - nDotV, 4.0) * coatGloss * aoSpec;
+          vec3 outCol = styledDiff + specOut + vec3(0.95, 0.98, 1.04) * coatFres * 0.22 + totalEmissiveRadiance;
           ${
             boxBev
               ? `
@@ -960,9 +1009,9 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
           }`
               : ''
           }
-          float rimPow = mix(2.7, 2.2, uBandSoft);
-          float rimRaw = pow(1.0 - nDotV, rimPow) * (smoothstep(-0.3, 0.6, nV.y) * 0.75 + 0.25);
-          outCol += uLookRimCol * rimRaw * uRimAmt * 0.78 * (0.45 + 0.55 * baseAlb);
+          float rimPow = mix(3.1, 2.4, uBandSoft);
+          float rimRaw = pow(1.0 - nDotV, rimPow) * smoothstep(-0.12, 0.72, nV.y) * aoDir;
+          outCol += uLookRimCol * rimRaw * uRimAmt * 0.68 * (0.45 + 0.55 * baseAlb);
           if (uCharInk > 0.01) {
             float sil = smoothstep(0.66, 0.86, 1.0 - nDotV);
             vec3 tintedInk = baseAlb * vec3(0.22, 0.19, 0.28) + vec3(0.02, 0.015, 0.035);
@@ -983,7 +1032,7 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `worm_pbr_vc_v3_${key}`;
+  mat.customProgramCacheKey = () => `worm_pbr_vc_v4_${key}`;
   mat.userData.shared = true;
   sharedPbrCache.set(key, mat);
   return mat;
@@ -1186,8 +1235,10 @@ export function createActorPbrMat(isUi = false): ActorPbrMaterial {
 }
 
 /**
- * 为 Blender 5.2 平滑《逃离鸭科夫》软陶角色创建专属 PBR 材质（仅需 position / normal / color / aPbr，0 冗余体素属性）：
- * 完整继承五套画风联动、清透色彩偏移阴影、暖陶大地反弹、侧上天光轮廓亮边、可选微勾线与受创脆皮烤鸭釉面！
+ * 为 Blender 5.2 平滑《逃离鸭科夫》软陶角色创建电影级 PBR 材质：
+ * - 真 BVH 48 射线烘焙顶点 AO (`aAo`) 驱动帽檐/嘴下/腰带/腋下/脚底柔和彩色接触暗影；
+ * - 4:1 雕刻明暗素描（彻底清除洗白补光）、明暗交界暖色软陶次表面透光、冷天蓝暗面色偏与微磨砂软陶颗粒肌理；
+ * - 物理清漆高光分层（哑光绒羽 / 缎面橘嘴与钢盔 / 亮泽金属金扣）与受创脆皮烤鸭釉面！
  */
 export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
   const roastUniform = { value: 0 };
@@ -1196,7 +1247,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
     vertexColors: true,
     roughness: 1.0,
     metalness: 1.0,
-    envMapIntensity: isUi ? 0.64 : 0.80,
+    envMapIntensity: isUi ? 0.56 : 0.68,
   }) as ActorPbrMaterial;
   mat.roastUniform = roastUniform;
 
@@ -1216,7 +1267,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
     sh.uniforms.uCharInk = LOOK_UNIFORMS.uCharInk;
 
     sh.vertexShader =
-      'attribute vec2 aPbr;\nvarying vec2 vPbr;\nvarying vec3 vWorldNrm;\n' +
+      'attribute vec2 aPbr;\nattribute float aAo;\nvarying vec2 vPbr;\nvarying float vAo;\nvarying vec3 vWorldNrm;\nvarying vec3 vObjPos;\n' +
       sh.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
@@ -1226,21 +1277,41 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-          vPbr = aPbr;`,
+          vPbr = aPbr;
+          vAo = aAo;
+          vObjPos = position;`,
         );
 
     sh.fragmentShader =
-      'varying vec2 vPbr;\nvarying vec3 vWorldNrm;\n' +
+      'varying vec2 vPbr;\nvarying float vAo;\nvarying vec3 vWorldNrm;\nvarying vec3 vObjPos;\n' +
       'uniform float uRoast;\nuniform float uWrap;\nuniform float uBandSoft;\n' +
       'uniform vec3 uShCool;\nuniform vec3 uShWarm;\nuniform float uShTintAmt;\nuniform vec3 uGroundBounce;\nuniform float uBounceAmt;\n' +
       'uniform vec3 uRimCol;\nuniform float uRimAmt;\nuniform float uSpecBoost;\nuniform float uHeroSat;\nuniform float uCharInk;\n' +
+      `
+float actHash3(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float actNoise3(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(actHash3(i + vec3(0,0,0)), actHash3(i + vec3(1,0,0)), f.x),
+        mix(actHash3(i + vec3(0,1,0)), actHash3(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(actHash3(i + vec3(0,0,1)), actHash3(i + vec3(1,0,1)), f.x),
+        mix(actHash3(i + vec3(0,1,1)), actHash3(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+` +
       sh.fragmentShader
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
           vec2 pm = (vPbr.x + vPbr.y < 0.001) ? vec2(0.56, 0.02) : vPbr;
-          float rGlaze = mix(pm.x, min(pm.x, 0.20), clamp(uRoast, 0.0, 1.0) * 0.85);
-          roughnessFactor = clamp(rGlaze, 0.08, 0.98);`,
+          float clayR = (actNoise3(vObjPos * 52.0) - 0.5) * 0.065 * (1.0 - pm.y);
+          float rGlaze = mix(pm.x + clayR, min(pm.x, 0.18), clamp(uRoast, 0.0, 1.0) * 0.85);
+          roughnessFactor = clamp(rGlaze, 0.08, 0.96);`,
         )
         .replace(
           '#include <metalnessmap_fragment>',
@@ -1256,36 +1327,60 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
             float nDotV = clamp(dot(nView, vDir), 0.0, 1.0);
             vec3 baseAlb = max(diffuseColor.rgb, vec3(0.015));
             float albLum = max(dot(baseAlb, vec3(0.299, 0.587, 0.114)), 0.04);
-            float nonMetal = max(0.15, 1.0 - metalnessFactor);
+            float nonMetal = max(0.12, 1.0 - metalnessFactor);
 
+            // 1. Blender 48 射线 BVH 真实接触与缝隙遮蔽（帽檐下/鸭嘴下/腰带/腋下立体压暗，同时保持鲜亮通透绝不发脏！）
+            float rawAo = (vAo > 0.01) ? clamp(vAo, 0.22, 1.0) : 1.0;
+            float aoInd = mix(0.30, 1.0, pow(rawAo, 1.05));
+            float aoDir = mix(0.56, 1.0, pow(rawAo, 0.82));
+            float aoSpec = mix(0.18, 1.0, rawAo * rawAo);
+
+            // 极细软陶微颗粒起伏（打破塑料平滑纯色感）
+            float microGrain = (actNoise3(vObjPos * 46.0) - 0.5) * 0.036 * nonMetal;
+            baseAlb = clamp(baseAlb * (1.0 + microGrain), vec3(0.0), vec3(1.0));
+
+            // 2. 4:1 电影级真实太阳光素描关系（不再人为洗白背光面！）
             float dirIrr = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114)) / max(albLum * nonMetal, 0.03);
-            float lit = clamp(dirIrr * 1.48, 0.0, 1.0);
-            float softLit = mix(lit, smoothstep(0.05, 0.72, lit), 0.34);
+            float lit = clamp(dirIrr * 1.08, 0.0, 1.0);
+            float softLit = mix(lit, smoothstep(0.04, 0.78, lit), 0.25);
             float bandLit = smoothstep(0.13, 0.29, lit) * 0.62 + smoothstep(0.56, 0.74, lit) * 0.38;
             float finalLit = mix(softLit, bandLit, uBandSoft);
-            float shMask = 1.0 - smoothstep(0.05, 0.62, finalLit);
+            float shMask = 1.0 - smoothstep(0.06, 0.56, finalLit);
 
+            // 3. 色彩偏移清透阴影与彩色缝隙 AO（白羽暗部入干净天青紫，橘黄入焦糖蜜琥珀！）
             float warmK = clamp((baseAlb.r - baseAlb.b) * 1.35 + (baseAlb.r + baseAlb.g * 0.45 - baseAlb.b * 1.45) * 0.35, 0.0, 1.0);
             vec3 shTint = mix(uShCool, uShWarm, warmK);
-            vec3 styledDiff = reflectedLight.directDiffuse * mix(1.0, 0.76 + 0.46 * finalLit, 0.42 + 0.46 * uBandSoft)
-                            + reflectedLight.indirectDiffuse * mix(vec3(1.0), shTint * 1.26, shMask * uShTintAmt)
-                            + baseAlb * (1.0 - metalnessFactor) * uWrap * (0.34 + 0.66 * finalLit);
+            float creviceK = clamp(shMask * uShTintAmt + (1.0 - rawAo) * 0.85, 0.0, 1.0);
 
+            vec3 dirPart = reflectedLight.directDiffuse * aoDir * mix(1.0, 0.88 + 0.24 * finalLit, 0.35 + 0.45 * uBandSoft);
+            vec3 indPart = reflectedLight.indirectDiffuse * aoInd * mix(vec3(0.96), shTint * 0.96, creviceK);
+
+            // 明暗交界线柔润暖色次表面透光（只亮在受光-背光过渡带，呈现昂贵手办软胶质感！）
+            float termBand = smoothstep(0.02, 0.36, finalLit) * (1.0 - smoothstep(0.34, 0.80, finalLit));
+            vec3 sssCol = mix(vec3(1.0, 0.85, 0.72), vec3(1.0, 0.66, 0.42), warmK);
+            vec3 sssTerm = baseAlb * nonMetal * sssCol * termBand * (0.13 + uWrap * 0.75) * rawAo;
+
+            // 克制的底部暖地面反弹光（同样受真实 AO 约束，绝不洗亮脚底缝隙）
             vec3 wNrm = normalize(vWorldNrm);
-            float downMask = pow(clamp(-wNrm.y * 0.65 + 0.35, 0.0, 1.0), 1.35);
-            styledDiff += baseAlb * (1.0 - metalnessFactor) * uGroundBounce * downMask * uBounceAmt;
+            float downMask = pow(clamp(-wNrm.y * 0.70 + 0.25, 0.0, 1.0), 1.65);
+            vec3 bouncePart = baseAlb * nonMetal * uGroundBounce * downMask * uBounceAmt * 0.62 * aoInd;
 
+            vec3 styledDiff = dirPart + indPart + sssTerm + bouncePart;
             float dLum = dot(styledDiff, vec3(0.2126, 0.7152, 0.0722));
             styledDiff = mix(vec3(dLum), styledDiff, uHeroSat);
 
-            vec3 specOut = (reflectedLight.directSpecular + reflectedLight.indirectSpecular) * uSpecBoost;
-            vec3 outCol = styledDiff + specOut + totalEmissiveRadiance;
+            // 4. 物理高光分层 + 细腻搪胶表层清漆光泽（绒羽哑光柔润、橘嘴/风镜/金扣清脆亮泽！）
+            vec3 specOut = (reflectedLight.directSpecular * aoDir + reflectedLight.indirectSpecular * aoSpec) * uSpecBoost;
+            float coatGloss = smoothstep(0.60, 0.20, roughnessFactor) * (1.0 - metalnessFactor * 0.55);
+            float coatFres = pow(1.0 - nDotV, 3.8) * coatGloss * aoSpec;
+            vec3 outCol = styledDiff + specOut + vec3(0.98, 0.99, 1.05) * coatFres * 0.28 + totalEmissiveRadiance;
 
-            float topSide = smoothstep(-0.32, 0.65, nView.y) * 0.75 + 0.25;
-            float rimPow = mix(2.7, 2.15, uBandSoft);
-            float rimRaw = pow(1.0 - nDotV, rimPow) * topSide;
-            float rimVal = mix(rimRaw, smoothstep(0.24, 0.44, rimRaw) * 0.85, uBandSoft * 0.72);
-            outCol += uRimCol * rimVal * uRimAmt * ${isUi ? '0.82' : '1.0'} * (0.45 + 0.55 * baseAlb) * (0.55 + 0.45 * (1.0 - shMask * 0.45));
+            // 5. 仅顶侧背光边缘干净勾出阳光轮廓丝光（受 AO 与受光面调制，绝不整体泛白）
+            float topSide = smoothstep(-0.10, 0.74, nView.y);
+            float rimPow = mix(3.1, 2.35, uBandSoft);
+            float rimRaw = pow(1.0 - nDotV, rimPow) * topSide * aoDir;
+            float rimVal = mix(rimRaw, smoothstep(0.22, 0.44, rimRaw) * 0.85, uBandSoft * 0.65);
+            outCol += uRimCol * rimVal * uRimAmt * ${isUi ? '0.68' : '0.88'} * (0.45 + 0.55 * baseAlb);
 
             if (uCharInk > 0.01) {
               float sil = smoothstep(0.56, 0.80, 1.0 - nDotV);
@@ -1298,7 +1393,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
           #include <opaque_fragment>`,
         );
   };
-  mat.customProgramCacheKey = () => `worm_actor_smooth_pbr_v1_${isUi ? 'ui' : 'w'}`;
+  mat.customProgramCacheKey = () => `worm_actor_smooth_pbr_v2_${isUi ? 'ui' : 'w'}`;
   return mat;
 }
 

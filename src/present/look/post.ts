@@ -105,6 +105,34 @@ void main(){
   float ink3 = smoothstep(0.065, 0.130, edge3);
   float ink = max(ink1, max(ink2, ink3));
   ink *= uInk * (1.0 - smoothstep(26.0, 52.0, nearD));
+
+  // 轻量屏幕空间深度接触 AO（0 额外 Pass、0 额外 Draw Call！用双边深度距离截断避免远景黑光晕，只压暗真实接触缝隙与洞穴凹角！）
+  float ssao = 0.0;
+  if (d0 < 48.0) {
+    float rPx = clamp(5.8 * dprScale * (7.5 / max(d0, 2.2)), 2.2, 8.5);
+    float ang = hash(vUv * uRes) * 6.2831853;
+    float cs = cos(ang), sn = sin(ang);
+    mat2 rot = mat2(cs, -sn, sn, cs);
+    vec2 taps[8];
+    taps[0] = vec2( 0.85,  0.15); taps[1] = vec2(-0.82, -0.22);
+    taps[2] = vec2( 0.18,  0.88); taps[3] = vec2(-0.24, -0.84);
+    taps[4] = vec2( 0.52, -0.48); taps[5] = vec2(-0.56,  0.46);
+    taps[6] = vec2( 0.36,  0.34); taps[7] = vec2(-0.34, -0.38);
+    float maxRange = clamp(d0 * 0.075, 0.16, 0.95);
+    float minBias = clamp(d0 * 0.0045, 0.012, 0.065);
+    for (int i = 0; i < 8; i++) {
+      vec2 suv = vUv + (rot * taps[i]) * px * rPx;
+      float ds = lin(texture2D(tDepth, suv).r);
+      float diff = d0 - ds;
+      if (diff > minBias && diff < maxRange) {
+        float w = (1.0 - diff / maxRange);
+        ssao += w * w;
+      }
+    }
+    ssao = clamp(ssao * 0.19, 0.0, 0.72) * (1.0 - smoothstep(26.0, 46.0, d0));
+  }
+  // 彩色接触暗角（冷蓝灰阴影调，绝不脏黑！）
+  col *= mix(vec3(1.0), vec3(0.46, 0.53, 0.68), ssao * 0.62);
 #endif
   // grade
   col *= uExposure;
@@ -142,11 +170,11 @@ const BLIT_FS = `precision highp float; uniform sampler2D tLo; uniform vec2 uLoR
 void main(){ vec2 p = floor((gl_FragCoord.xy - uOff) / uK); gl_FragColor = texture2D(tLo, (clamp(p, vec2(0.0), uLoRes - 1.0) + 0.5) / uLoRes); }`;
 
 export const GRADE = {
-  ink: 0.0, exposure: 1.03, sat: 1.03, vig: 0.06, desat: 0, curve: 0.05,
-  lift: new THREE.Color(0, 0, 0), gain: new THREE.Color(1.01, 1.005, 0.99), inkCol: new THREE.Color(0.05, 0.03, 0.08),
-  shTint: new THREE.Color(0.96, 0.985, 1.03), hiTint: new THREE.Color(1.02, 1.0, 0.955),
+  ink: 0.0, exposure: 1.05, sat: 1.08, vig: 0.14, desat: 0, curve: 0.16,
+  lift: new THREE.Color(0, 0, 0), gain: new THREE.Color(1.02, 1.005, 0.985), inkCol: new THREE.Color(0.05, 0.03, 0.08),
+  shTint: new THREE.Color(0.91, 0.95, 1.04), hiTint: new THREE.Color(1.035, 1.0, 0.935),
   flash: 0, flashCol: new THREE.Color(1, 1, 1), split: 0,
-  bloomStrength: 0.18, bloomRadius: 0.42, bloomThreshold: 1.30,
+  bloomStrength: 0.24, bloomRadius: 0.48, bloomThreshold: 1.08,
 };
 
 const uniforms = () => ({

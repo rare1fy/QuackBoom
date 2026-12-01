@@ -37,6 +37,7 @@ from duckov_common import (
     build_loft_z,
     build_rounded_buckle,
     build_tube_along_points,
+    build_ao_bvh,
     extract_part_geometry,
 )
 
@@ -1094,17 +1095,33 @@ def build_seamless_goose_base(mat_body, mat_orange, mat_orange_lo, mat_tongue, m
 # ---------------------------------------------------------------------------
 
 def pack_character(part_map, pivots, scale=1.0):
-    """Extract bone parts into DKV1 dict; merge eyeDots into head (0 extra draw call!)."""
+    """Extract bone parts into DKV2 dict with full cross-part 48-ray BVH AO baking + ground occlusion!"""
     out = {}
     merged_map = dict(part_map)
     if merged_map.get("eyeDots") and merged_map.get("head"):
         merged_map["head"] = list(merged_map["head"]) + list(merged_map["eyeDots"])
         del merged_map["eyeDots"]
+    # Build unified BVH across ALL visible character parts (body + helmet + bill + wings + jaw + accessories)
+    # so helmet brim casts real soft AO onto forehead, bill casts AO onto cheeks, wings onto belly, feet onto ground!
+    all_occ_objs = []
+    for pname, objs in merged_map.items():
+        if pname in ("browL", "browR"):
+            continue
+        if objs:
+            all_occ_objs.extend(objs)
+    ao_bvh = build_ao_bvh(all_occ_objs)
     for pname, objs in merged_map.items():
         if not objs:
             continue
         piv = pivots.get(pname, (0.0, 0.0, 0.0))
-        data = extract_part_geometry(objs, pivot_bl=piv, scale=scale)
+        data = extract_part_geometry(
+            objs,
+            pivot_bl=piv,
+            scale=scale,
+            ao_bvh=None if pname in ("browL", "browR") else ao_bvh,
+            ao_ground_z=0.0 if pname in ("belly", "wings") else None,
+            ao_dist=0.22,
+        )
         if data is not None:
             out[pname] = data
     return out

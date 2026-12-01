@@ -37,8 +37,9 @@ export function parseDkv1Bytes(bytes: Uint8Array): void {
   if (decoded || bytes.byteLength < 6) return;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
-  if (magic !== 'DKV1') {
-    throw new Error(`[duckovModels] Invalid DKV1 magic: ${magic}`);
+  const hasAo = magic === 'DKV2';
+  if (magic !== 'DKV1' && magic !== 'DKV2') {
+    throw new Error(`[duckovModels] Invalid DKV magic: ${magic}`);
   }
   const textDec = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null;
   const readStr = (off: number, len: number): string => {
@@ -126,6 +127,15 @@ export function parseDkv1Bytes(bytes: Uint8Array): void {
         ptr += 2;
       }
 
+      const aoArr = new Float32Array(vertCount);
+      if (hasAo) {
+        for (let i = 0; i < vertCount; i++) {
+          aoArr[i] = bytes[ptr++] / 255;
+        }
+      } else {
+        aoArr.fill(1.0);
+      }
+
       const idxArr = new Uint16Array(triCount * 3);
       for (let i = 0; i < triCount * 3; i++) {
         idxArr[i] = view.getUint16(ptr, true);
@@ -137,7 +147,9 @@ export function parseDkv1Bytes(bytes: Uint8Array): void {
       geo.setAttribute('normal', new THREE.BufferAttribute(nrmArr, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
       geo.setAttribute('aPbr', new THREE.BufferAttribute(pbrArr, 2));
+      geo.setAttribute('aAo', new THREE.BufferAttribute(aoArr, 1));
       geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
+      geo.userData.shared = true;
       geo.computeBoundingBox();
       geo.computeBoundingSphere();
 

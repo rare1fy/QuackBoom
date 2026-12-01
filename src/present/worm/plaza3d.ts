@@ -21,124 +21,153 @@ import {
 import { makeCanvas } from '../../platform/index';
 import { scene, V3 } from '../engine/world';
 import { fxFlare, fxRing, fxSparks } from '../fx/fx';
-import { getContactShadowTex, getRenderLookPreset, type RenderLookPreset } from '../look/pbr';
+import { getContactShadowTex, getRenderLookPreset, getSharedPbrMat, type RenderLookPreset } from '../look/pbr';
 import { Spring } from '../ui3d/vox';
-import { getBrawlBackdropTexture } from './brawlUiKit';
+import { getDuckovModel } from './duckovModels';
 import {
-  WALNUT,
   buildBlocks,
-  buildLampBlocks,
   disposeUi,
   matLamp,
   type BoxSpec,
-  type OctSpec,
 } from './uiKit';
 import { buildWormRig, type WormRig } from './wormBody';
+
+/** 从 Blender 5.2 DKV2 资源包实例化软陶微缩舞台道具（自带 48 射线 BVH 烘焙 AO + 软陶 PBR 着色，0 额外贴图） */
+function buildDioramaProp(
+  propId: string,
+  opts?: { castShadow?: boolean; receiveShadow?: boolean; glowCol?: number; glowBright?: number },
+): THREE.Group | null {
+  const parts = getDuckovModel(propId);
+  if (!parts) return null;
+  const g = new THREE.Group();
+  g.name = propId;
+  const solidMat = getSharedPbrMat({ smoothHero: true, envMapIntensity: 0.72, rimStrength: 0.14 });
+  if (parts.solid) {
+    const m = new THREE.Mesh(parts.solid.geo, solidMat);
+    m.userData.sharedGeo = true;
+    m.castShadow = !!opts?.castShadow;
+    m.receiveShadow = opts?.receiveShadow !== false;
+    g.add(m);
+  }
+  if (parts.glow) {
+    const gMat = matLamp(opts?.glowCol ?? 0x56f0ff, opts?.glowBright ?? 1.55);
+    const gm = new THREE.Mesh(parts.glow.geo, gMat);
+    gm.userData.sharedGeo = true;
+    gm.castShadow = false;
+    gm.receiveShadow = false;
+    g.add(gm);
+  }
+  return g;
+}
 
 export const PLAZA_Y = 62.0;
 
 export type PlazaFocusMode = 'home' | 'brawlers' | 'events' | 'quests' | 'chest';
 
-const GRASS_HI = 0x76c954;
-const GRASS_MID = 0x56ad3c;
-const GRASS_DEEP = 0x3b842b;
-const STONE_TOP = 0xe8decb;
-const STONE_MID = 0xc9b9a3;
-const STONE_DEEP = 0x9c8b76;
 const GOLD_BRIGHT = 0xffe44d;
 const GOLD_MID = 0xf5a311;
 const GOLD_DEEP = 0xb86404;
 const CYAN_GLOW = 0x24f5ff;
 
-function makeSkyTexture(): THREE.CanvasTexture {
-  const c = makeCanvas(64, 256);
-  const g = c.getContext('2d') as CanvasRenderingContext2D;
-  const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#095cd6');
-  grad.addColorStop(0.42, '#1f91f5');
-  grad.addColorStop(0.78, '#66d4ff');
-  grad.addColorStop(1.0, '#c8f6ff');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 256);
-  const tex = new THREE.CanvasTexture(c as HTMLCanvasElement);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function makeSeaTexture(): THREE.CanvasTexture {
-  const c = makeCanvas(256, 256);
-  const g = c.getContext('2d') as CanvasRenderingContext2D;
-  const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#087cc7');
-  grad.addColorStop(0.52, '#11bae0');
-  grad.addColorStop(0.86, '#3ee4ee');
-  grad.addColorStop(0.95, '#9ef8ff');
-  grad.addColorStop(1.0, '#ffffff');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 256, 256);
-
-  g.fillStyle = 'rgba(255, 255, 255, 0.34)';
-  for (let i = 0; i < 34; i++) {
-    const rx = ((i * 67) % 224) + 6;
-    const ry = ((i * 43) % 218) + 14;
-    const rw = 16 + (i % 5) * 10;
-    g.fillRect(rx, ry, rw, 3);
-  }
-  // 浪花白边
-  g.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  g.fillRect(0, 243, 256, 13);
-
-  const tex = new THREE.CanvasTexture(c as HTMLCanvasElement);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.repeat.set(4, 1);
-  return tex;
-}
-
 function makeLawnTexture(): THREE.CanvasTexture {
   const c = makeCanvas(512, 512);
   const g = c.getContext('2d') as CanvasRenderingContext2D;
-  const rg = g.createRadialGradient(256, 276, 28, 256, 276, 310);
-  rg.addColorStop(0.0, '#8dd466');
-  rg.addColorStop(0.52, '#66b848');
-  rg.addColorStop(1.0, '#469135');
+  const rg = g.createRadialGradient(240, 290, 24, 256, 260, 320);
+  rg.addColorStop(0.0, '#8bc864');
+  rg.addColorStop(0.42, '#68ac46');
+  rg.addColorStop(0.78, '#4c8e36');
+  rg.addColorStop(1.0, '#366f28');
   g.fillStyle = rg;
   g.fillRect(0, 0, 512, 512);
 
-  // 荒野阳光修剪草坪条纹 + 暖阳斑驳光晕
-  g.fillStyle = 'rgba(255, 252, 214, 0.11)';
-  for (let i = 0; i < 8; i++) {
-    g.fillRect(0, i * 64, 512, 28);
+  // 柔和自然阳光斑驳与沙岸边缘过渡（告别生硬荧光条纹）
+  let s = 0x9e3779b9;
+  const rnd = () => {
+    s = (Math.imul(s ^ (s >>> 15), 0x85ebca6b) + 0xc2b2ae35) >>> 0;
+    return s / 4294967296;
+  };
+  for (let k = 0; k < 42; k++) {
+    const rx = rnd() * 512;
+    const ry = rnd() * 512;
+    const rad = 18 + rnd() * 46;
+    const warm = k % 2 === 0;
+    const spot = g.createRadialGradient(rx, ry, 2, rx, ry, rad);
+    spot.addColorStop(0, warm ? 'rgba(255, 246, 186, 0.10)' : 'rgba(28, 76, 24, 0.11)');
+    spot.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = spot;
+    g.beginPath();
+    g.arc(rx, ry, rad, 0, Math.PI * 2);
+    g.fill();
   }
-  g.fillStyle = 'rgba(42, 112, 30, 0.11)';
-  for (let k = 0; k < 28; k++) {
-    const gx = (k * 97) % 490;
-    const gy = (k * 131) % 490;
-    g.fillRect(gx, gy, 8, 16);
-  }
+  // 靠近北岸（v=0..68）的自然金沙滩过渡带
+  const sandGrad = g.createLinearGradient(0, 0, 0, 74);
+  sandGrad.addColorStop(0.0, '#e8cfa0');
+  sandGrad.addColorStop(0.55, '#d6ba88');
+  sandGrad.addColorStop(1.0, 'rgba(104, 172, 70, 0)');
+  g.fillStyle = sandGrad;
+  g.fillRect(0, 0, 512, 74);
+
   const tex = new THREE.CanvasTexture(c as HTMLCanvasElement);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
 function makeHangarFloorTexture(): THREE.CanvasTexture {
-  const c = makeCanvas(256, 256);
+  const c = makeCanvas(512, 512);
   const g = c.getContext('2d') as CanvasRenderingContext2D;
-  const rg = g.createRadialGradient(96, 136, 16, 128, 136, 180);
-  rg.addColorStop(0, '#1d448f');
-  rg.addColorStop(0.6, '#102659');
-  rg.addColorStop(1, '#081330');
+  // 深邃奢华展棚反射地面：主角正下方柔亮冷蓝光池 + 四周沉静深蓝暗角
+  const rg = g.createRadialGradient(256, 290, 14, 256, 280, 260);
+  rg.addColorStop(0.0, '#2a62b8');
+  rg.addColorStop(0.32, '#14336e');
+  rg.addColorStop(0.68, '#0b1b42');
+  rg.addColorStop(1.0, '#050c20');
   g.fillStyle = rg;
-  g.fillRect(0, 0, 256, 256);
-  g.strokeStyle = 'rgba(84, 178, 255, 0.18)';
+  g.fillRect(0, 0, 512, 512);
+
+  // 精致同心摄影棚光环纹 + 极细工程刻度线
+  g.strokeStyle = 'rgba(110, 210, 255, 0.14)';
   g.lineWidth = 2;
-  for (let i = 0; i <= 256; i += 32) {
+  for (const r of [68, 118, 174, 232]) {
     g.beginPath();
-    g.moveTo(i, 0);
-    g.lineTo(i, 256);
-    g.moveTo(0, i);
-    g.lineTo(256, i);
+    g.arc(256, 290, r, 0, Math.PI * 2);
     g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c as HTMLCanvasElement);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeStudioHangarBackdropTexture(): THREE.CanvasTexture {
+  const c = makeCanvas(512, 384);
+  const g = c.getContext('2d') as CanvasRenderingContext2D;
+  // 锐利奢华英雄摄影棚背景（无低清糊图杂斑！主角偏左位置柔亮星蓝主聚光 + 深靛蓝四周边框）
+  const bg = g.createLinearGradient(0, 0, 0, 384);
+  bg.addColorStop(0.0, '#071433');
+  bg.addColorStop(0.48, '#0c2459');
+  bg.addColorStop(1.0, '#050e26');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 512, 384);
+
+  const rg = g.createRadialGradient(178, 178, 14, 178, 188, 250);
+  rg.addColorStop(0.0, 'rgba(72, 194, 255, 0.42)');
+  rg.addColorStop(0.42, 'rgba(34, 114, 232, 0.22)');
+  rg.addColorStop(1.0, 'rgba(5, 14, 38, 0.0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 512, 384);
+
+  // 精致柔和的棚拍竖向漫反射灯带
+  for (const [lx, lw, la] of [
+    [64, 32, 0.06],
+    [152, 54, 0.08],
+    [248, 28, 0.05],
+    [356, 36, 0.04],
+  ]) {
+    const lg = g.createLinearGradient(lx, 0, lx, 384);
+    lg.addColorStop(0.0, `rgba(140, 224, 255, ${la * 1.4})`);
+    lg.addColorStop(0.65, `rgba(92, 184, 255, ${la * 0.6})`);
+    lg.addColorStop(1.0, 'rgba(92, 184, 255, 0)');
+    g.fillStyle = lg;
+    g.fillRect(lx, 0, lw, 384);
   }
   const tex = new THREE.CanvasTexture(c as HTMLCanvasElement);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -228,10 +257,10 @@ export class PlazaStage {
   private hemiLight: THREE.HemisphereLight;
   private sunLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
-  private skyMat!: THREE.MeshBasicMaterial;
-  private seaMat!: THREE.MeshBasicMaterial;
+  private skyShaderMat!: THREE.ShaderMaterial;
+  private seaShaderMat!: THREE.ShaderMaterial;
   private lawnMat!: THREE.MeshStandardMaterial;
-  private foliageMat!: THREE.MeshLambertMaterial;
+  private foliageMat!: THREE.MeshStandardMaterial;
   private outdoorGroup = new THREE.Group();
   private hangarPropsGroup = new THREE.Group();
   private pedestalGroup = new THREE.Group();
@@ -239,7 +268,7 @@ export class PlazaStage {
   private steelPedestalMesh!: THREE.Object3D;
   private turntableRing = new THREE.Group();
 
-  private seaTex!: THREE.CanvasTexture;
+  private palmGroupRef: THREE.Object3D | null = null;
   private palmFronds: THREE.Object3D[] = [];
   private bannerCloth!: THREE.Group;
   private boatGroup = new THREE.Group();
@@ -256,6 +285,7 @@ export class PlazaStage {
 
   private backdropPlane: THREE.Mesh;
   private backdropMat: THREE.MeshBasicMaterial;
+  private studioHangarTex: THREE.CanvasTexture;
   private proceduralSunburstTex: THREE.CanvasTexture;
   private hangarFloor: THREE.Mesh;
 
@@ -317,26 +347,26 @@ export class PlazaStage {
     this.root.visible = false;
     scene.add(this.root);
 
-    // 1. 专属广场阳光投影灯光组（支持五套画风实时热切换，彻底隔离战斗场景光色污染）
+    // 1. 电影级 4:1 黄金时分侧顶光 + 2048 柔影 + 冷天光轮廓逆光（告别正面闪光灯洗白！）
     const lp = getRenderLookPreset().plaza;
     this.hemiLight = new THREE.HemisphereLight(lp.hemiSky, lp.hemiGround, lp.hemiInt);
     this.sunLight = new THREE.DirectionalLight(lp.sunCol, lp.sunInt);
-    this.sunLight.position.set(-3.2, 5.8, 4.4);
-    this.sunLight.target.position.set(0, 0.25, 0.35);
+    this.sunLight.position.set(-5.6, 6.2, 2.4);
+    this.sunLight.target.position.set(0, 0.30, 0.35);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.camera.near = 0.5;
-    this.sunLight.shadow.camera.far = 16;
-    this.sunLight.shadow.camera.left = -3.8;
-    this.sunLight.shadow.camera.right = 3.8;
-    this.sunLight.shadow.camera.top = 3.8;
-    this.sunLight.shadow.camera.bottom = -2.6;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.018;
-    this.sunLight.shadow.radius = 3.0;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 1.0;
+    this.sunLight.shadow.camera.far = 18;
+    this.sunLight.shadow.camera.left = -3.4;
+    this.sunLight.shadow.camera.right = 3.4;
+    this.sunLight.shadow.camera.top = 3.2;
+    this.sunLight.shadow.camera.bottom = -2.2;
+    this.sunLight.shadow.bias = -0.00025;
+    this.sunLight.shadow.normalBias = 0.006;
+    this.sunLight.shadow.radius = 3.5;
 
     this.rimLight = new THREE.DirectionalLight(lp.rimCol, lp.rimInt);
-    this.rimLight.position.set(3.4, 2.8, -2.6);
+    this.rimLight.position.set(4.2, 3.4, -3.4);
     this.rimLight.target.position.set(0, 0.5, 0.4);
     this.lightGroup.add(this.hemiLight, this.sunLight, this.sunLight.target, this.rimLight, this.rimLight.target);
     this.root.add(this.lightGroup);
@@ -369,6 +399,7 @@ export class PlazaStage {
     this.captainShadow = new THREE.Mesh(shadowGeo, shadowMat);
     this.captainShadow.position.set(0, 0.248, 0.52);
 
+    this.studioHangarTex = makeStudioHangarBackdropTexture();
     this.proceduralSunburstTex = makeSunburstBackdropTexture();
     this.backdropMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -389,7 +420,7 @@ export class PlazaStage {
     this.hangarFloor = new THREE.Mesh(floorGeo, floorMat);
     this.hangarFloor.position.set(0, 0.01, -0.2);
     this.hangarFloor.visible = false;
-    this.disposables.push(this.proceduralSunburstTex, bgGeo, this.backdropMat, hangarFloorTex, floorGeo, floorMat);
+    this.disposables.push(this.studioHangarTex, this.proceduralSunburstTex, bgGeo, this.backdropMat, hangarFloorTex, floorGeo, floorMat);
     this.root.add(this.backdropPlane, this.hangarFloor);
 
     this.root.add(this.outdoorGroup);
@@ -423,55 +454,153 @@ export class PlazaStage {
     this.rimLight.intensity = p.rimInt;
     if (this.lawnMat) this.lawnMat.color.setHex(p.lawnTint);
     if (this.foliageMat) this.foliageMat.color.setHex(p.foliageTint);
-    if (this.skyMat) this.skyMat.color.setHex(p.skyTint);
-    if (this.seaMat) this.seaMat.color.setHex(p.seaTint);
+    if (this.skyShaderMat) {
+      (this.skyShaderMat.uniforms.uTint.value as THREE.Color).setHex(p.skyTint);
+    }
+    if (this.seaShaderMat) {
+      (this.seaShaderMat.uniforms.uTint.value as THREE.Color).setHex(p.seaTint);
+    }
   }
 
   private buildSkyAndOcean(): void {
-    const skyTex = makeSkyTexture();
-    this.skyMat = new THREE.MeshBasicMaterial({
-      map: skyTex,
+    // 1. 大气渐层天穹 + 黄金太阳米氏散射日晕（告别 2D 纯色渐变纸片！）
+    this.skyShaderMat = new THREE.ShaderMaterial({
       depthWrite: false,
-      toneMapped: false,
+      uniforms: {
+        uZenith: { value: new THREE.Color(0x165ec2) },
+        uMid: { value: new THREE.Color(0x4fb8f2) },
+        uHorizon: { value: new THREE.Color(0xfff0d4) },
+        uSunCol: { value: new THREE.Color(0xfff4cc) },
+        uTint: { value: new THREE.Color(0xffffff) },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uZenith, uMid, uHorizon, uSunCol, uTint;
+        varying vec2 vUv;
+        void main() {
+          float y = clamp(vUv.y, 0.0, 1.0);
+          vec3 col = y < 0.38
+            ? mix(uHorizon, uMid, smoothstep(0.0, 0.38, y))
+            : mix(uMid, uZenith, pow(smoothstep(0.35, 1.0, y), 0.85));
+          // 左上方与主太阳光方向一致的暖金太阳晕与柔和霞光
+          vec2 sunP = vec2(0.28, 0.56);
+          vec2 d = (vUv - sunP) * vec2(2.4, 1.0);
+          float dist = length(d);
+          float halo = exp(-dist * 2.8) * 0.36 + exp(-dist * 9.5) * 0.42;
+          float disc = smoothstep(0.085, 0.042, dist) * 0.85;
+          col += uSunCol * (halo + disc);
+          gl_FragColor = vec4(col * uTint, 1.0);
+        }
+      `,
     });
-    const skyMesh = new THREE.Mesh(new THREE.PlaneGeometry(42, 15), this.skyMat);
-    skyMesh.position.set(0, 4.2, -16.8);
-    this.disposables.push(skyTex, this.skyMat, skyMesh.geometry);
+    const skyMesh = new THREE.Mesh(new THREE.PlaneGeometry(46, 17), this.skyShaderMat);
+    skyMesh.position.set(0, 4.6, -16.8);
+    this.disposables.push(this.skyShaderMat, skyMesh.geometry);
     this.outdoorGroup.add(skyMesh);
 
-    this.seaTex = makeSeaTexture();
-    this.seaMat = new THREE.MeshBasicMaterial({
-      map: this.seaTex,
-      toneMapped: false,
+    // 2. 实时 3D 热带珊瑚礁海面 Shader（浅滩翡翠渐变 + 流动波浪法线 + 跃动碎金阳光反光 + 温柔岸边白浪花！）
+    this.seaShaderMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uShallow: { value: new THREE.Color(0x28d6c8) },
+        uMidSea: { value: new THREE.Color(0x1094cc) },
+        uDeepSea: { value: new THREE.Color(0x0b579c) },
+        uHorizon: { value: new THREE.Color(0xfff0d4) },
+        uSpecCol: { value: new THREE.Color(0xfff5cf) },
+        uTint: { value: new THREE.Color(0xffffff) },
+      },
+      vertexShader: `
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          float w = sin(p.x * 1.45 + uTime * 1.65) * 0.032 + cos(p.z * 2.1 - uTime * 1.35) * 0.024;
+          p.y += w;
+          vec4 wp = modelMatrix * vec4(p, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uShallow, uMidSea, uDeepSea, uHorizon, uSpecCol, uTint;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          // vUv.y = 0 近岛海岸 -> 1 远海天际线
+          float shore = 1.0 - clamp(vUv.y, 0.0, 1.0);
+          float depthT = smoothstep(0.0, 0.88, vUv.y);
+          vec3 waterCol = mix(uShallow, uMidSea, smoothstep(0.0, 0.24, depthT));
+          waterCol = mix(waterCol, uDeepSea, smoothstep(0.22, 0.85, depthT));
+
+          // 多重相干波纹法线扰动（驱动真实波光粼粼与水纹明暗）
+          vec2 wp = vWorldPos.xz;
+          float nx = cos(wp.x * 2.4 + uTime * 1.9 + sin(wp.y * 1.6)) * 0.10
+                   + sin(wp.x * 5.2 - wp.y * 3.8 + uTime * 2.7) * 0.055;
+          float nz = sin(wp.y * 3.1 - uTime * 2.1) * 0.10
+                   + cos(wp.x * 4.4 + wp.y * 4.9 - uTime * 2.3) * 0.055;
+          vec3 n = normalize(vec3(nx, 1.0, nz));
+
+          vec3 vDir = normalize(cameraPosition - vWorldPos);
+          vec3 sunDir = normalize(vec3(-0.58, 0.42, -0.70));
+          float fresnel = pow(1.0 - max(0.0, dot(n, vDir)), 3.5);
+          waterCol = mix(waterCol, uHorizon * 0.96, clamp(fresnel * 0.48 + smoothstep(0.72, 1.0, vUv.y) * 0.52, 0.0, 0.88));
+
+          // 跃动碎金阳光反射高光带
+          vec3 hVec = normalize(sunDir + vDir);
+          float ndh = max(0.0, dot(n, hVec));
+          float glint = pow(ndh, 110.0) * 1.85 + pow(ndh, 24.0) * 0.24;
+          waterCol += uSpecCol * glint * (1.0 - smoothstep(0.82, 1.0, vUv.y));
+
+          // 温柔拍岸双层蕾丝白浪花
+          float waveShift = sin(wp.x * 1.6 + uTime * 1.8) * 0.014;
+          float foamEdge = smoothstep(0.92, 0.985, shore + waveShift);
+          float foamBand2 = smoothstep(0.84, 0.875, shore + waveShift * 1.3) * (1.0 - smoothstep(0.88, 0.91, shore + waveShift * 1.3)) * 0.55;
+          waterCol = mix(waterCol, vec3(0.98, 0.995, 1.0), clamp(foamEdge * 0.88 + foamBand2, 0.0, 0.92));
+
+          gl_FragColor = vec4(waterCol * uTint, 1.0);
+        }
+      `,
     });
-    const seaMesh = new THREE.Mesh(new THREE.PlaneGeometry(38, 15.4).rotateX(-Math.PI / 2), this.seaMat);
-    seaMesh.position.set(0, 0.04, -8.8);
-    this.disposables.push(this.seaTex, this.seaMat, seaMesh.geometry);
+    const seaGeo = new THREE.PlaneGeometry(42, 16.5, 48, 24).rotateX(-Math.PI / 2);
+    const seaMesh = new THREE.Mesh(seaGeo, this.seaShaderMat);
+    seaMesh.position.set(0, 0.03, -9.2);
+    this.disposables.push(this.seaShaderMat, seaGeo);
     this.outdoorGroup.add(seaMesh);
 
+    // 3. 暖阳质感海岛草坪平台（高粗糙度自然泥草 + 真实接影）
     const lawnTex = makeLawnTexture();
     this.lawnMat = new THREE.MeshStandardMaterial({
       map: lawnTex,
-      roughness: 0.74,
-      metalness: 0.02,
+      roughness: 0.88,
+      metalness: 0.0,
     });
-    const lawnMesh = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.28, 5.0), this.lawnMat);
-    lawnMesh.position.set(0, -0.11, 0.45);
+    const lawnMesh = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.30, 5.0), this.lawnMat);
+    lawnMesh.position.set(0, -0.13, 0.45);
     lawnMesh.receiveShadow = true;
     this.disposables.push(lawnTex, this.lawnMat, lawnMesh.geometry);
     this.outdoorGroup.add(lawnMesh);
   }
 
   private buildPuffyClouds(): void {
+    // 升级为受真实阳光与天空色照亮的软陶体积浮云（告别无光照白蛋！）
     const puffGeo = new THREE.IcosahedronGeometry(1, 2);
-    const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-    const shadeMat = new THREE.MeshBasicMaterial({ color: 0xd8eeff, toneMapped: false });
-    this.disposables.push(puffGeo, whiteMat, shadeMat);
+    const cloudTopMat = new THREE.MeshStandardMaterial({ color: 0xfffaf2, roughness: 0.85, metalness: 0.0 });
+    const cloudBotMat = new THREE.MeshStandardMaterial({ color: 0xc2ddf5, roughness: 0.90, metalness: 0.0 });
+    this.disposables.push(puffGeo, cloudTopMat, cloudBotMat);
 
     const specs: Array<{ x: number; y: number; z: number; sc: number; spd: number }> = [
-      { x: -3.6, y: 1.98, z: -12.6, sc: 0.48, spd: 0.07 },
-      { x: 0.35, y: 1.92, z: -12.4, sc: 0.50, spd: 0.055 },
-      { x: 3.85, y: 2.02, z: -12.0, sc: 0.54, spd: 0.065 },
+      { x: -3.8, y: 2.08, z: -12.8, sc: 0.52, spd: 0.065 },
+      { x: 0.45, y: 2.02, z: -12.4, sc: 0.56, spd: 0.050 },
+      { x: 4.05, y: 2.12, z: -12.0, sc: 0.58, spd: 0.060 },
     ];
     for (const sp of specs) {
       const g = new THREE.Group();
@@ -483,9 +612,9 @@ export class PlazaStage {
         [0.68, 0.04, 0.02, 0.82, 0.56, false],
       ];
       for (const [px, py, pz, sx, sy, isShade] of puffs) {
-        const m = new THREE.Mesh(puffGeo, isShade ? shadeMat : whiteMat);
+        const m = new THREE.Mesh(puffGeo, isShade ? cloudBotMat : cloudTopMat);
         m.position.set(px * sp.sc, py * sp.sc, pz * sp.sc);
-        m.scale.set(sx * sp.sc, sy * sp.sc, 0.45 * sp.sc);
+        m.scale.set(sx * sp.sc, sy * sp.sc, 0.48 * sp.sc);
         g.add(m);
       }
       this.outdoorGroup.add(g);
@@ -494,57 +623,49 @@ export class PlazaStage {
   }
 
   private buildIslandDeck(): void {
-    const boxes: BoxSpec[] = [
-      // 1. 左后与右后双层灰白倒角石阶助威台
-      [-0.90, 0.08, 1.08, 0.20, -0.72, 0.94, STONE_DEEP],
-      [-0.90, 0.22, 0.88, 0.14, -0.74, 0.78, STONE_MID],
-      [-0.90, 0.31, 0.80, 0.05, -0.74, 0.72, STONE_TOP],
+    // 1. 两侧队友精雕圆润石灰岩+胡桃木圆台（Blender BVH AO 软陶道具！）
+    for (const sx of [-0.90, 0.88]) {
+      const pad = buildDioramaProp('prop:plaza_stone_pad', { castShadow: true, receiveShadow: true });
+      if (pad) {
+        pad.position.set(sx, 0.0, -0.74);
+        pad.rotation.y = sx < 0 ? 0.35 : -0.45;
+        this.outdoorGroup.add(pad);
+      }
+    }
 
-      [0.88, 0.08, 1.08, 0.20, -0.72, 0.94, STONE_DEEP],
-      [0.88, 0.22, 0.88, 0.14, -0.74, 0.78, STONE_MID],
-      [0.88, 0.31, 0.80, 0.05, -0.74, 0.72, STONE_TOP],
+    // 2. 前景海岸圆润鹅卵石礁簇（软陶鹅卵石，告别方块石头）
+    const bldL = buildDioramaProp('prop:plaza_boulders', { castShadow: true, receiveShadow: true });
+    if (bldL) {
+      bldL.position.set(-1.55, 0.0, 1.72);
+      bldL.rotation.y = 0.4;
+      bldL.scale.setScalar(0.92);
+      this.outdoorGroup.add(bldL);
+    }
+    const bldR = buildDioramaProp('prop:plaza_boulders', { castShadow: true, receiveShadow: true });
+    if (bldR) {
+      bldR.position.set(1.58, 0.0, 1.54);
+      bldR.rotation.y = -1.2;
+      bldR.scale.setScalar(1.05);
+      this.outdoorGroup.add(bldR);
+    }
 
-      // 2. 左下与右下柔和鹅卵石（移除左下突兀绿方柱，改为后续单 Draw Call 300+ 簇摇曳草叶与雏菊花海！）
-      [-1.42, 0.06, 0.30, 0.12, 1.95, 0.26, STONE_MID],
-      [-1.38, 0.11, 0.20, 0.07, 1.93, 0.18, STONE_TOP],
-      [1.46, 0.07, 0.34, 0.14, 1.68, 0.28, STONE_MID],
-      [1.50, 0.13, 0.22, 0.08, 1.66, 0.20, STONE_TOP],
+    // 3. 远景右后方软陶海岛红白圆灯塔（优雅错开绿头猛男与帆船，独立入画！）
+    const lh = buildDioramaProp('prop:plaza_lighthouse', {
+      castShadow: false,
+      receiveShadow: true,
+      glowCol: 0xffe89c,
+      glowBright: 1.85,
+    });
+    if (lh) {
+      lh.position.set(4.15, -0.04, -11.6);
+      lh.scale.setScalar(1.16);
+      lh.rotation.y = -0.35;
+      this.outdoorGroup.add(lh);
+    }
 
-      // 3. 左侧精致小号木架战旗立柱（推后并缩小 45%，衬托棕榈树不抢英雄坞视觉）
-      [-1.88, 0.56, 0.05, 1.05, -2.25, 0.05, 0x824c26],
-      [-1.58, 0.56, 0.05, 1.05, -2.25, 0.05, 0x824c26],
-      [-1.73, 1.04, 0.42, 0.06, -2.25, 0.06, 0xa86838],
-
-      // 4. 远景右后方礁石草坪灯塔海岛（内收并推远至 x=3.25, z=-11.6，确保整座灯塔完整入画不被右边缘切断！）
-      [3.25, 0.18, 1.56, 0.44, -11.6, 0.96, STONE_MID],
-      [3.02, 0.12, 1.10, 0.32, -11.3, 0.76, STONE_DEEP],
-      [3.25, 0.43, 1.42, 0.10, -11.6, 0.88, GRASS_MID],
-      [2.82, 0.62, 0.06, 0.28, -11.5, 0.06, 0x8a5229],
-      [2.82, 0.78, 0.30, 0.09, -11.5, 0.30, GRASS_HI],
-      [3.68, 0.60, 0.06, 0.26, -11.6, 0.06, 0x8a5229],
-      [3.68, 0.75, 0.28, 0.09, -11.6, 0.28, GRASS_HI],
-      // 五层完整红白海岸灯塔
-      [3.32, 0.60, 0.26, 0.26, -11.6, 0.26, 0xf7faff],
-      [3.32, 0.80, 0.23, 0.18, -11.6, 0.23, 0xe3342b],
-      [3.32, 0.97, 0.20, 0.18, -11.6, 0.20, 0xf7faff],
-      [3.32, 1.12, 0.24, 0.08, -11.6, 0.24, 0x2c3b59],
-      [3.32, 1.22, 0.16, 0.12, -11.6, 0.16, 0xfff59e],
-      [3.32, 1.33, 0.20, 0.09, -11.6, 0.20, 0xe3342b],
-
-      // 5. 右侧露营补给木箱与蓝油桶
-      [2.26, 0.18, 0.30, 0.30, -0.45, 0.30, 0xa36634],
-      [2.26, 0.34, 0.32, 0.05, -0.45, 0.32, 0xc9884e],
-      [2.02, 0.14, 0.20, 0.24, -0.32, 0.20, 0x2b62b5],
-    ];
-
-    const deckMesh = buildBlocks(boxes);
-    deckMesh.castShadow = true;
-    deckMesh.receiveShadow = true;
-    this.outdoorGroup.add(deckMesh);
-
-    // 单 Draw Call 铺设 240 簇三叶扇形微缩嫩草簇与贴地小雏菊（告别高耸圆锥体，保持草坪精致清爽！）
+    // 4. 单 Draw Call 铺设 240 簇微缩嫩草簇与小雏菊（升级 MeshStandardMaterial 接收真实阳光投影！）
     const mkBlade = (tx: number, tz: number, rz: number, ry: number, h: number) => {
-      const g = new THREE.BoxGeometry(0.018, h, 0.01).translate(0, h * 0.5, 0);
+      const g = new THREE.BoxGeometry(0.017, h, 0.009).translate(0, h * 0.5, 0);
       g.rotateZ(rz);
       g.rotateY(ry);
       g.translate(tx, 0, tz);
@@ -568,7 +689,7 @@ export class PlazaStage {
     const bladeGeo = new THREE.BufferGeometry();
     bladeGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
     bladeGeo.setAttribute('normal', new THREE.BufferAttribute(nrmArr, 3));
-    this.foliageMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    this.foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.0 });
     const TOTAL_FOLIAGE = 240;
     this.lawnFoliageMesh = new THREE.InstancedMesh(bladeGeo, this.foliageMat, TOTAL_FOLIAGE);
     this.lawnFoliageMesh.receiveShadow = true;
@@ -583,15 +704,14 @@ export class PlazaStage {
     for (let i = 0; i < 420 && fIdx < TOTAL_FOLIAGE; i++) {
       const fx = (nextRnd() - 0.5) * 6.4;
       const fz = -1.55 + nextRnd() * 2.95;
-      // 避开中央黄金八角转台与后排石阶区域
       if (Math.hypot(fx, fz - 0.52) < 1.18) continue;
       if (Math.abs(fx) > 0.36 && Math.abs(fx) < 1.48 && fz < -0.15 && fz > -1.28) continue;
-      const isDaisy = fIdx % 8 === 0;
-      const sx = isDaisy ? 1.68 : 0.88 + nextRnd() * 0.48;
+      const isDaisy = fIdx % 9 === 0;
+      const sx = isDaisy ? 1.55 : 0.88 + nextRnd() * 0.48;
       const sy = isDaisy ? 0.22 : 0.72 + nextRnd() * 0.45;
       const ry = nextRnd() * Math.PI * 2;
       const fy = isDaisy ? 0.016 : 0.012;
-      this.lawnFoliageBase.push({ x: fx, y: fy, z: fz, sx, sy, sz: sx, ry, sway: isDaisy ? 0.02 : 0.07 });
+      this.lawnFoliageBase.push({ x: fx, y: fy, z: fz, sx, sy, sz: sx, ry, sway: isDaisy ? 0.02 : 0.065 });
       this._folPos.set(fx, fy, fz);
       this._folEuler.set(0, ry, 0);
       this._folQuat.setFromEuler(this._folEuler);
@@ -601,13 +721,13 @@ export class PlazaStage {
       cTmp.setHex(
         isDaisy
           ? fIdx % 18 === 0
-            ? 0xffe44d
-            : 0xffffff
+            ? 0xffdf59
+            : 0xfff8e6
           : fIdx % 3 === 0
-            ? 0x8ef542
+            ? 0x72be4c
             : fIdx % 3 === 1
-              ? 0x62db2c
-              : 0x46b81e,
+              ? 0x529c3a
+              : 0x3b7d2b,
       );
       this.lawnFoliageMesh.setColorAt(fIdx, cTmp);
       fIdx++;
@@ -617,200 +737,119 @@ export class PlazaStage {
     if (this.lawnFoliageMesh.instanceColor) this.lawnFoliageMesh.instanceColor.needsUpdate = true;
     this.outdoorGroup.add(this.lawnFoliageMesh);
 
-    // 可随海风轻轻摆动的小巧红底金鸭战旗
+    // 5. 保留轻量飘动小战旗锚点（挂在后方微缩旗杆）
     this.bannerCloth = new THREE.Group();
     this.bannerCloth.position.set(-1.73, 1.01, -2.25);
-    const clothMesh = buildBlocks([
-      [0, -0.22, 0.28, 0.44, 0, 0.03, 0xe83d30],
-      [-0.07, -0.47, 0.10, 0.08, 0, 0.03, 0xe83d30],
-      [0.07, -0.47, 0.10, 0.08, 0, 0.03, 0xe83d30],
-      [0, -0.21, 0.12, 0.10, 0.02, 0.03, GOLD_BRIGHT],
-      [0.03, -0.15, 0.07, 0.07, 0.02, 0.03, GOLD_BRIGHT],
-    ]);
-    this.bannerCloth.add(clothMesh);
     this.outdoorGroup.add(this.bannerCloth);
 
-    // 海面随波轻晃的白帆船
-    this.boatGroup.position.set(2.42, 0.05, -5.2);
-    const boatMesh = buildBlocks([
-      [0, 0.04, 0.52, 0.13, 0, 0.24, 0xe04f28],
-      [0, 0.11, 0.46, 0.04, 0, 0.20, 0xfff5e0],
-      [0, 0.40, 0.05, 0.68, 0, 0.05, WALNUT],
-      [0.08, 0.42, 0.32, 0.54, 0.02, 0.04, 0xffffff],
-      [-0.12, 0.36, 0.20, 0.40, 0.02, 0.04, 0xf0f7ff],
-    ]);
-    this.boatGroup.add(boatMesh);
+    // 6. 海面随波轻晃的 Blender 软陶鼓帆木帆船（优雅落于雪球队长与绿头猛男之间的碧海留白！）
+    this.boatGroup.position.set(0.62, 0.04, -7.2);
+    const boatProp = buildDioramaProp('prop:plaza_boat', { castShadow: false, receiveShadow: true });
+    if (boatProp) {
+      boatProp.scale.setScalar(0.86);
+      boatProp.rotation.y = -0.32;
+      this.boatGroup.add(boatProp);
+    }
     this.outdoorGroup.add(this.boatGroup);
   }
 
   private buildPropsWithAngles(): void {
-    // 左侧丰茂热带弧形椰子树：适度退后让 8 片翠绿羽叶完整舒展在左上画面内！
-    const palmGroup = new THREE.Group();
-    palmGroup.position.set(-2.38, -0.05, -2.05);
-    const trunkSegs: BoxSpec[] = [];
-    for (let i = 0; i < 8; i++) {
-      trunkSegs.push([
-        Math.pow(i / 7, 1.35) * 0.52,
-        0.14 + i * 0.22,
-        0.26 - i * 0.014,
-        0.24,
-        0,
-        0.26 - i * 0.014,
-        i % 2 === 0 ? 0x8f562c : 0xab6c3e,
-      ]);
+    // 1. 左侧 Blender 精雕弧形热带软陶椰子树（完整将翠绿弯曲羽叶收进左上天空框景！）
+    const palm = buildDioramaProp('prop:plaza_palm', { castShadow: true, receiveShadow: true });
+    if (palm) {
+      palm.position.set(-2.55, -0.22, -3.55);
+      palm.scale.setScalar(0.70);
+      palm.rotation.set(0.05, 0.35, -0.14);
+      this.outdoorGroup.add(palm);
+      this.palmGroupRef = palm;
     }
-    const crownX = 0.54;
-    const crownY = 1.82;
-    // 树冠椰果簇
-    trunkSegs.push(
-      [crownX - 0.06, crownY - 0.06, 0.13, 0.13, 0.08, 0.13, 0x6b3e1d],
-      [crownX + 0.08, crownY - 0.05, 0.13, 0.13, 0.06, 0.13, 0x7d4923],
-    );
-    const trunkMesh = buildBlocks(trunkSegs);
-    trunkMesh.castShadow = true;
-    palmGroup.add(trunkMesh);
 
-    const frondAngles: Array<[number, number, number]> = [
-      [0.12, 0.18, -0.28],
-      [-0.10, 0.92, -0.34],
-      [0.15, 1.72, -0.30],
-      [-0.12, 2.52, -0.36],
-      [0.14, -2.95, -0.32],
-      [-0.14, -2.15, -0.38],
-      [0.10, -1.35, -0.34],
-      [-0.08, -0.55, -0.30],
-    ];
-    for (const [rx, ry, rz] of frondAngles) {
-      const f = buildBlocks([
-        [0.24, 0.06, 0.48, 0.08, 0, 0.28, GRASS_HI],
-        [0.62, -0.02, 0.44, 0.08, 0, 0.32, GRASS_MID],
-        [0.96, -0.15, 0.34, 0.07, 0, 0.22, GRASS_DEEP],
-      ]);
-      f.position.set(crownX, crownY, 0);
-      f.rotation.set(rx, ry, rz);
-      f.userData.baseRz = rz;
-      f.castShadow = true;
-      palmGroup.add(f);
-      this.palmFronds.push(f);
+    // 2. 右侧 Blender 精雕红白条纹圆润帆布露营帐篷 + 木箱 + 战术油桶
+    const tent = buildDioramaProp('prop:plaza_tent', { castShadow: true, receiveShadow: true });
+    if (tent) {
+      tent.position.set(1.88, 0.0, -1.08);
+      tent.rotation.y = -0.68;
+      tent.scale.setScalar(1.02);
+      this.outdoorGroup.add(tent);
     }
-    this.outdoorGroup.add(palmGroup);
-
-    // 右侧鲜艳红白条纹假日野战帐篷（正侧面均可见饱满红白相间帆布篷顶！）
-    const tent = new THREE.Group();
-    tent.position.set(1.76, 0.02, -0.95);
-    tent.rotation.y = -0.78;
-
-    const tentCore = buildBlocks([
-      [0, 0.26, 0.54, 0.48, 0, 0.78, 0xf2e4c9],
-      [0, 0.20, 0.22, 0.36, 0.40, 0.04, 0x6e4526],
-      [0, 0.72, 0.08, 0.08, 0, 0.96, 0xa86836],
-    ]);
-    tentCore.castShadow = true;
-    tent.add(tentCore);
-
-    const slopeStripes = (side: -1 | 1) => {
-      const specs: BoxSpec[] = [];
-      for (let s = 0; s < 5; s++) {
-        const z = -0.36 + s * 0.18;
-        const col = s % 2 === 0 ? 0xe83b2e : 0xfff6e5;
-        specs.push([0, 0, 0.64, 0.08, z, 0.18, col]);
-      }
-      const m = buildBlocks(specs);
-      m.position.set(side * 0.21, 0.40, 0);
-      m.rotation.z = -side * 0.88;
-      m.castShadow = true;
-      return m;
-    };
-    tent.add(slopeStripes(-1), slopeStripes(1));
-    this.outdoorGroup.add(tent);
   }
 
   private buildHangarProps(): void {
-    // B1 机库保持纯净深蓝科技背景，不放边缘截断的杂色方块
+    // B1 个性装扮奢华聚光展棚：上方柔和冷青聚光灯锥（Additive 体积光感，0 杂色方块）
+    const coneGeo = new THREE.CylinderGeometry(0.45, 1.85, 3.6, 24, 1, true);
+    const coneMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uCol: { value: new THREE.Color(0x52c8ff) },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNrm;
+        varying vec3 vView;
+        void main() {
+          vUv = uv;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vNrm = normalize(normalMatrix * normal);
+          vView = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uCol;
+        varying vec2 vUv;
+        varying vec3 vNrm;
+        varying vec3 vView;
+        void main() {
+          float edgeSoft = pow(abs(dot(normalize(vNrm), normalize(vView))), 1.8);
+          float vertFade = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
+          float a = edgeSoft * vertFade * 0.14;
+          gl_FragColor = vec4(uCol, a);
+        }
+      `,
+    });
+    const cone = new THREE.Mesh(coneGeo, coneMat);
+    cone.position.set(0, 1.95, 0.52);
+    this.disposables.push(coneGeo, coneMat);
+    this.hangarPropsGroup.add(cone);
     this.hangarPropsGroup.visible = false;
   }
 
   private buildTurntable(): void {
-    // 1) A1 海岸阳光黄金八角阶梯展台（升级真实 PBR 高光金属质感！）
-    const goldOcts: OctSpec[] = [
-      { x: 0, y: 0, z: -0.04, rFront: 0.94, rBack: 1.04, depth: 0.14, color: GOLD_DEEP },
-      { x: 0, y: 0, z: 0.055, rFront: 0.82, rBack: 0.92, depth: 0.10, color: GOLD_MID },
-      { x: 0, y: 0, z: 0.12, rFront: 0.73, rBack: 0.80, depth: 0.055, color: GOLD_BRIGHT },
-      { x: 0, y: 0, z: 0.155, rFront: 0.63, rBack: 0.67, depth: 0.04, color: STONE_DEEP },
-    ];
-    this.goldPedestalMesh = buildBlocks([], goldOcts);
-    const goldPbrMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.28,
-      metalness: 0.78,
+    // 1) A1 海岸阳光拉丝黄铜+哑光青石板冠军大转盘（真实接收鸭脚与角色柔和投影，告别刺眼纯青盘！）
+    const goldProp = buildDioramaProp('prop:plaza_turntable', {
+      castShadow: true,
+      receiveShadow: true,
+      glowCol: 0x4aeaff,
+      glowBright: 1.45,
     });
-    this.disposables.push(goldPbrMat);
-    this.goldPedestalMesh.traverse(ch => {
-      if ((ch as THREE.Mesh).isMesh) (ch as THREE.Mesh).material = goldPbrMat;
-    });
-    this.goldPedestalMesh.rotation.x = -Math.PI / 2;
-    this.goldPedestalMesh.position.set(0, 0.05, 0.52);
-    this.goldPedestalMesh.receiveShadow = true;
+    if (goldProp) {
+      goldProp.position.set(0, 0.0, 0.52);
+      this.goldPedestalMesh = goldProp;
+    } else {
+      this.goldPedestalMesh = new THREE.Group();
+    }
     this.pedestalGroup.add(this.goldPedestalMesh);
 
-    // 2) B1 机库冷钢蓝钛八角展台
-    const steelOcts: OctSpec[] = [
-      { x: 0, y: 0, z: -0.04, rFront: 0.84, rBack: 0.92, depth: 0.13, color: 0x162b59 },
-      { x: 0, y: 0, z: 0.055, rFront: 0.74, rBack: 0.82, depth: 0.09, color: 0x264c96 },
-      { x: 0, y: 0, z: 0.12, rFront: 0.66, rBack: 0.72, depth: 0.05, color: 0x56a8ff },
-      { x: 0, y: 0, z: 0.155, rFront: 0.58, rBack: 0.62, depth: 0.04, color: 0x1c3566 },
-    ];
-    this.steelPedestalMesh = buildBlocks([], steelOcts);
-    const steelPbrMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.30,
-      metalness: 0.72,
+    // 2) B1 机库冷钢蓝钛金属圆盘展台（自带双环冷青导光与真实接收阴影！）
+    const steelProp = buildDioramaProp('prop:plaza_hangar_pad', {
+      castShadow: true,
+      receiveShadow: true,
+      glowCol: 0x56ecff,
+      glowBright: 1.55,
     });
-    this.disposables.push(steelPbrMat);
-    this.steelPedestalMesh.traverse(ch => {
-      if ((ch as THREE.Mesh).isMesh) (ch as THREE.Mesh).material = steelPbrMat;
-    });
-    this.steelPedestalMesh.rotation.x = -Math.PI / 2;
-    this.steelPedestalMesh.position.set(0, 0.05, 0.52);
+    if (steelProp) {
+      steelProp.position.set(0, 0.0, 0.52);
+      this.steelPedestalMesh = steelProp;
+    } else {
+      this.steelPedestalMesh = new THREE.Group();
+    }
     this.steelPedestalMesh.visible = false;
     this.pedestalGroup.add(this.steelPedestalMesh);
 
-    // 青色霓虹光环亮度收敛至 1.12，呈现通透宝石青而非过曝惨白
-    const cyanDisc = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.57, 0.60, 0.036, 8),
-      matLamp(0x1ce6ff, 1.12),
-    );
-    cyanDisc.rotation.y = Math.PI / 8;
-    cyanDisc.position.set(0, 0.228, 0.52);
-    this.disposables.push(cyanDisc.geometry);
-    this.pedestalGroup.add(cyanDisc);
-
-    const innerRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.44, 0.54, 8).rotateX(-Math.PI / 2),
-      matLamp(0x98ffff, 1.24),
-    );
-    innerRing.rotation.y = Math.PI / 8;
-    innerRing.position.set(0, 0.249, 0.52);
-    this.disposables.push(innerRing.geometry);
-    this.pedestalGroup.add(innerRing);
-
-    const lampSpecs: BoxSpec[] = [];
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      lampSpecs.push([
-        Math.cos(a) * 0.50,
-        Math.sin(a) * 0.50,
-        0.13,
-        0.05,
-        0,
-        0.025,
-        i % 2 === 0 ? 0xd8ffff : GOLD_BRIGHT,
-      ]);
-    }
-    const ringLamps = buildLampBlocks(lampSpecs, 1.75);
-    ringLamps.rotation.x = -Math.PI / 2;
     this.turntableRing.position.set(0, 0.252, 0.52);
-    this.turntableRing.add(ringLamps);
     this.pedestalGroup.add(this.turntableRing);
   }
 
@@ -1218,9 +1257,12 @@ export class PlazaStage {
       this.gravePreviewGroup.rotation.y = -0.35 + Math.sin(time * 1.4) * 0.18;
     }
 
-    // 海岛动态环境：浪纹流动、椰叶微摆、战旗飘扬、帆船轻晃、云团慢移、3D 草花摇曳
+    // 海岛动态环境：3D 实时波浪阳光反光、椰树微摆、帆船轻晃、云团慢移、3D 草花摇曳
     if (this.outdoorGroup.visible) {
-      this.seaTex.offset.x = (time * 0.035) % 1;
+      if (this.seaShaderMat) this.seaShaderMat.uniforms.uTime.value = time;
+      if (this.palmGroupRef) {
+        this.palmGroupRef.rotation.z = Math.sin(time * 1.35) * 0.022;
+      }
       for (let i = 0; i < this.palmFronds.length; i++) {
         const f = this.palmFronds[i];
         f.rotation.z = (f.userData.baseRz as number) + Math.sin(time * 1.9 + i * 0.7) * 0.055;
@@ -1248,20 +1290,14 @@ export class PlazaStage {
     }
 
     if (isHangar || showChest) {
-      const bgTex = showChest ? this.proceduralSunburstTex : getBrawlBackdropTexture('hangar');
-      if (bgTex) {
-        if (this.backdropMat.map !== bgTex) {
-          this.backdropMat.map = bgTex;
-          this.backdropMat.color.setHex(0xffffff);
-          this.backdropMat.needsUpdate = true;
-        }
-      } else {
-        this.backdropMat.map = null;
-        this.backdropMat.color.setHex(showChest ? 0x1658e8 : 0x0d214f);
+      const bgTex = showChest ? this.proceduralSunburstTex : this.studioHangarTex;
+      if (this.backdropMat.map !== bgTex) {
+        this.backdropMat.map = bgTex;
+        this.backdropMat.color.setHex(0xffffff);
         this.backdropMat.needsUpdate = true;
       }
-      this.backdropPlane.position.set(isHangar ? 0.96 : 0, isHangar ? 0.86 : 0.72, -2.45);
-      this.backdropPlane.scale.set(isHangar ? 1.26 : 1.48, isHangar ? 1.18 : 1.38, 1);
+      this.backdropPlane.position.set(isHangar ? 0.65 : 0, isHangar ? 0.92 : 0.72, -2.45);
+      this.backdropPlane.scale.set(isHangar ? 1.28 : 1.48, isHangar ? 1.22 : 1.38, 1);
       this.backdropPlane.visible = true;
       this.hangarFloor.visible = isHangar || showChest;
     } else {

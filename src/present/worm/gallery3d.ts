@@ -283,34 +283,48 @@ export class WormGallery {
   }
 
   private buildWorldStage(): void {
-    // 专属摄影棚三点软光 + 真实柔和投影（挂于 worldRoot，仅图鉴开启时激活，0 战场开销！）
+    // 博物馆级 4:1 侧顶主光 + 2048 细腻柔影 + 冷天光轮廓逆光（彻底立体雕刻 10 只软陶手办！）
     const gp = getRenderLookPreset().gallery;
     this.studioHemi = new THREE.HemisphereLight(gp.hemiSky, gp.hemiGround, gp.hemiInt);
     this.studioKey = new THREE.DirectionalLight(gp.keyCol, gp.keyInt);
-    this.studioKey.position.set(-2.8, 41.2, 4.8);
+    this.studioKey.position.set(-5.4, 41.6, 2.8);
     this.studioKey.target.position.set(0, 35.6, 0);
     this.studioKey.castShadow = true;
-    this.studioKey.shadow.mapSize.set(1024, 1024);
+    this.studioKey.shadow.mapSize.set(2048, 2048);
     this.studioKey.shadow.camera.near = 0.5;
-    this.studioKey.shadow.camera.far = 14;
+    this.studioKey.shadow.camera.far = 16;
     this.studioKey.shadow.camera.left = -3.8;
     this.studioKey.shadow.camera.right = 3.8;
-    this.studioKey.shadow.camera.top = 3.0;
-    this.studioKey.shadow.camera.bottom = -3.0;
-    this.studioKey.shadow.bias = -0.0005;
-    this.studioKey.shadow.normalBias = 0.018;
-    this.studioKey.shadow.radius = 3.0;
+    this.studioKey.shadow.camera.top = 2.8;
+    this.studioKey.shadow.camera.bottom = -2.8;
+    this.studioKey.shadow.bias = -0.00025;
+    this.studioKey.shadow.normalBias = 0.006;
+    this.studioKey.shadow.radius = 3.2;
 
     this.studioRim = new THREE.DirectionalLight(gp.rimCol, gp.rimInt);
-    this.studioRim.position.set(3.6, 38.6, -2.4);
+    this.studioRim.position.set(4.4, 38.8, -2.6);
     this.studioRim.target.position.set(0, 35.6, 0);
     this.worldRoot.add(this.studioHemi, this.studioKey, this.studioKey.target, this.studioRim, this.studioRim.target);
 
-    // 真实 PBR 展台材质：拉丝哑金转台 + 哑光胡桃木/暖松木层板 + 沉稳暖灰蓝摄影棚背板（凸显软陶质感与柔和接触影）
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xe6ba4c, roughness: 0.40, metalness: 0.84 });
-    const darkWalnutMat = new THREE.MeshStandardMaterial({ color: 0x563523, roughness: 0.72, metalness: 0.04 });
-    const warmPineMat = new THREE.MeshStandardMaterial({ color: 0xcfa06e, roughness: 0.68, metalness: 0.02 });
-    this.backdropMat = new THREE.MeshStandardMaterial({ color: gp.backdrop, roughness: 0.90, metalness: 0.0 });
+    // 真实 PBR 展柜材质：拉丝哑金转台 + 深胡桃木/暖松木层板 + 柔和顶部聚光渐变天鹅绒深蓝背墙
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xe6b53a, roughness: 0.30, metalness: 0.84 });
+    const darkWalnutMat = new THREE.MeshStandardMaterial({ color: 0x452818, roughness: 0.72, metalness: 0.04 });
+    const warmPineMat = new THREE.MeshStandardMaterial({ color: 0xc89662, roughness: 0.68, metalness: 0.02 });
+    this.backdropMat = new THREE.MeshStandardMaterial({ color: gp.backdrop, roughness: 0.92, metalness: 0.0 });
+    this.backdropMat.onBeforeCompile = sh => {
+      sh.vertexShader = 'varying vec2 vGalUv;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGalUv = uv;');
+      sh.fragmentShader =
+        'varying vec2 vGalUv;\n' +
+        sh.fragmentShader.replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          // 博物馆展柜柔和顶光渐变与四周微暗角，衬托 10 只软陶手办的轮廓！
+          vec2 gq = vGalUv - vec2(0.5, 0.58);
+          float spot = exp(-dot(gq * vec2(1.4, 1.9), gq * vec2(1.4, 1.9)) * 2.2);
+          diffuseColor.rgb *= mix(0.56, 1.38, spot);`,
+        );
+    };
+    this.backdropMat.customProgramCacheKey = () => 'gallery_velvet_wall_v1';
 
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(7.2, 4.1, 0.18), this.backdropMat);
     backWall.position.set(0, 35.92, -0.78);

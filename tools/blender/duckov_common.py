@@ -19,6 +19,7 @@ import array
 import bpy
 import bmesh
 from mathutils import Vector, Matrix, Euler
+from mathutils.bvhtree import BVHTree
 
 
 def reset_scene(bg_color=(0.82, 0.84, 0.87, 1.0), bg_strength=0.95, exposure=0.22):
@@ -468,7 +469,127 @@ def build_tube_along_points(name, pts, radii, n_seg=14, cap_start=True, cap_end=
 
 
 # ---------------------------------------------------------------------------
-# DKV1 Quantized Binary Mesh Pack Writer (Blender -> Three.js)
+# True BVH Raytraced Per-Vertex Ambient Occlusion (48-Ray Fibonacci Hemisphere)
+# ---------------------------------------------------------------------------
+
+def _make_hemisphere_dirs(n_samples=48):
+    """Cosine-weighted golden-spiral hemisphere directions in local tangent space (+Z = normal)."""
+    dirs = []
+    golden_angle = math.pi * (3.0 - math.sqrt(5.0))
+    for i in range(n_samples):
+        # Concentrate smoothly across hemisphere, keep z >= 0.16 to avoid self-grazing on curved meshes
+        u = (i + 0.5) / n_samples
+        z = math.sqrt(0.03 + 0.97 * u)
+        r = math.sqrt(max(0.0, 1.0 - z * z))
+        theta = golden_angle * i
+        dirs.append((r * math.cos(theta), r * math.sin(theta), z))
+    return dirs
+
+
+_AO_DIRS_48 = _make_hemisphere_dirs(48)
+
+
+def build_ao_bvh(objs):
+    """Build a single world-space BVHTree across all solid meshes of an asset for cross-part AO."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    all_verts = []
+    all_tris = []
+    v_offset = 0
+    for obj in objs:
+        if obj is None or obj.type != 'MESH':
+            continue
+        eval_obj = obj.evaluated_get(depsgraph)
+        mesh = eval_obj.to_mesh()
+        mesh.calc_loop_triangles()
+        mw = eval_obj.matrix_world
+        for v in mesh.vertices:
+            all_verts.append(mw @ v.co)
+        for tri in mesh.loop_triangles:
+            v0, v1, v2 = tri.vertices
+            all_tris.append((v0 + v_offset, v1 + v_offset, v2 + v_offset))
+        v_offset += len(mesh.vertices)
+        eval_obj.to_mesh_clear()
+    if not all_tris:
+        return None
+    return BVHTree.FromPolygons(all_verts, all_tris)
+
+
+def _bake_vertex_ao(world_pts, world_nrms, indices, bvh, ground_z=None, max_dist=0.24, ray_bias=0.0045):
+    """
+    Cast 48 hemisphere rays per unique vertex against combined asset BVH + optional ground plane,
+    then run 1 fast adjacency smoothing pass for silky Pixar-grade crevice & contact occlusion!
+    """
+    n_verts = len(world_pts)
+    if n_verts == 0:
+        return bytes()
+    if bvh is None and ground_z is None:
+        return bytes([255] * n_verts)
+
+    ao_vals = [1.0] * n_verts
+    inv_n = 1.0 / len(_AO_DIRS_48)
+    ground_max = max_dist * 1.25
+
+    for i in range(n_verts):
+        p = world_pts[i]
+        n = world_nrms[i]
+        # Build orthonormal tangent frame (T, B, N)
+        up = Vector((0.0, 0.0, 1.0)) if abs(n.z) < 0.9 else Vector((1.0, 0.0, 0.0))
+        t = up.cross(n).normalized()
+        b = n.cross(t)
+        origin = p + n * ray_bias
+
+        occ = 0.0
+        for (dx, dy, dz) in _AO_DIRS_48:
+            wdir = t * dx + b * dy + n * dz
+            best_t = None
+            if bvh is not None:
+                hit_loc, _hit_n, _hit_idx, hit_dist = bvh.ray_cast(origin, wdir, max_dist)
+                if hit_loc is not None and hit_dist > 0.0005:
+                    best_t = hit_dist / max_dist
+            if ground_z is not None and wdir.z < -1e-4:
+                gt = (ground_z - origin.z) / wdir.z
+                if 0.0 < gt < ground_max:
+                    gn = gt / ground_max
+                    # Ground plane gives softer broad contact grounding (0.68 weight)
+                    g_occ = (1.0 - gn) ** 1.35 * 0.68
+                    if best_t is None:
+                        occ += g_occ
+                        continue
+                    mesh_occ = (1.0 - best_t) ** 1.30
+                    occ += max(mesh_occ, g_occ)
+                    continue
+            if best_t is not None:
+                occ += (1.0 - best_t) ** 1.30
+
+        raw_ao = 1.0 - min(1.0, occ * inv_n * 1.48)
+        # Keep readable gentle lift so shadows never crush to muddy black
+        ao_vals[i] = max(0.14, min(1.0, raw_ao))
+
+    # 1-pass Laplacian adjacency smoothing over triangle graph for velvety smooth transitions
+    adj = [set() for _ in range(n_verts)]
+    for t_i in range(0, len(indices), 3):
+        a, b_i, c = indices[t_i], indices[t_i + 1], indices[t_i + 2]
+        adj[a].add(b_i)
+        adj[a].add(c)
+        adj[b_i].add(a)
+        adj[b_i].add(c)
+        adj[c].add(a)
+        adj[c].add(b_i)
+
+    smooth_ao = [1.0] * n_verts
+    for i in range(n_verts):
+        nb = adj[i]
+        if nb:
+            avg_nb = sum(ao_vals[j] for j in nb) / len(nb)
+            smooth_ao[i] = ao_vals[i] * 0.60 + avg_nb * 0.40
+        else:
+            smooth_ao[i] = ao_vals[i]
+
+    return bytes(max(0, min(255, int(round(v * 255.0)))) for v in smooth_ao)
+
+
+# ---------------------------------------------------------------------------
+# DKV2 Quantized Binary Mesh Pack Writer (Blender -> Three.js, with Baked BVH AO!)
 # ---------------------------------------------------------------------------
 
 def bl_to_three_pos(v):
@@ -480,11 +601,20 @@ def bl_to_three_nrm(n):
     return (float(n.x), float(n.z), float(-n.y))
 
 
-def extract_part_geometry(objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, glow_only=False, solid_only=False):
+def extract_part_geometry(
+    objs,
+    pivot_bl=(0.0, 0.0, 0.0),
+    scale=1.0,
+    glow_only=False,
+    solid_only=False,
+    ao_bvh=None,
+    ao_ground_z=None,
+    ao_dist=0.24,
+):
     """
     Merge one or more Blender mesh objects into a single indexed vertex-colored Three.js mesh
-    relative to `pivot_bl` (in Blender space, scaled by `scale`).
-    Returns dict { pivot_three, bbox_min, bbox_max, pos_i16, nrm_i8, col_u8, pbr_u8, idx_u16 } or None.
+    relative to `pivot_bl` (in Blender space, scaled by `scale`), with optional 48-ray BVH AO baking!
+    Returns dict { pivot, bmin, bmax, pos_i16, nrm_i8, col_u8, pbr_u8, ao_u8, idx_u16 } or None.
     """
     piv_t = (
         pivot_bl[0] * scale,
@@ -494,10 +624,12 @@ def extract_part_geometry(objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, glow_only=F
     depsgraph = bpy.context.evaluated_depsgraph_get()
 
     positions = []  # flat floats (x,y,z) relative to piv_t
-    normals = []    # flat floats (nx,ny,nz)
+    normals = []    # flat int8 (nx,ny,nz)
     colors = []     # flat uint8 (r,g,b)
     pbrs = []       # flat uint8 (rough, metal)
     indices = []    # flat uint16
+    world_pts = []  # Blender world Vector per unique vertex (for BVH AO)
+    world_nrms = [] # Blender world normal Vector per unique vertex
 
     # Deduplicate vertices per (quantized pos, normal, material) for compact index buffers
     v_map = {}
@@ -513,7 +645,6 @@ def extract_part_geometry(objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, glow_only=F
         nrm_m = mw.to_3x3().inverted_safe().transposed()
         mats = mesh.materials
 
-        # Check vertex-smooth normals cleanly in Blender 5.2
         verts = mesh.vertices
         loops = mesh.loops
 
@@ -538,7 +669,6 @@ def extract_part_geometry(objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, glow_only=F
             for li in tri.loops:
                 vi = loops[li].vertex_index
                 v_world = mw @ verts[vi].co
-                # Use smooth vertex normal for smooth polys, face normal for flat polys
                 n_raw = verts[vi].normal if tri.use_smooth else tri.normal
                 n_world = (nrm_m @ n_raw).normalized()
 
@@ -548,7 +678,6 @@ def extract_part_geometry(objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, glow_only=F
                 pz = tz * scale - piv_t[2]
                 nx, ny, nz = bl_to_three_nrm(n_world)
 
-                # Quantize normal to int8 for deduplication key
                 nx8 = max(-127, min(127, int(round(nx * 127.0))))
                 ny8 = max(-127, min(127, int(round(ny * 127.0))))
                 nz8 = max(-127, min(127, int(round(nz * 127.0))))
@@ -567,6 +696,8 @@ def extract_part_geometry(objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, glow_only=F
                     normals.extend((nx8, ny8, nz8))
                     colors.extend((r8, g8, b8))
                     pbrs.extend((rough8, metal8))
+                    world_pts.append(v_world.copy())
+                    world_nrms.append(n_world.copy())
                 tri_idx.append(idx)
 
             indices.extend(tri_idx)
@@ -579,6 +710,18 @@ def extract_part_geometry(objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, glow_only=F
         return None
     if vert_count > 65535:
         raise ValueError(f"Part exceeds 65535 vertices ({vert_count})!")
+
+    if glow_only:
+        ao_u8 = bytes([255] * vert_count)
+    else:
+        ao_u8 = _bake_vertex_ao(
+            world_pts,
+            world_nrms,
+            indices,
+            bvh=ao_bvh,
+            ground_z=ao_ground_z,
+            max_dist=ao_dist,
+        )
 
     xs = positions[0::3]
     ys = positions[1::3]
@@ -609,18 +752,19 @@ def extract_part_geometry(objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, glow_only=F
         "nrm_i8": array.array('b', normals).tobytes(),
         "col_u8": bytes(colors),
         "pbr_u8": bytes(pbrs),
+        "ao_u8": ao_u8,
         "idx_u16": array.array('H', indices).tobytes(),
     }
 
 
 def write_dkv1_pack(models_dict, out_path):
     """
-    Write DKV1 binary pack.
+    Write DKV2 binary pack (includes per-vertex raytraced BVH AO byte `ao_u8`).
     models_dict: ordered dict { model_name: { part_name: part_data_dict } }
     """
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     buf = bytearray()
-    buf.extend(b'DKV1')
+    buf.extend(b'DKV2')
     buf.extend(struct.pack('<H', len(models_dict)))
 
     total_verts = 0
@@ -644,6 +788,7 @@ def write_dkv1_pack(models_dict, out_path):
             buf.extend(pd["nrm_i8"])
             buf.extend(pd["col_u8"])
             buf.extend(pd["pbr_u8"])
+            buf.extend(pd.get("ao_u8", bytes([255] * pd["vert_count"])))
             buf.extend(pd["idx_u16"])
             total_verts += pd["vert_count"]
             total_tris += pd["tri_count"]
@@ -651,7 +796,7 @@ def write_dkv1_pack(models_dict, out_path):
     with open(out_path, 'wb') as f:
         f.write(buf)
     size_kb = len(buf) / 1024.0
-    print(f"[DKV1] Wrote {out_path}: {len(models_dict)} models, {total_verts} verts, {total_tris} tris, {size_kb:.1f} KB")
+    print(f"[DKV2] Wrote {out_path}: {len(models_dict)} models, {total_verts} verts, {total_tris} tris, {size_kb:.1f} KB")
     return size_kb
 
 

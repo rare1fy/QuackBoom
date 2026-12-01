@@ -17,6 +17,7 @@ import {
   RENDER_LOOK,
   type RenderLookId,
 } from '../look/pbr';
+import { getDuckovModel } from './duckovModels';
 import { CELL, GW, GH, HALF_W, type BiomeId } from '../../core/worm/data';
 import { FNX, FNY, FSTEP, type Terrain } from '../../core/worm/terrain';
 import type { Sim } from '../../core/worm/sim';
@@ -78,7 +79,7 @@ const BIOME_LOOKS: Record<BiomeId, BiomeLook> = {
     sunDisc: 0xfff8d8,
     sunPos: [-0.28, 0.32],
     fog: 0x7acaf2,
-    fogDensity: 0.0012,
+    fogDensity: 0.0038,
     hemiSky: 0xc2e2fc,
     hemiGround: 0x9c6240,
     sunColor: 0xffe8cb,
@@ -109,7 +110,7 @@ const BIOME_LOOKS: Record<BiomeId, BiomeLook> = {
     sunDisc: 0xffdc9c,
     sunPos: [0.3, 0.24],
     fog: 0x74a9cc,
-    fogDensity: 0.0013,
+    fogDensity: 0.0036,
     hemiSky: 0xd0e8fa,
     hemiGround: 0x5c4033,
     sunColor: 0xffe6c4,
@@ -141,7 +142,7 @@ const BIOME_LOOKS: Record<BiomeId, BiomeLook> = {
     sunDisc: 0xffc262,
     sunPos: [0.05, 0.28],
     fog: 0x6e2836,
-    fogDensity: 0.0013,
+    fogDensity: 0.0035,
     hemiSky: 0xffbe96,
     hemiGround: 0x4a1a20,
     sunColor: 0xffd8a8,
@@ -1076,7 +1077,7 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
     const volH = 23.5,
       rTop = 3.3,
       rBot = 15.8;
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(rTop, rBot, volH, 9), {
+    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(rTop, rBot, volH, 14), {
       x: volX,
       y: waterY + volH * 0.5 - 2.0,
       z: volZ,
@@ -1085,8 +1086,8 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
       color: 0x341d27,
       topColor: 0x592a36,
     });
-    // 火山口暗红熔岩冠与蜿蜒贴坡熔岩溪流
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(3.0, 2.5, 1.1, 9), {
+    // 火山口暗红熔岩冠与纤细贴坡流淌的熔岩流脉（告别粗糙大橙六边形块！）
+    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(3.0, 2.5, 1.1, 14), {
       x: volX,
       y: waterY + volH - 1.9,
       z: volZ,
@@ -1095,26 +1096,42 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
       glow: true,
     });
     for (const [baseAng, wig] of [
-      [-0.52, 0.14],
-      [0.06, -0.12],
-      [0.58, 0.15],
+      [-0.48, 0.08],
+      [0.08, -0.07],
+      [0.54, 0.09],
     ]) {
-      const steps = 9;
-      for (let k = 0; k < steps; k++) {
-        const t = (k + 0.5) / steps; // 0(山顶) -> 1(山脚)
+      const steps = 16;
+      const pts: Array<[number, number, number, number]> = [];
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
         const ang = baseAng + Math.sin(t * 5.2) * wig;
-        const rad = rTop + (rBot - rTop) * t + 0.18;
-        const ly = waterY + (volH - 2.2) * (1 - t);
+        const rad = rTop + (rBot - rTop) * t - 0.12;
+        const ly = waterY + (volH - 1.9) * (1 - t);
         const lx = volX + Math.sin(ang) * rad;
         const lz = volZ + Math.cos(ang) * rad * 0.78;
-        const w = 0.42 + t * 0.45;
-        pushLowPolyPart(staticBucket, new THREE.DodecahedronGeometry(w, 0), {
-          x: lx,
-          y: ly,
-          z: lz,
-          sy: 1.85,
-          sz: 0.55,
-          color: t < 0.35 ? 0xff7a22 : 0xd93e14,
+        pts.push([lx, ly, lz, t]);
+      }
+      for (let k = 0; k < steps; k++) {
+        const [x0, y0, z0, t0] = pts[k];
+        const [x1, y1, z1] = pts[k + 1];
+        const dx = x1 - x0;
+        const dy = y1 - y0;
+        const dz = z1 - z0;
+        const segLen = Math.hypot(dx, dy, dz) * 1.18;
+        const w = 0.20 + t0 * 0.24;
+        const q = new THREE.Quaternion().setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          new THREE.Vector3(dx, dy, dz).normalize(),
+        );
+        const eul = new THREE.Euler().setFromQuaternion(q);
+        pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(w * 0.85, w, segLen, 7), {
+          x: (x0 + x1) * 0.5,
+          y: (y0 + y1) * 0.5,
+          z: (z0 + z1) * 0.5,
+          rx: eul.x,
+          ry: eul.y,
+          rz: eul.z,
+          color: t0 < 0.32 ? 0xff9a2e : t0 < 0.68 ? 0xf05218 : 0xc92c10,
           glow: true,
         });
       }
@@ -1282,6 +1299,7 @@ function generateDecorSpots(terrain: Terrain, waterY: number): DecorSpot[] {
 
 function buildIslandDecorMeshes(terrain: Terrain, spots: DecorSpot[], parent: THREE.Group): void {
   const b: GeoBucket = { solid: [], glow: [] };
+  const pineSpots: DecorSpot[] = [];
   const CW = FNX - 1,
     CH = FNY - 1;
 
@@ -1294,7 +1312,11 @@ function buildIslandDecorMeshes(terrain: Terrain, spots: DecorSpot[], parent: TH
 
     const sc = sp.scale;
     if (sp.kind === 'tree') {
-      addPineTree(b, sp.x, sp.y - 0.04, sp.z, sc * 0.92);
+      if (getDuckovModel('prop:arena_pine')?.solid) {
+        pineSpots.push(sp);
+      } else {
+        addPineTree(b, sp.x, sp.y - 0.04, sp.z, sc * 0.92);
+      }
     } else if (sp.kind === 'flower') {
       const grassCol = 0x4ca838;
       for (let k = 0; k < 3; k++) {
@@ -1418,6 +1440,35 @@ function buildIslandDecorMeshes(terrain: Terrain, spots: DecorSpot[], parent: TH
     }
   }
 
+  // 单 InstancedMesh 合批全部 Blender 软陶松树（自带 BVH AO 与真实方向投影，仅 1 Draw Call！）
+  if (pineSpots.length > 0) {
+    const pinePart = getDuckovModel('prop:arena_pine')?.solid;
+    if (pinePart) {
+      const pineMat = getSharedPbrMat({ smoothHero: true, envMapIntensity: 0.65, rimStrength: 0.12 });
+      const inst = new THREE.InstancedMesh(pinePart.geo, pineMat, pineSpots.length);
+      inst.userData.sharedGeo = true;
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      const m4 = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const eul = new THREE.Euler();
+      const scl = new THREE.Vector3();
+      for (let i = 0; i < pineSpots.length; i++) {
+        const sp = pineSpots[i];
+        const s = sp.scale * 1.18;
+        pos.set(sp.x, sp.y - 0.05, sp.z);
+        eul.set(0, sp.rotY, 0);
+        quat.setFromEuler(eul);
+        scl.set(s, s, s);
+        m4.compose(pos, quat, scl);
+        inst.setMatrixAt(i, m4);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      parent.add(inst);
+    }
+  }
+
   finalizeBucket(b, parent, { castShadow: true, receiveShadow: true });
 }
 
@@ -1535,15 +1586,20 @@ function buildExtrudedSdfTerrainMesh(
       }
     }
 
-    // 大块分层岩壁切面明暗与草皮下沿接触 AO（告别单调纯平橙色立面！）
+    // 大块分层岩壁切面明暗 + 渐进草檐接触阴影带 + 悬空桥底压暗 AO（告别单调直板墙！）
     let blockTone = 1.0;
     if (m >= 2 && sc < 0.25) {
       const rowIdx = Math.floor(wy / 1.05);
       const colIdx = Math.floor((wx + HALF_W + (rowIdx & 1 ? 1.05 : 0)) / 2.1);
-      const bandShade = rowIdx % 3 === 0 ? 1.06 : rowIdx % 3 === 1 ? 0.92 : 0.81;
-      // 紧贴上层草皮屋檐下沿压出一条干净的接触阴影带
-      const underGrassAo = terrain.sampleSdf(wx, wy + 0.45) > 0 && fmat[Math.min(FNY - 1, iy + 2) * FNX + ix] === 1 ? 0.78 : 1.0;
-      blockTone = bandShade * underGrassAo * (0.94 + hashLattice(colIdx, rowIdx) * 0.13);
+      const bandShade = rowIdx % 3 === 0 ? 1.06 : rowIdx % 3 === 1 ? 0.93 : 0.82;
+      // 紧贴上层草皮悬挑屋檐下的 3 阶柔和阴影衰减带
+      let underGrassAo = 1.0;
+      if (fmat[Math.min(FNY - 1, iy + 1) * FNX + ix] === 1) underGrassAo = 0.66;
+      else if (fmat[Math.min(FNY - 1, iy + 2) * FNX + ix] === 1) underGrassAo = 0.80;
+      else if (fmat[Math.min(FNY - 1, iy + 3) * FNX + ix] === 1) underGrassAo = 0.91;
+      // 桥洞底部悬崖阴面自然加深
+      const overhangAo = terrain.sampleSdf(wx, wy - 0.48) <= 0 ? 0.76 : 1.0;
+      blockTone = bandShade * underGrassAo * overhangAo * (0.94 + hashLattice(colIdx, rowIdx) * 0.13);
     }
 
     cTmp.setHex(hex);
@@ -2015,19 +2071,19 @@ export function buildArenaView(sim: Sim): ArenaView {
   const mapSz = isPhone ? 1024 : 2048;
   sun.shadow.mapSize.set(mapSz, mapSz);
   Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 18, bottom: -16, near: 1, far: 95 });
-  sun.shadow.bias = -0.0005;
-  sun.shadow.normalBias = 0.022;
-  sun.shadow.radius = 2.8;
-  sun.position.set(-13, 25, 21);
+  sun.shadow.bias = -0.00035;
+  sun.shadow.normalBias = 0.012;
+  sun.shadow.radius = 3.2;
+  sun.position.set(-18, 24, 14);
   root.add(sun);
   root.add(sun.target);
 
-  const fill = new THREE.DirectionalLight(initLook.fillColor, 0.24);
+  const fill = new THREE.DirectionalLight(initLook.fillColor, 0.14);
   fill.position.set(14, 9, 16);
   root.add(fill);
 
-  const rimBack = new THREE.DirectionalLight(initLook.rimColor, 0.78);
-  rimBack.position.set(10, 18, -18);
+  const rimBack = new THREE.DirectionalLight(initLook.rimColor, 0.88);
+  rimBack.position.set(12, 18, -18);
   root.add(rimBack);
 
   // 2. 大气渐变天穹背景
@@ -2114,7 +2170,7 @@ export function buildArenaView(sim: Sim): ArenaView {
   const MAX_PROPS = 16;
   const barrelInst = new THREE.InstancedMesh(barrelGeo, getLowPolyMat(), MAX_PROPS);
   barrelInst.count = 0;
-  barrelInst.castShadow = false;
+  barrelInst.castShadow = true;
   barrelInst.receiveShadow = true;
   barrelInst.frustumCulled = false;
   propsGroup.add(barrelInst);
@@ -2160,12 +2216,85 @@ export function buildArenaView(sim: Sim): ArenaView {
   let lastTerrainVersion = -1;
   let shownWaterY = sim.waterY;
 
-  const terrainSlabMat = getSharedPbrMat({
-    envMapIntensity: 0.65,
-    rimStrength: 0.12,
-    defaultRoughness: 0.68,
-    defaultMetalness: 0.04,
+  // 升级微缩粘土/砂岩程序化地形 PBR 材质（世界空间岩层微肌理 + 草地阳光斑驳 + 桥洞内壁纵深压暗，0 额外 Draw Call！）
+  const terrainSlabMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.78,
+    metalness: 0.02,
+    envMapIntensity: 0.45,
   });
+  terrainSlabMat.onBeforeCompile = sh => {
+    sh.vertexShader =
+      'varying vec3 vTWPos;\nvarying vec3 vTWNrm;\n' +
+      sh.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          '#include <beginnormal_vertex>\n vTWNrm = normalize(mat3(modelMatrix) * objectNormal);',
+        )
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n vTWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        );
+    sh.fragmentShader =
+      'varying vec3 vTWPos;\nvarying vec3 vTWNrm;\n' +
+      `
+float terrHash(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float terrNoise(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(terrHash(i + vec3(0,0,0)), terrHash(i + vec3(1,0,0)), f.x),
+        mix(terrHash(i + vec3(0,1,0)), terrHash(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(terrHash(i + vec3(0,0,1)), terrHash(i + vec3(1,0,1)), f.x),
+        mix(terrHash(i + vec3(0,1,1)), terrHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+` +
+      sh.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          vec3 wn = normalize(vTWNrm);
+          // 1) 世界空间两级砂岩/粘土颗粒与微层理纹理（告别平涂单色方块墙！）
+          float strata = sin(vTWPos.y * 5.2 + terrNoise(vTWPos * 0.85) * 2.2) * 0.5 + 0.5;
+          float fineGrain = terrNoise(vTWPos * 4.6) * 0.65 + terrNoise(vTWPos * 12.0) * 0.35;
+          float topMask = smoothstep(0.55, 0.85, wn.y);
+          float sideMask = 1.0 - topMask;
+          // 岩壁叠柔和层理起伏，顶面草坪叠自然阳光草丛斑驳
+          float cliffVar = mix(0.89, 1.10, strata * 0.52 + fineGrain * 0.48);
+          float turfVar = mix(0.92, 1.12, terrNoise(vec3(vTWPos.x * 1.4, 0.0, vTWPos.z * 1.4)) * 0.6 + fineGrain * 0.4);
+          diffuseColor.rgb *= mix(cliffVar, turfVar, topMask);
+
+          // 2) 桥洞/断层后壁与底面自然景深暗角（拉出厚实的 2.5D 微缩沙盘切面立体感！）
+          float backShadow = smoothstep(0.65, -0.85, vTWPos.z);
+          float underFace = smoothstep(0.15, -0.75, wn.y);
+          float depthDark = clamp(backShadow * 0.24 * sideMask + underFace * 0.34, 0.0, 0.52);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.46, 0.54, 0.72), depthDark);
+          `,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          // 程序化世界空间砂岩/微层理浮雕微法线扰动（让阳光在岩壁上拉出真实微凹凸立体感！）
+          float n0 = terrNoise(vTWPos * 3.4);
+          float nx = terrNoise(vTWPos * 3.4 + vec3(0.08, 0.0, 0.0)) - n0;
+          float ny = terrNoise(vTWPos * 3.4 + vec3(0.0, 0.08, 0.0)) - n0;
+          float reliefAmt = (1.0 - smoothstep(0.55, 0.85, normalize(vTWNrm).y)) * 0.52 + 0.14;
+          normal = normalize(normal + vec3(nx, ny, 0.0) * reliefAmt);`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          float rNoise = (terrNoise(vTWPos * 6.5) - 0.5) * 0.16;
+          roughnessFactor = clamp(roughnessFactor + rNoise, 0.55, 0.96);`,
+        );
+  };
+  terrainSlabMat.customProgramCacheKey = () => 'worm_diorama_terrain_v1';
 
   function applyBiomeTheme(terrain: Terrain, force = false) {
     applyBiomePbrEnv(scene, terrain.biome);
@@ -2262,7 +2391,7 @@ export function buildArenaView(sim: Sim): ArenaView {
         grp.remove(old);
         old.traverse(o => {
           const m = o as THREE.Mesh;
-          if (m.isMesh) m.geometry.dispose();
+          if (m.isMesh && !m.userData.sharedGeo) m.geometry.dispose();
         });
       }
     }
@@ -2541,9 +2670,10 @@ export function buildArenaView(sim: Sim): ArenaView {
     for (const grp of [terrainGroup, decorGroup]) {
       grp.traverse(o => {
         const m = o as THREE.Mesh;
-        if (m.isMesh) m.geometry.dispose();
+        if (m.isMesh && !m.userData.sharedGeo) m.geometry.dispose();
       });
     }
+    terrainSlabMat.dispose();
     skyBg.mesh.geometry.dispose();
     (skyBg.mesh.material as THREE.Material).dispose();
     water.geometry.dispose();

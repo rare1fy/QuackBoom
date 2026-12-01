@@ -25,6 +25,7 @@ from duckov_common import (
     make_torus,
     build_lathe_x,
     build_tube_along_points,
+    build_ao_bvh,
     extract_part_geometry,
 )
 
@@ -420,9 +421,13 @@ def build_weapon_by_id(wid):
 
 
 def pack_weapon(objs):
-    """Split a weapon/projectile cleanly into `solid` and `glow` DKV1 geometry parts."""
+    """Split a weapon/projectile cleanly into `solid` and `glow` DKV2 geometry parts with baked BVH AO."""
     out = {}
-    solid = extract_part_geometry(objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, solid_only=True)
+    ao_bvh = build_ao_bvh(objs)
+    solid = extract_part_geometry(
+        objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, solid_only=True,
+        ao_bvh=ao_bvh, ao_ground_z=None, ao_dist=0.18,
+    )
     glow = extract_part_geometry(objs, pivot_bl=(0.0, 0.0, 0.0), scale=1.0, glow_only=True)
     if solid is not None:
         out["solid"] = solid

@@ -42,6 +42,11 @@ from build_weapons import (
     build_weapon_by_id,
     pack_weapon,
 )
+from build_plaza_props import (
+    ALL_PROP_IDS,
+    build_prop_by_id,
+    pack_prop,
+)
 
 HERO_PORTRAIT_MAP = {
     "duck_snowball":    ("snowball",   0.47, 1.26),
@@ -160,7 +165,39 @@ def main():
             )
             weap_panels.append(panel_p)
 
-    # ---------------------------------------------------------------- 3. Write Quantized DKV1 Binary Pack
+    # ---------------------------------------------------------------- 2.5 Build & Pack All 9 Soft-Clay Diorama Props
+    prop_panels = []
+    for pid in ALL_PROP_IDS:
+        reset_scene()
+        objs, gz, ao_d = build_prop_by_id(pid)
+        models_pack[pid] = pack_prop(objs, ground_z=gz, ao_dist=ao_d)
+
+        xs, ys, zs = [], [], []
+        for o in objs:
+            if o.type == 'MESH':
+                for v in o.data.vertices:
+                    wco = o.matrix_world @ v.co
+                    xs.append(wco.x); ys.append(wco.y); zs.append(wco.z)
+        cx = 0.5 * (min(xs) + max(xs))
+        cy = 0.5 * (min(ys) + max(ys))
+        cz = 0.5 * (min(zs) + max(zs))
+        span = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs), 0.5)
+        setup_studio_lights(target=(cx, cy, cz), dist_scale=max(0.8, span * 0.7))
+        safe_name = pid.replace(":", "_")
+        panel_p = os.path.join(ASSETS_OUT, f"_p_{safe_name}.png")
+        d = span * 1.95
+        render_single_view(
+            (cx + 0.55 * d, cy - 0.92 * d, cz + 0.42 * d),
+            (cx, cy, cz),
+            panel_p,
+            res_x=380,
+            res_y=360,
+            lens=52.0,
+            transparent=False,
+        )
+        prop_panels.append(panel_p)
+
+    # ---------------------------------------------------------------- 3. Write Quantized DKV2 Binary Pack (with BVH AO!)
     write_dkv1_pack(models_pack, PACK_OUT)
 
     # ---------------------------------------------------------------- 4. Stitch Visual Inspection Contact Sheets
@@ -172,6 +209,10 @@ def main():
     weap_sheet = os.path.join(ASSETS_OUT, "sheet_weapons.png")
     stitch_grid_images(weap_panels, cols=6, out_path=weap_sheet)
     print(f"[Sheet] Saved weapon contact sheet -> {weap_sheet}")
+
+    prop_sheet = os.path.join(ASSETS_OUT, "sheet_props.png")
+    stitch_grid_images(prop_panels, cols=3, out_path=prop_sheet)
+    print(f"[Sheet] Saved diorama props contact sheet -> {prop_sheet}")
 
     # ---------------------------------------------------------------- 5. Save Combined Showcase .blend File for User!
     reset_scene()
