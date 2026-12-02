@@ -60,24 +60,37 @@ export function installWormTune(actions: TuneAction[] = [], getPerfText?: () => 
   fps.style.margin = '0 0 6px';
   fps.style.color = '#f2c97d';
   pane.append(fps);
-  {
-    let n = 0;
-    let t0 = performance.now();
-    const tick = () => {
-      n++;
-      const t = performance.now();
-      if (t - t0 >= 500) {
-        if (pane.style.display !== 'none') {
-          const extra = getPerfText ? ` · ${getPerfText()}` : '';
-          fps.textContent = `帧率：${Math.round((n * 1000) / (t - t0))}${extra}`;
-        }
-        n = 0;
-        t0 = t;
+  let fpsRaf = 0;
+  let fpsCount = 0;
+  let fpsT0 = 0;
+  const tickFps = () => {
+    if (pane.style.display === 'none') {
+      fpsRaf = 0;
+      return;
+    }
+    fpsCount++;
+    const t = performance.now();
+    if (t - fpsT0 >= 500) {
+      const extra = getPerfText ? ` · ${getPerfText()}` : '';
+      fps.textContent = `帧率：${Math.round((fpsCount * 1000) / (t - fpsT0))}${extra}`;
+      fpsCount = 0;
+      fpsT0 = t;
+    }
+    fpsRaf = requestAnimationFrame(tickFps);
+  };
+  const syncFpsLoop = () => {
+    if (pane.style.display !== 'none') {
+      if (!fpsRaf) {
+        fpsCount = 0;
+        fpsT0 = performance.now();
+        fpsRaf = requestAnimationFrame(tickFps);
       }
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }
+    } else if (fpsRaf) {
+      cancelAnimationFrame(fpsRaf);
+      fpsRaf = 0;
+    }
+  };
+  syncFpsLoop();
 
   const actionBtns: Array<{ el: HTMLButtonElement; act: TuneAction }> = [];
   for (const a of actions) {
@@ -162,6 +175,7 @@ export function installWormTune(actions: TuneAction[] = [], getPerfText?: () => 
     const next = pane.style.display === 'none' ? 'block' : 'none';
     pane.style.display = next;
     if (next === 'block') refreshAll();
+    syncFpsLoop();
   };
   toggleWormTune = toggle;
 

@@ -4,12 +4,216 @@
 import * as THREE from 'three';
 import duckovPackSrc from '../../assets/models/duckov_pack.bin';
 
+export interface DuckovSpineMeta {
+  y0: number;
+  y1: number;
+  yHead: number;
+  zHead: number;
+  isGoose: boolean;
+}
+
 export interface DuckovPartGeo {
   pivot: [number, number, number];
   geo: THREE.BufferGeometry;
+  spineMeta?: DuckovSpineMeta;
 }
 
 export type DuckovModelParts = Record<string, DuckovPartGeo>;
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * 为每个 char:* 角色的共享几何体一次性标注 GPU 弹性骨骼语义属性（0 额外字节、0 额外 Draw Call）：
+ * - aRigInfo = [partCode, tSpine, wTail, sideSign]
+ *     partCode: 0 = 躯干/长颈/颅穹/尾羽, 1 = 左脚蹼(+X), 2 = 右脚蹼(-X), 3 = 刚性挂件, 4 = 左眼, 5 = 右眼
+ * - aPartPivot = 脚踝枢轴 / 眼球中心（供 Vertex Shader 精准旋转迈步、眨眼与眯眼！）
+ */
+function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
+  const belly = parts.belly;
+  const head = parts.head;
+  if (!belly || !head) return;
+
+  const yHead = head.pivot[1] - belly.pivot[1];
+  const zHead = head.pivot[2] - belly.pivot[2];
+  const isGoose = yHead > 0.48;
+  const y0 = isGoose ? 0.21 : 0.155;
+  const y1 = isGoose ? 0.53 : 0.275;
+  belly.spineMeta = { y0, y1, yHead, zHead, isGoose };
+
+  const buildComps = (geo: THREE.BufferGeometry) => {
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const col = geo.getAttribute('color') as THREE.BufferAttribute;
+    const idx = geo.getIndex();
+    const vc = pos.count;
+    const parent = new Int32Array(vc);
+    for (let i = 0; i < vc; i++) parent[i] = i;
+    const find = (x: number) => {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    };
+    const union = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[ra] = rb;
+    };
+    if (idx) {
+      const arr = idx.array;
+      for (let i = 0; i < arr.length; i += 3) {
+        union(arr[i], arr[i + 1]);
+        union(arr[i + 1], arr[i + 2]);
+      }
+    }
+    const stats = new Map<
+      number,
+      {
+        n: number;
+        sumX: number;
+        sumY: number;
+        sumZ: number;
+        minY: number;
+        maxY: number;
+        sumR: number;
+        sumG: number;
+        sumB: number;
+      }
+    >();
+    const roots = new Int32Array(vc);
+    for (let i = 0; i < vc; i++) {
+      const r = find(i);
+      roots[i] = r;
+      let st = stats.get(r);
+      if (!st) {
+        st = { n: 0, sumX: 0, sumY: 0, sumZ: 0, minY: 9, maxY: -9, sumR: 0, sumG: 0, sumB: 0 };
+        stats.set(r, st);
+      }
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      st.n++;
+      st.sumX += x;
+      st.sumY += y;
+      st.sumZ += z;
+      if (y < st.minY) st.minY = y;
+      if (y > st.maxY) st.maxY = y;
+      st.sumR += col.getX(i);
+      st.sumG += col.getY(i);
+      st.sumB += col.getZ(i);
+    }
+    return { pos, vc, roots, stats };
+  };
+
+  // 1) belly: 检测左右独立脚蹼岛 + 计算连续脊柱权重 tSpine 与尾羽摆动权重 wTail
+  {
+    const { pos, vc, roots, stats } = buildComps(belly.geo);
+    const footRole = new Map<number, { code: number; px: number; py: number; pz: number }>();
+    let bodyRoot = -1;
+    let bodyMaxN = 0;
+    for (const [r, st] of stats) {
+      if (st.n > bodyMaxN) {
+        bodyMaxN = st.n;
+        bodyRoot = r;
+      }
+      const cx = st.sumX / st.n;
+      const avgR = st.sumR / st.n;
+      const avgB = st.sumB / st.n;
+      // 独立橙色鸭/鹅蹼岛：底部着地、左右对称偏移、高度低于肚腩下沿
+      if (st.minY < -0.095 && st.maxY < -0.015 && Math.abs(cx) > 0.045 && st.n < 160 && avgR > avgB * 2.0) {
+        footRole.set(r, {
+          code: cx > 0 ? 1 : 2,
+          px: cx,
+          py: st.maxY - 0.012,
+          pz: 0.004,
+        });
+      }
+    }
+    const rigInfo = new Float32Array(vc * 4);
+    const partPiv = new Float32Array(vc * 3);
+    const spanY = Math.max(0.05, y1 - y0);
+    for (let i = 0; i < vc; i++) {
+      const f = footRole.get(roots[i]);
+      if (f) {
+        rigInfo[i * 4] = f.code;
+        rigInfo[i * 4 + 1] = 0;
+        rigInfo[i * 4 + 2] = 0;
+        rigInfo[i * 4 + 3] = f.code === 1 ? 1 : -1;
+        partPiv[i * 3] = f.px;
+        partPiv[i * 3 + 1] = f.py;
+        partPiv[i * 3 + 2] = f.pz;
+      } else {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        // 仅对主躯干连通分量后翘尾羽施加 wTail，腰带/带扣/披风等独立装饰环绝不拉扯变形！
+        const isMainBody = roots[i] === bodyRoot;
+        const wTail =
+          isMainBody && y > -0.02 && y < (isGoose ? 0.28 : 0.22) && Math.abs(x) < 0.16
+            ? smoothstep01(-0.228, -0.345, z) * smoothstep01(0.16, 0.08, Math.abs(x))
+            : 0;
+        const tSpine = wTail > 0.05 ? 0 : Math.max(0, Math.min(1, (y - y0) / spanY));
+        rigInfo[i * 4] = 0;
+        rigInfo[i * 4 + 1] = tSpine;
+        rigInfo[i * 4 + 2] = wTail;
+        rigInfo[i * 4 + 3] = isGoose ? 1 : 0;
+        partPiv[i * 3] = 0;
+        partPiv[i * 3 + 1] = yHead;
+        partPiv[i * 3 + 2] = zHead;
+      }
+    }
+    belly.geo.setAttribute('aRigInfo', new THREE.BufferAttribute(rigInfo, 4));
+    belly.geo.setAttribute('aPartPivot', new THREE.BufferAttribute(partPiv, 3));
+  }
+
+  // 2) head: 检测左右独立极简黑豆眼岛（实现真实眨眼、开心眯眼与怒目瞪眼！）
+  {
+    const { vc, roots, stats } = buildComps(head.geo);
+    const eyeRole = new Map<number, { code: number; px: number; py: number; pz: number }>();
+    for (const [r, st] of stats) {
+      const cx = st.sumX / st.n;
+      const cy = st.sumY / st.n;
+      const cz = st.sumZ / st.n;
+      const avgR = st.sumR / st.n;
+      const avgG = st.sumG / st.n;
+      const avgB = st.sumB / st.n;
+      if (avgR < 0.025 && avgG < 0.025 && avgB < 0.025 && cz > 0.06 && Math.abs(cx) > 0.03 && st.n < 220) {
+        eyeRole.set(r, { code: cx > 0 ? 4 : 5, px: cx, py: cy, pz: cz });
+      }
+    }
+    const rigInfo = new Float32Array(vc * 4);
+    const partPiv = new Float32Array(vc * 3);
+    for (let i = 0; i < vc; i++) {
+      const e = eyeRole.get(roots[i]);
+      if (e) {
+        rigInfo[i * 4] = e.code;
+        rigInfo[i * 4 + 1] = 0;
+        rigInfo[i * 4 + 2] = 0;
+        rigInfo[i * 4 + 3] = e.code === 4 ? 1 : -1;
+        partPiv[i * 3] = e.px;
+        partPiv[i * 3 + 1] = e.py;
+        partPiv[i * 3 + 2] = e.pz;
+      } else {
+        rigInfo[i * 4] = 3;
+      }
+    }
+    head.geo.setAttribute('aRigInfo', new THREE.BufferAttribute(rigInfo, 4));
+    head.geo.setAttribute('aPartPivot', new THREE.BufferAttribute(partPiv, 3));
+  }
+
+  // 3) 其余刚性骨骼部位（wingL / wingR / jaw / bandTail / neck）补齐默认属性（partCode = 3）
+  for (const [pName, part] of Object.entries(parts)) {
+    if (pName === 'belly' || pName === 'head') continue;
+    const vc = part.geo.getAttribute('position').count;
+    const rigInfo = new Float32Array(vc * 4);
+    for (let i = 0; i < vc; i++) rigInfo[i * 4] = 3;
+    part.geo.setAttribute('aRigInfo', new THREE.BufferAttribute(rigInfo, 4));
+    part.geo.setAttribute('aPartPivot', new THREE.BufferAttribute(new Float32Array(vc * 3), 3));
+  }
+}
 
 const SRGB_LUT = new Float32Array(256);
 for (let i = 0; i < 256; i++) {
@@ -155,6 +359,9 @@ export function parseDkv1Bytes(bytes: Uint8Array): void {
 
       parts[partName] = { pivot: [pivX, pivY, pivZ], geo };
     }
+    if (modelName.startsWith('char:')) {
+      annotateCharacterRigAttrs(parts);
+    }
     modelCache.set(modelName, parts);
   }
   decoded = true;
@@ -183,10 +390,17 @@ function initDuckovModels(): Promise<void> {
 
 export const duckovModelsReady: Promise<void> = initDuckovModels();
 
+const MODEL_ALIASES: Record<string, string> = {
+  'proj:dynamite': 'weap:dynamite',
+  'proj:sheep': 'weap:sheep',
+};
+
 export function hasDuckovModel(id: string): boolean {
-  return modelCache.has(id);
+  const realId = MODEL_ALIASES[id] ?? id;
+  return modelCache.has(realId);
 }
 
 export function getDuckovModel(id: string): DuckovModelParts | null {
-  return modelCache.get(id) ?? null;
+  const realId = MODEL_ALIASES[id] ?? id;
+  return modelCache.get(realId) ?? null;
 }

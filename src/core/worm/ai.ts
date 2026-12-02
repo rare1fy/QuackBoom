@@ -1,9 +1,11 @@
 // 智能虫兵 AI：网格真弹道试射评估（计入风偏/重力/弹跳/击飞落水/友伤规避）+ 节奏化演出与撤离逃生
 import {
+  CHARGE_RATE,
   FUSE_WEAPONS,
   HALF_W,
   SIM_CFG,
   WEAPONS,
+  calcLaunchSpeed,
   type WeaponId,
   type WeaponSpec,
 } from './data';
@@ -200,7 +202,11 @@ export class WormAi {
       plan.weapon !== 'dynamite' &&
       plan.weapon !== 'airstrike' &&
       plan.weapon !== 'sheep' &&
-      plan.weapon !== 'firepunch'
+      plan.weapon !== 'firepunch' &&
+      plan.weapon !== 'girder' &&
+      plan.weapon !== 'teleport' &&
+      plan.weapon !== 'drill' &&
+      plan.weapon !== 'parachute'
     ) {
       const diff = plan.aim - actor.aim;
       if (Math.abs(diff) > 0.032 && !sim.charging) {
@@ -212,12 +218,12 @@ export class WormAi {
     // 8. 蓄力推进或瞬发开火
     const spec = WEAPONS[plan.weapon];
     if (spec.charge) {
-      const targetPower = clamp(plan.power, 0.12, 1);
+      const targetPower = clamp(plan.power, 0.08, 1);
       if (!sim.charging) {
         out.charging = true;
         return out;
       }
-      if (sim.charge + dt * 0.8 < targetPower) {
+      if (sim.charge + dt * CHARGE_RATE < targetPower) {
         out.charging = true;
         return out;
       }
@@ -311,7 +317,7 @@ export class WormAi {
 
   private isSafeStep(sim: Sim, actor: Worm, dir: 1 | -1): boolean {
     const nx = actor.x + dir * 0.9;
-    if (Math.abs(nx) > HALF_W - 1.2) return false;
+    if (Math.abs(nx) > sim.terrain.halfW - 1.2) return false;
     // 检查前方脚下是否有高出水面陆地（允许向下落 <= 2.8m 的安全矮阶台）
     let hasGround = false;
     for (let dy = 0.7; dy >= -2.6; dy -= 0.35) {
@@ -332,7 +338,7 @@ export class WormAi {
   private isSafeJump(sim: Sim, actor: Worm, dir: 1 | -1): boolean {
     for (const dist of [1.8, 2.8, 3.6]) {
       const lx = actor.x + dir * dist;
-      if (Math.abs(lx) > HALF_W - 1.2) continue;
+      if (Math.abs(lx) > sim.terrain.halfW - 1.2) continue;
       const sy = sim.terrain.surfaceY(lx);
       if (sy > sim.waterY + 0.5 && Math.abs(sy - actor.y) < 3.5) {
         return true;
@@ -458,9 +464,10 @@ export class WormAi {
       sim.canUse(actor.team, 'jetpack')
     ) {
       const nearest = this.nearestEnemy(actor, enemies);
-      const midX = clamp((actor.x + nearest.x) * 0.5, -HALF_W + 5, HALF_W - 5);
+      const hw = sim.terrain.halfW;
+      const midX = clamp((actor.x + nearest.x) * 0.5, -hw + 4.5, hw - 4.5);
       const surfMid = sim.terrain.surfaceY(midX);
-      const jetX = surfMid > sim.waterY + 1 ? midX : clamp(nearest.x - Math.sign(nearest.x - actor.x || 1) * 4.5, -HALF_W + 5, HALF_W - 5);
+      const jetX = surfMid > sim.waterY + 1 ? midX : clamp(nearest.x - Math.sign(nearest.x - actor.x || 1) * 4.5, -hw + 4.5, hw - 4.5);
       return {
         weapon: 'bazooka',
         facing: nearest.x >= actor.x ? 1 : -1,
@@ -614,7 +621,7 @@ export class WormAi {
   private hasEscapeRunway(sim: Sim, x0: number, y0: number, dir: 1 | -1): boolean {
     for (const d of [1.5, 3.0, 4.4]) {
       const tx = x0 + dir * d;
-      if (Math.abs(tx) > HALF_W - 1.5) return false;
+      if (Math.abs(tx) > sim.terrain.halfW - 1.5) return false;
       const sy = sim.terrain.surfaceY(tx);
       if (sy <= sim.waterY + 0.4 || sy > y0 + 1.5) return false;
     }
@@ -746,7 +753,7 @@ export class WormAi {
     bestFallback: AiPlan | null
   ): AiPlan | null {
     const angles = [-0.45, -0.15, 0.12, 0.34, 0.55, 0.76, 0.98, 1.18, 1.35];
-    const powers = [0.32, 0.48, 0.64, 0.8, 0.96];
+    const powers = [0.22, 0.38, 0.54, 0.72, 0.9];
     const canBazooka = sim.canUse(actor.team, 'bazooka');
     const canCluster = sim.canUse(actor.team, 'cluster');
     const canBanana = sim.canUse(actor.team, 'banana');
@@ -754,7 +761,18 @@ export class WormAi {
     const canHoly = sim.canUse(actor.team, 'holy');
     const canPetrol = sim.canUse(actor.team, 'petrol');
 
-    for (const facing of [-1, 1] as const) {
+    // 朝向剪枝：风力非强逆风时，若全部敌人都在一侧 > 4.5m 外，跳过完全朝反向大海盲射的数百条弹道
+    let hasLeft = Math.abs(sim.wind) > 0.35;
+    let hasRight = hasLeft;
+    if (!hasLeft) {
+      for (const e of enemies) {
+        if (e.x <= sx + 4.5) hasLeft = true;
+        if (e.x >= sx - 4.5) hasRight = true;
+      }
+    }
+    const facings: Array<-1 | 1> = hasLeft && hasRight ? [-1, 1] : hasLeft ? [-1] : [1];
+
+    for (const facing of facings) {
       for (const aim of angles) {
         const ux = facing * Math.cos(aim);
         const uy = Math.sin(aim);
@@ -851,7 +869,7 @@ export class WormAi {
 
         // 3) 延时弹跳手雷 / 破片菠萝弹 / 正宗高弹跳香蕉弹 / 圣光金鸭蛋试射（采用真实弧面法线反射）
         if (canGrenade || canCluster || canBanana || canHoly) {
-          for (const power of [0.42, 0.68, 0.9]) {
+          for (const power of [0.34, 0.6, 0.86]) {
             if (canGrenade) {
               for (const fuse of [2, 3, 4]) {
                 const hitG = this.traceProj(sim, actor.id, ox, oy, ux, uy, power, WEAPONS.grenade, fuse);
@@ -983,7 +1001,7 @@ export class WormAi {
     spec: WeaponSpec,
     bounceFuse: number
   ): { x: number; y: number } | null {
-    const spd = spec.speedMin + power * (spec.speedMax - spec.speedMin);
+    const spd = calcLaunchSpeed(spec, power);
     let x = ox;
     let y = oy;
     let vx = ux * spd;
@@ -1001,7 +1019,7 @@ export class WormAi {
       let nx = x + vx * stepDt;
       let ny = y + vy * stepDt;
 
-      if (ny <= sim.waterY || Math.abs(nx) > HALF_W + 10) {
+      if (ny <= sim.waterY || Math.abs(nx) > sim.terrain.halfW + 10) {
         return null;
       }
 
@@ -1040,13 +1058,17 @@ export class WormAi {
         if (t > 0.12) {
           for (const w of sim.worms) {
             if (!w.alive || w.id === ownerId) continue;
-            if (Math.hypot(nx - w.x, ny - (w.y + 0.5)) < 0.48) {
+            const ddx = nx - w.x;
+            const ddy = ny - (w.y + 0.5);
+            if (ddx * ddx + ddy * ddy < 0.2304) {
               return { x: nx, y: ny };
             }
           }
           for (const b of sim.barrels) {
             if (!b.alive) continue;
-            if (Math.hypot(nx - b.x, ny - (b.y + 0.45)) < 0.46) {
+            const ddx = nx - b.x;
+            const ddy = ny - (b.y + 0.45);
+            if (ddx * ddx + ddy * ddy < 0.2116) {
               return { x: nx, y: ny };
             }
           }
@@ -1072,14 +1094,18 @@ export class WormAi {
     selfY: number
   ): number {
     const hitR = radius * 1.18 + 0.35;
+    const hitR2 = hitR * hitR;
     let score = 0;
 
     for (const w of sim.worms) {
       if (!w.alive) continue;
       const wx = w.id === actor.id ? selfX : w.x;
       const wy = (w.id === actor.id ? selfY : w.y) + 0.5;
-      const d = Math.hypot(wx - bx, wy - by);
-      if (d >= hitR) continue;
+      const ddx = wx - bx;
+      const ddy = wy - by;
+      const d2 = ddx * ddx + ddy * ddy;
+      if (d2 >= hitR2) continue;
+      const d = Math.sqrt(d2);
 
       const rawT = Math.max(0, 1 - d / hitR);
       const t = Math.pow(rawT, 1.12);
@@ -1181,8 +1207,8 @@ export class WormAi {
     } else if (plan.weapon === 'airstrike' && plan.targetX !== undefined) {
       plan.targetX = clamp(
         plan.targetX + sim.rng.range(-3.2, 3.2) * err,
-        -HALF_W + 2,
-        HALF_W - 2
+        -sim.terrain.halfW + 2,
+        sim.terrain.halfW - 2
       );
     }
     return plan;

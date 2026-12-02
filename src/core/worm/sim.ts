@@ -4,7 +4,13 @@ import type { HeroId, SquadDeployUnit, StageSpec } from './campaign';
 import type { GraveId } from './cosmetics';
 import {
   CARD_COSTS,
+  CHARGE_MIN,
+  CHARGE_RATE,
   FUSE_WEAPONS,
+  GIRDER_ANGLES_DEG,
+  GIRDER_HALF_LEN_LONG,
+  GIRDER_HALF_LEN_SHORT,
+  GIRDER_HALF_THICK,
   HALF_W,
   JETPACK_DROP_WEAPONS,
   MAX_CARD_MANA,
@@ -13,6 +19,7 @@ import {
   WEAPON_IDS,
   WEAPONS,
   WIND_ACCEL,
+  calcLaunchSpeed,
   type BiomeId,
   type BirdKind,
   type MoveStyle,
@@ -23,6 +30,7 @@ import {
 } from './data';
 import type { SimSnapshot } from '../net/protocol';
 import { CALLOUTS, DUCK_NAMES, GOOSE_NAMES, MUTATOR_TEXT, SPECIES_ROSTER } from './names';
+import { getMapSpec, type MapId } from './maps';
 import { Rng } from './rng';
 import { Terrain } from './terrain';
 
@@ -35,7 +43,10 @@ export interface SimOpts {
   playRule?: PlayRule;
   mutators?: MutatorId[];
   stage?: StageSpec;
+  mapId?: MapId;
   biome?: BiomeId;
+  /** 联机/乱斗开启确定性微起伏与 50% 镜像翻转，单人闯关默认 false 锁定手工精准地形 */
+  microVariant?: boolean;
   atkMul?: number;
   playerMaxHp?: number;
   squad?: SquadDeployUnit[];
@@ -109,6 +120,13 @@ export interface Worm {
   jumpBufT?: number;
   backflipBufT?: number;
   turnHoldT?: number;
+  /** 忍者钩绳单摆悬挂状态 */
+  rope?: { ax: number; ay: number; len: number; active: boolean };
+  /** 顺风降落伞展开状态（限速缓降 + 顺风飘移 + 免摔伤） */
+  parachute?: boolean;
+  /** 垂直气锤钻地剩余时长（秒）及钻挖节拍 */
+  pneumaticT?: number;
+  pneumaticCarveAcc?: number;
 }
 
 export type ProjKind =
@@ -190,6 +208,8 @@ export interface Barrel {
   id: number;
   x: number;
   y: number;
+  vx: number;
+  vy: number;
   hp: number;
   alive: boolean;
 }
@@ -307,6 +327,12 @@ export type WormEv =
   | { type: 'waterRise'; waterY: number }
   | { type: 'jump'; wormId: number; backflip: boolean }
   | { type: 'swap'; x0: number; y0: number; x1: number; y1: number }
+  | { type: 'girder'; x: number; y: number; angle: number; halfLen: number; halfThick: number }
+  | { type: 'teleport'; wormId: number; x0: number; y0: number; x1: number; y1: number }
+  | { type: 'rope'; wormId: number; attached: boolean; ax: number; ay: number; x: number; y: number }
+  | { type: 'pneumatic'; wormId: number; x: number; y: number }
+  | { type: 'parachute'; wormId: number; open: boolean; x: number; y: number }
+  | { type: 'turnLoss'; wormId: number; x: number; y: number }
   | { type: 'coin'; x: number; y: number; amount: number }
   | { type: 'banner'; text: string; sub?: string; tone?: 'red' | 'blue' | 'gold' };
 
@@ -321,6 +347,10 @@ export interface TurnIntent {
   selectWeapon?: WeaponId;
   cycleOption?: boolean;
   targetX?: number;
+  /** 钢梁建造与定点传送的目标世界 Y 坐标 */
+  targetY?: number;
+  girderAngleIdx?: number;
+  girderLong?: boolean;
   toggleJet?: boolean;
   /** 愤怒的小鸟式全向拉弓直瞄输入（保留兼容实验室模式） */
   slingAim?: { facing: 1 | -1; aim: number; power: number };
@@ -387,6 +417,11 @@ export class Sim {
   grenadeFuse: number;
   strikeDir: 1 | -1;
   targetX: number;
+  /** 战术钢梁与定点传送的目标世界 Y 坐标 */
+  targetY: number;
+  /** 战术钢梁当前倾角索引（0..5 对应 GIRDER_ANGLES_DEG）与长短切换 */
+  girderAngleIdx: number;
+  girderLong: boolean;
   charge: number;
   charging: boolean;
   shotsLeft: number;
@@ -453,6 +488,8 @@ export class Sim {
   private pendingExplosions: PendingExplosion[] = [];
   private nonChargeConsumed = false;
   private jetActivatedThisTurn = false;
+  private ropeActivatedThisTurn = false;
+  private turnLossTriggered = false;
   private swappedThisTurn = false;
   private eggBannerShownThisTurn = false;
   private mineBeepAcc = new Map<number, number>();
@@ -481,7 +518,14 @@ export class Sim {
     this.coinsEarnedInMatch = 0;
 
     this.rng = new Rng(this.seed ^ 0x27d4eb2d);
-    this.terrain = new Terrain(this.seed, this.stage?.biome ?? opts?.biome);
+    const resolvedMapId = this.stage?.mapId ?? opts?.mapId;
+    const resolvedBiome = this.stage?.biome ?? opts?.biome;
+    const useMicroVariant = this.stage ? false : (opts?.microVariant ?? false);
+    this.terrain = new Terrain(this.seed, {
+      mapId: resolvedMapId,
+      biome: resolvedBiome,
+      microVariant: useMicroVariant,
+    });
     this.ai = new WormAi();
 
     this.worms = [];
@@ -494,8 +538,8 @@ export class Sim {
     this.ammo = [makeTeamAmmo(), makeTeamAmmo()];
     this.retreatMax = SIM_CFG.retreatSec;
 
-    this.waterY = 2.1;
-    this.waterTargetY = 2.1;
+    this.waterY = this.terrain.initialWaterY;
+    this.waterTargetY = this.terrain.initialWaterY;
     this.round = 1;
     this.totalTurns = 1;
     if (this.stage?.fixedWind !== undefined) {
@@ -537,6 +581,9 @@ export class Sim {
     this.grenadeFuse = WEAPONS.grenade.fuse ?? 3;
     this.strikeDir = 1;
     this.targetX = this.findInitialTargetX(0);
+    this.targetY = Math.max(this.waterY + 3.2, (this.worms[0]?.y ?? 8) + 2.2);
+    this.girderAngleIdx = 0;
+    this.girderLong = false;
     this.charge = 0;
     this.charging = false;
     this.shotsLeft = 2;
@@ -659,6 +706,9 @@ export class Sim {
       grenadeFuse: this.grenadeFuse,
       strikeDir: this.strikeDir,
       targetX: +this.targetX.toFixed(3),
+      targetY: +this.targetY.toFixed(3),
+      girderAngleIdx: this.girderAngleIdx,
+      girderLong: this.girderLong,
       charge: hideCharge ? 0 : +this.charge.toFixed(3),
       charging: this.charging,
       shotsLeft: this.shotsLeft,
@@ -704,6 +754,16 @@ export class Sim {
         heroId: w.heroId,
         skid: !!w.skid,
         drilling: (w.drillT ?? 0) > 0,
+        pneumatic: (w.pneumaticT ?? 0) > 0,
+        parachute: !!w.parachute,
+        rope: w.rope?.active
+          ? {
+              ax: +w.rope.ax.toFixed(3),
+              ay: +w.rope.ay.toFixed(3),
+              len: +w.rope.len.toFixed(3),
+              active: true,
+            }
+          : undefined,
         pendingDeath: !!w.pendingDeath,
         turnDmg: w.turnDmg ?? 0,
       })),
@@ -734,6 +794,8 @@ export class Sim {
         id: b.id,
         x: +b.x.toFixed(3),
         y: +b.y.toFixed(3),
+        vx: +b.vx.toFixed(3),
+        vy: +b.vy.toFixed(3),
         hp: b.hp,
         alive: b.alive,
       })),
@@ -800,6 +862,9 @@ export class Sim {
     if (!isMyTurn || !opts?.preserveLocalAim) {
       this.weapon = snap.weapon;
       this.targetX = snap.targetX;
+      if (snap.targetY !== undefined) this.targetY = snap.targetY;
+      if (snap.girderAngleIdx !== undefined) this.girderAngleIdx = snap.girderAngleIdx;
+      if (snap.girderLong !== undefined) this.girderLong = snap.girderLong;
     }
     this.grenadeFuse = snap.grenadeFuse;
     this.strikeDir = snap.strikeDir;
@@ -883,12 +948,19 @@ export class Sim {
       w.hat = sw.hat;
       w.slot = sw.slot;
       w.skid = !!sw.skid;
+      w.parachute = !!sw.parachute;
+      w.rope = sw.rope?.active ? { ...sw.rope } : undefined;
       w.pendingDeath = !!sw.pendingDeath;
       w.turnDmg = sw.turnDmg ?? 0;
       if (sw.drilling) {
         w.drillT = Math.max(w.drillT ?? 0, 0.25);
       } else {
         w.drillT = 0;
+      }
+      if (sw.pneumatic) {
+        w.pneumaticT = Math.max(w.pneumaticT ?? 0, 0.25);
+      } else {
+        w.pneumaticT = 0;
       }
     }
 
@@ -911,7 +983,11 @@ export class Sim {
       ownerId: -1,
       burnAcc: 0,
     }));
-    this.barrels = snap.barrels.map((b) => ({ ...b }));
+    this.barrels = snap.barrels.map((b) => ({
+      ...b,
+      vx: b.vx ?? 0,
+      vy: b.vy ?? 0,
+    }));
     this.mines = snap.mines.map((m) => ({ ...m }));
     this.crates = snap.crates.map((c) => ({ ...c }));
     this.graves = snap.graves.map((g) => ({ ...g }));
@@ -945,7 +1021,15 @@ export class Sim {
       !this.activeWorm.pendingDeath
     ) {
       const aw = this.activeWorm;
-      if (!this.charging && !aw.jetpack && this.weapon !== 'airstrike') {
+      const isCursorTool =
+        this.weapon === 'airstrike' || this.weapon === 'girder' || this.weapon === 'teleport';
+      if (
+        !this.charging &&
+        !aw.jetpack &&
+        !aw.parachute &&
+        !aw.rope?.active &&
+        !isCursorTool
+      ) {
         if (Math.abs(localIntent.moveX) > 0.01) {
           predictedId = aw.id;
           const dir: 1 | -1 = localIntent.moveX > 0 ? 1 : -1;
@@ -972,7 +1056,7 @@ export class Sim {
       if (!w.alive || w.id === predictedId) continue;
       if (w.hurtT > 0) w.hurtT = Math.max(0, w.hurtT - cdt);
       if (!w.grounded || Math.abs(w.vx) > 0.06 || Math.abs(w.vy) > 0.06) {
-        const nx = clamp(w.x + w.vx * cdt, -HALF_W - 3, HALF_W + 3);
+        const nx = clamp(w.x + w.vx * cdt, -this.terrain.halfW - 3, this.terrain.halfW + 3);
         const ny = w.y + w.vy * cdt;
         if (!this.terrain.solidWorld(nx, ny + 0.18)) {
           w.x = nx;
@@ -1092,6 +1176,33 @@ export class Sim {
     return w && w.alive ? w : null;
   }
 
+  /** 当前钢梁规格辅助查询（供渲染虚影与放置校验共享） */
+  girderHalfLen(): number {
+    return this.girderLong ? GIRDER_HALF_LEN_LONG : GIRDER_HALF_LEN_SHORT;
+  }
+
+  girderAngleRad(): number {
+    const deg = GIRDER_ANGLES_DEG[this.girderAngleIdx % GIRDER_ANGLES_DEG.length] ?? 0;
+    return (deg * Math.PI) / 180;
+  }
+
+  canPlaceCurrentGirder(): boolean {
+    return this.terrain.canPlaceGirder(
+      this.targetX,
+      this.targetY,
+      this.girderAngleRad(),
+      this.girderHalfLen(),
+      GIRDER_HALF_THICK,
+      this.waterY,
+      this.worms
+    );
+  }
+
+  canTeleportCurrent(): boolean {
+    const sc = this.activeWorm?.bodyScale || 1;
+    return this.terrain.canTeleportTo(this.targetX, this.targetY, this.waterY, sc);
+  }
+
   canUse(team: 0 | 1, w: WeaponId): boolean {
     if (this.mutators.has('roulette')) {
       return w === this.rouletteWeapon;
@@ -1108,6 +1219,9 @@ export class Sim {
       ) {
         return true;
       }
+      if (w === 'rope' && this.ropeActivatedThisTurn) {
+        return true;
+      }
       return this.cardHand.includes(w) && this.cardMana >= CARD_COSTS[w];
     }
     if (WEAPONS[w].ammo < 0) return true;
@@ -1117,6 +1231,9 @@ export class Sim {
       this.activeTeam === team &&
       (this.activeWorm?.fuel ?? 0) > 0
     ) {
+      return true;
+    }
+    if (w === 'rope' && this.ropeActivatedThisTurn && this.activeTeam === team) {
       return true;
     }
     return this.ammo[team][w] > 0;
@@ -1164,6 +1281,10 @@ export class Sim {
       'sheep',
       'petrol',
       'blowtorch',
+      'drill',
+      'girder',
+      'rope',
+      'teleport',
       'airstrike',
       'jetpack',
     ];
@@ -1177,7 +1298,7 @@ export class Sim {
       kind,
       weapon,
       x,
-      y: 27.2,
+      y: this.terrain.worldH - 0.8,
       vy: -3.2,
       chute: true,
       alive: true,
@@ -1242,11 +1363,11 @@ export class Sim {
 
     if (spec.charge) {
       const p = clamp(
-        power ?? (this.charging ? Math.max(0.16, this.charge) : 0.56),
-        0.08,
+        power ?? (this.charging ? Math.max(CHARGE_MIN, this.charge) : 0.45),
+        CHARGE_MIN,
         1
       );
-      const spd = spec.speedMin + p * (spec.speedMax - spec.speedMin);
+      const spd = calcLaunchSpeed(spec, p);
       let x = ox;
       let y = oy;
       let vx = dx * spd;
@@ -1266,6 +1387,26 @@ export class Sim {
         }
         x = nx;
         y = ny;
+      }
+      return pts;
+    }
+
+    if (this.weapon === 'rope') {
+      const ray = this.terrain.raycast(w.x, w.y + 0.52, dx, dy, 14.5);
+      const maxD = ray.hit ? ray.dist : 14.5;
+      const n = Math.max(2, steps);
+      for (let i = 0; i < n; i++) {
+        const d = (maxD * i) / (n - 1);
+        pts.push({ x: w.x + dx * d, y: w.y + 0.52 + dy * d });
+      }
+      return pts;
+    }
+
+    if (this.weapon === 'drill') {
+      const n = Math.min(6, Math.max(2, steps));
+      for (let i = 0; i < n; i++) {
+        const d = (3.8 * i) / (n - 1);
+        pts.push({ x: w.x, y: Math.max(this.waterY + 0.2, w.y - d) });
       }
       return pts;
     }
@@ -1329,8 +1470,8 @@ export class Sim {
     const ox = w.x + dx * 0.44;
     const oy = w.y + 0.55;
     const pts: Array<{ x: number; y: number }> = [];
-    const p = clamp(power ?? (this.charging ? Math.max(0.12, this.charge) : 0.56), 0.1, 1);
-    const spd = spec.speedMin + p * (spec.speedMax - spec.speedMin);
+    const p = clamp(power ?? (this.charging ? Math.max(CHARGE_MIN, this.charge) : 0.45), CHARGE_MIN, 1);
+    const spd = calcLaunchSpeed(spec, p);
 
     // 采用与 stepProjs 完全一致的 1/60s 物理子步长与弹跳手雷真实弧面法线弹跳引信！
     const dt = 1 / 60;
@@ -1383,7 +1524,7 @@ export class Sim {
         return { pts, impacted: true, hitEnemy: false };
       }
 
-      if (Math.abs(nx) > HALF_W + 6) {
+      if (Math.abs(nx) > this.terrain.halfW + 6) {
         pts.push({ x: nx, y: ny });
         return { pts, impacted: false, hitEnemy: false };
       }
@@ -1495,6 +1636,9 @@ export class Sim {
           intent.cycleOption ||
           intent.selectWeapon !== undefined ||
           intent.targetX !== undefined ||
+          intent.targetY !== undefined ||
+          intent.girderAngleIdx !== undefined ||
+          intent.girderLong !== undefined ||
           Math.abs(intent.moveX) > 0.01 ||
           Math.abs(intent.aimY) > 0.01);
 
@@ -1520,6 +1664,7 @@ export class Sim {
             fireRelease: false,
             firePower: intent.firePower,
             targetX: intent.targetX,
+            targetY: intent.targetY,
             aimDirect: intent.aimDirect,
             slingAim: intent.slingAim,
           };
@@ -1553,6 +1698,8 @@ export class Sim {
       const actor = this.activeWorm;
       if (actor && (actor.drillT ?? 0) > 0) {
         this.stepBlowtorch(actor, dt, intent, evs);
+      } else if (actor && (actor.pneumaticT ?? 0) > 0) {
+        this.stepPneumaticDrill(actor, dt, intent, evs);
       } else {
         this.handleTurnInput(dt, intent, evs);
       }
@@ -1576,6 +1723,14 @@ export class Sim {
         this.enterSettle();
         return;
       }
+      // 百战天虫原版核心规则：行动角色在本回合中因摔伤/踩雷/灼烧/自爆受创，立即丧失控制权并结束本回合！
+      if (this.turnLossTriggered) {
+        this.turnLossTriggered = false;
+        evs.push({ type: 'turnLoss', wormId: actor.id, x: actor.x, y: actor.y });
+        evs.push({ type: 'banner', text: CALLOUTS.turn_loss, tone: 'red' });
+        this.enterSettle();
+        return;
+      }
       // 若场上某一队已经全灭，立即进入结算收尾
       if (this.hasTeamWiped()) {
         this.enterSettle();
@@ -1584,7 +1739,7 @@ export class Sim {
       this.turnTimer -= dt;
       if (this.turnTimer <= 0) {
         if (this.charging && WEAPONS[this.weapon].charge) {
-          this.fireActiveWeapon(actor, Math.max(0.15, this.charge), evs);
+          this.fireActiveWeapon(actor, Math.max(CHARGE_MIN, this.charge), evs);
         } else if (this.wegoQueued) {
           const q = this.wegoQueued;
           this.wegoQueued = null;
@@ -1603,10 +1758,15 @@ export class Sim {
             );
           }
           actor.jetpack = false;
+          actor.parachute = false;
+          if (actor.rope) actor.rope.active = false;
           this.enterRetreat();
         } else {
           actor.jetpack = false;
+          actor.parachute = false;
+          if (actor.rope) actor.rope.active = false;
           actor.drillT = 0;
+          actor.pneumaticT = 0;
           this.enterSettle();
         }
       }
@@ -1644,6 +1804,7 @@ export class Sim {
         this.pendingExplosions.length > 0 ||
         this.fires.length > 0 ||
         this.worms.some((w) => w.alive && (!w.grounded || w.sliding || w.skid || (w.getupT ?? 0) > 0)) ||
+        this.barrels.some((b) => b.alive && Math.hypot(b.vx, b.vy) > 0.25) ||
         this.mines.some(
           (m) => m.alive && (m.triggered || Math.hypot(m.vx, m.vy) > 0.25)
         ) ||
@@ -1702,6 +1863,8 @@ export class Sim {
     // 主动结束当前回合（如抽牌模式提前收手）
     if (intent.endTurn) {
       w.jetpack = false;
+      w.parachute = false;
+      if (w.rope) w.rope.active = false;
       w.moveGoalX = null;
       this.enterSettle();
       return;
@@ -1723,7 +1886,7 @@ export class Sim {
       }
     }
 
-    // 切换武器（猎枪已开第一发且剩 1 发时锁定猎枪完成二连射；喷气飞行中切出可空投武器可保持悬空！）
+    // 切换武器（猎枪已开第一发且剩 1 发时锁定猎枪完成二连射；喷气/钩绳/降落伞悬空中切出可空投武器可保持悬空！）
     if (
       intent.selectWeapon &&
       intent.selectWeapon !== this.weapon &&
@@ -1734,15 +1897,26 @@ export class Sim {
         this.charging = false;
         this.charge = 0;
         this.nonChargeConsumed = false;
-        if (
-          this.weapon !== 'jetpack' &&
-          !JETPACK_DROP_WEAPONS.has(this.weapon) &&
-          w.jetpack
-        ) {
+        const keepAirborne = JETPACK_DROP_WEAPONS.has(this.weapon);
+        if (this.weapon !== 'jetpack' && !keepAirborne && w.jetpack) {
           w.jetpack = false;
+        }
+        if (this.weapon !== 'rope' && !keepAirborne && w.rope?.active) {
+          w.rope.active = false;
+        }
+        if (this.weapon !== 'parachute' && !keepAirborne && w.parachute) {
+          w.parachute = false;
         }
         if (this.weapon === 'airstrike') {
           this.targetX = this.findInitialTargetX(w.team);
+        } else if (this.weapon === 'girder') {
+          this.targetX = clamp(w.x + w.facing * 2.6, -this.terrain.halfW + 2.5, this.terrain.halfW - 2.5);
+          this.targetY = clamp(w.y + 1.6, this.waterY + 1.2, this.terrain.worldH - 2.0);
+        } else if (this.weapon === 'teleport') {
+          const tx = clamp(w.x + w.facing * 6.5, -this.terrain.halfW + 2, this.terrain.halfW - 2);
+          const sy = this.terrain.surfaceY(tx);
+          this.targetX = tx;
+          this.targetY = clamp(sy > this.waterY + 0.8 ? sy + 0.25 : w.y + 2.2, this.waterY + 1.2, this.terrain.worldH - 2.0);
         }
       }
     }
@@ -1752,28 +1926,49 @@ export class Sim {
       this.slingLeapArmed = !this.slingLeapArmed;
     }
 
-    // 副按钮调节（手雷/破片/香蕉引信 1..5 秒 / 空袭轰炸方向）
+    // 副按钮调节（手雷/破片/香蕉引信 1..5 秒 / 空袭轰炸方向 / 战术钢梁 6 档倾角×长短切换）
     if (intent.cycleOption) {
       if (FUSE_WEAPONS.has(this.weapon)) {
         this.grenadeFuse = (this.grenadeFuse % 5) + 1;
       } else if (this.weapon === 'airstrike') {
         this.strikeDir = this.strikeDir === 1 ? -1 : 1;
+      } else if (this.weapon === 'girder') {
+        const nextIdx = (this.girderAngleIdx + 1) % GIRDER_ANGLES_DEG.length;
+        if (nextIdx === 0) this.girderLong = !this.girderLong;
+        this.girderAngleIdx = nextIdx;
       }
     }
 
-    // 空袭目标横坐标设定
-    if (intent.targetX !== undefined) {
-      this.targetX = clamp(intent.targetX, -HALF_W + 2, HALF_W - 2);
+    if (intent.girderAngleIdx !== undefined) {
+      this.girderAngleIdx =
+        ((intent.girderAngleIdx % GIRDER_ANGLES_DEG.length) + GIRDER_ANGLES_DEG.length) %
+        GIRDER_ANGLES_DEG.length;
     }
+    if (intent.girderLong !== undefined) {
+      this.girderLong = intent.girderLong;
+    }
+
+    // 空袭 / 钢梁 / 定点传送目标坐标设定
+    if (intent.targetX !== undefined) {
+      this.targetX = clamp(intent.targetX, -this.terrain.halfW + 1.2, this.terrain.halfW - 1.2);
+    }
+    if (intent.targetY !== undefined) {
+      this.targetY = clamp(intent.targetY, this.waterY + 0.4, this.terrain.worldH - 1.2);
+    }
+
+    const isCursorTool =
+      this.weapon === 'airstrike' || this.weapon === 'girder' || this.weapon === 'teleport';
 
     // 全岛不限距点地走位：点哪跑到哪，无距离上限，断崖自动刹停！
     if (
       intent.tapMoveX !== undefined &&
       this.moveStyle === 'tap' &&
       !w.jetpack &&
-      this.weapon !== 'airstrike'
+      !w.parachute &&
+      !w.rope?.active &&
+      !isCursorTool
     ) {
-      w.moveGoalX = clamp(intent.tapMoveX, -HALF_W + 1.2, HALF_W - 1.2);
+      w.moveGoalX = clamp(intent.tapMoveX, -this.terrain.halfW + 1.2, this.terrain.halfW - 1.2);
     }
 
     // 百战天虫独立调角滑杆 / 量角器锁角输入（纯粹定角，绝不触发蓄力或打断走位节奏）
@@ -1791,7 +1986,7 @@ export class Sim {
       w.aim = clamp(intent.slingAim.aim, AIM_MIN, AIM_MAX);
       if (intent.charging) {
         this.charging = true;
-        this.charge = clamp(intent.slingAim.power, 0.08, 1);
+        this.charge = clamp(intent.slingAim.power, CHARGE_MIN, 1);
       }
     }
 
@@ -1800,8 +1995,12 @@ export class Sim {
       this.toggleJetpack(w, evs);
     }
 
-    // 喷气背囊飞行操控（不结束回合）
-    if (w.jetpack) {
+    // 1) 忍者钩绳单摆悬吊操控（支持左右荡力加速、上下收放绳长、跳跃弹射脱钩、悬空投弹）
+    if (w.rope?.active) {
+      this.stepRopeControl(w, dt, intent, evs);
+    }
+    // 2) 喷气背囊飞行操控（不结束回合）
+    else if (w.jetpack) {
       if (Math.abs(intent.moveX) > 0.01) {
         w.facing = intent.moveX > 0 ? 1 : -1;
         w.vx = clamp(w.vx + intent.moveX * 22 * dt, -8.5, 8.5);
@@ -1811,12 +2010,12 @@ export class Sim {
 
       const thrustUp = intent.aimY > 0.05 || intent.jump;
       if (thrustUp) {
-        w.vy = clamp(w.vy + 32 * dt, -6.0, 9.0);
+        w.vy = clamp(w.vy + 36 * dt, -6.0, 9.0);
       } else if (intent.aimY < -0.1) {
         w.vy = clamp(w.vy - 10 * dt, -8.0, 8.0);
       } else {
         // 悬停微降
-        w.vy = clamp(w.vy + (SIM_CFG.gravity * 0.65) * dt, -3.5, 8.0);
+        w.vy = clamp(w.vy + SIM_CFG.gravity * 0.72 * dt, -3.2, 8.0);
       }
       w.grounded = false;
 
@@ -1826,14 +2025,25 @@ export class Sim {
       if (w.fuel <= 0) {
         w.jetpack = false;
       }
+    }
+    // 3) 顺风降落伞缓降操控（风偏飘移 + 左右微控，落地自动收伞零摔伤不丢回合）
+    else if (w.parachute) {
+      this.stepParachuteControl(w, dt, intent);
     } else if (!w.sliding) {
-      // 常规或点地翻滚地面操控
-      if (this.weapon === 'airstrike') {
+      // 常规、光标定位类道具或点地翻滚地面操控
+      if (isCursorTool) {
         if (Math.abs(intent.moveX) > 0.01 && intent.targetX === undefined) {
           this.targetX = clamp(
-            this.targetX + intent.moveX * 14 * dt,
-            -HALF_W + 2,
-            HALF_W - 2
+            this.targetX + intent.moveX * 12 * dt,
+            -this.terrain.halfW + 1.5,
+            this.terrain.halfW - 1.5
+          );
+        }
+        if ((this.weapon === 'girder' || this.weapon === 'teleport') && Math.abs(intent.aimY) > 0.01 && intent.targetY === undefined) {
+          this.targetY = clamp(
+            this.targetY + intent.aimY * 11 * dt,
+            this.waterY + 0.5,
+            this.terrain.worldH - 1.5
           );
         }
       } else if (!this.charging) {
@@ -1847,8 +2057,8 @@ export class Sim {
         }
       }
 
-      if (!intent.slingAim && Math.abs(intent.aimY) > 0.005) {
-        w.aim = clamp(w.aim + intent.aimY * 1.75 * dt, AIM_MIN, AIM_MAX);
+      if (!isCursorTool && !intent.slingAim && Math.abs(intent.aimY) > 0.005) {
+        w.aim = clamp(w.aim + intent.aimY * 1.65 * dt, AIM_MIN, AIM_MAX);
       }
     }
 
@@ -1878,14 +2088,16 @@ export class Sim {
       return;
     }
 
-    // 武器蓄力与开火处理（支持百战天虫往返蓄力槽 chargeLevel、按键蓄力、喷气悬空快捷空投与实验室拉弓兼容）
+    // 武器蓄力与开火处理（原版百战天虫单向渐蓄 + 满格自动发射 + 悬空快捷空投）
     const spec = WEAPONS[this.weapon];
-    const jetAirDrop = w.jetpack && JETPACK_DROP_WEAPONS.has(this.weapon);
-    if (spec.charge && !jetAirDrop) {
+    const airborneDrop =
+      (w.jetpack || !!w.rope?.active || !!w.parachute) &&
+      JETPACK_DROP_WEAPONS.has(this.weapon);
+    if (spec.charge && !airborneDrop) {
       if (intent.fireRelease) {
         const p = clamp(
-          intent.firePower > 0 ? intent.firePower : Math.max(0.12, this.charge),
-          0.08,
+          intent.firePower > 0 ? intent.firePower : Math.max(CHARGE_MIN, this.charge),
+          CHARGE_MIN,
           1
         );
         this.charging = false;
@@ -1894,9 +2106,14 @@ export class Sim {
       } else if (intent.charging && this.canUse(w.team, this.weapon)) {
         this.charging = true;
         if (intent.chargeLevel !== undefined) {
-          this.charge = clamp(intent.chargeLevel, 0.08, 1);
+          this.charge = clamp(intent.chargeLevel, CHARGE_MIN, 1);
+          if (this.charge >= 0.998) {
+            this.charging = false;
+            this.charge = 0;
+            this.fireActiveWeapon(w, 1, evs);
+          }
         } else if (!intent.slingAim) {
-          this.charge = Math.min(1, this.charge + 0.78 * dt);
+          this.charge = Math.min(1, this.charge + CHARGE_RATE * dt);
           if (this.charge >= 1) {
             this.charging = false;
             this.charge = 0;
@@ -1904,14 +2121,14 @@ export class Sim {
           }
         }
       } else if (this.charging && !intent.charging) {
-        const p = clamp(Math.max(0.12, this.charge), 0.08, 1);
+        const p = clamp(Math.max(CHARGE_MIN, this.charge), CHARGE_MIN, 1);
         this.charging = false;
         this.charge = 0;
         this.fireActiveWeapon(w, p, evs);
       }
     } else {
-      // 非蓄力武器（含喷气悬空快捷空投）：拉弓模式下等松手发射以便瞄准方向；传统按键支持点按即发
-      if (intent.slingAim && !jetAirDrop) {
+      // 非蓄力武器（含悬空空投、钩绳、钢梁、气锤、传送、降落伞）：拉弓模式等松手；经典按键点按即触发
+      if (intent.slingAim && !airborneDrop) {
         if (intent.fireRelease) {
           this.charging = false;
           this.charge = 0;
@@ -1938,6 +2155,8 @@ export class Sim {
 
     if (intent.endTurn) {
       w.jetpack = false;
+      w.parachute = false;
+      if (w.rope) w.rope.active = false;
       this.enterSettle();
       return;
     }
@@ -1959,6 +2178,18 @@ export class Sim {
       }
     }
 
+    // 忍者钩绳空降投弹后，撤离期可继续利用挂绳荡离爆点！
+    if (w.rope?.active) {
+      this.stepRopeControl(w, dt, intent, evs);
+      return;
+    }
+
+    // 顺风降落伞空降投弹后，撤离期继续安全缓降飘离！
+    if (w.parachute) {
+      this.stepParachuteControl(w, dt, intent);
+      return;
+    }
+
     // 喷气包空降投弹后，撤离期可继续利用剩余燃料飞离爆点！
     if (w.jetpack && w.fuel > 0) {
       if (Math.abs(intent.moveX) > 0.01) {
@@ -1969,11 +2200,11 @@ export class Sim {
       }
       const thrustUp = intent.aimY > 0.05 || intent.jump;
       if (thrustUp) {
-        w.vy = clamp(w.vy + 32 * dt, -6.0, 9.0);
+        w.vy = clamp(w.vy + 36 * dt, -6.0, 9.0);
       } else if (intent.aimY < -0.1) {
         w.vy = clamp(w.vy - 10 * dt, -8.0, 8.0);
       } else {
-        w.vy = clamp(w.vy + SIM_CFG.gravity * 0.65 * dt, -3.5, 8.0);
+        w.vy = clamp(w.vy + SIM_CFG.gravity * 0.72 * dt, -3.2, 8.0);
       }
       w.grounded = false;
       const burn = (Math.abs(intent.moveX) > 0.05 || thrustUp ? 22 : 8) * dt;
@@ -1986,23 +2217,86 @@ export class Sim {
     this.applyWalkAndJump(w, dt, intent, evs);
   }
 
-  /** 贴坡分段地面行走：自动越过弹坑细碎凸起、陡坡自然折减移速、杜绝贴壁卡死 */
+  /** 忍者钩绳单摆悬吊操控（左右施加切向荡力、上下收放绳长、按跳跃弹射飞身脱离） */
+  private stepRopeControl(
+    w: Worm,
+    dt: number,
+    intent: TurnIntent,
+    evs: WormEv[]
+  ): void {
+    const rp = w.rope;
+    if (!rp || !rp.active) return;
+
+    // 跳跃键（或后空翻键）立即松绳并获得百战天虫标志性弹射飞跃！
+    if (intent.jump || intent.backflip) {
+      rp.active = false;
+      w.vx = clamp(w.vx * 1.12 + (Math.abs(intent.moveX) > 0.05 ? Math.sign(intent.moveX) * 1.2 : 0), -12.5, 12.5);
+      w.vy = Math.max(w.vy + 2.8, 5.8);
+      w.grounded = false;
+      w.jumpWindowT = 0;
+      evs.push({
+        type: 'rope',
+        wormId: w.id,
+        attached: false,
+        ax: rp.ax,
+        ay: rp.ay,
+        x: w.x,
+        y: w.y + 0.45,
+      });
+      evs.push({ type: 'jump', wormId: w.id, backflip: false });
+      return;
+    }
+
+    // 上下收放绳长（aimY > 0 收绳上拉，< 0 放绳下降）
+    if (Math.abs(intent.aimY) > 0.05) {
+      rp.len = clamp(rp.len - intent.aimY * 6.4 * dt, 1.15, 14.5);
+    }
+
+    const wy = w.y + 0.45;
+    const rx = w.x - rp.ax;
+    const ry = wy - rp.ay;
+    const dist = Math.hypot(rx, ry) || 0.001;
+    // 沿摆弧向右的单位切向量：当人在锚点下方 (ry < 0) 时，(-ry/dist, rx/dist) 的 X 分量 > 0 向右
+    const tx = -ry / dist;
+    const ty = rx / dist;
+
+    if (Math.abs(intent.moveX) > 0.05) {
+      w.facing = intent.moveX > 0 ? 1 : -1;
+      const swingForce = intent.moveX * 15.5;
+      w.vx = clamp(w.vx + tx * swingForce * dt, -12.5, 12.5);
+      w.vy = clamp(w.vy + ty * swingForce * dt, -14.0, 12.5);
+    }
+    w.grounded = false;
+  }
+
+  /** 顺风降落伞缓降操控（随当前风力水平飘移 + 左右微调落点） */
+  private stepParachuteControl(w: Worm, dt: number, intent: TurnIntent): void {
+    const targetVx = this.wind * 4.4 + intent.moveX * 3.8;
+    w.vx += (targetVx - w.vx) * Math.min(1, 5.5 * dt);
+    if (Math.abs(intent.moveX) > 0.05) {
+      w.facing = intent.moveX > 0 ? 1 : -1;
+    }
+    w.vy = Math.max(w.vy - this.effectiveGravity(SIM_CFG.gravity) * 0.35 * dt, -2.6);
+    w.grounded = false;
+  }
+
+  /** 原版百战天虫贴坡分段地面行走：稳重可控（2.55m/s），最大单步攀爬 0.42m 真实体现地形阻隔 */
   private stepGroundWalk(w: Worm, moveInput: number, dt: number): number {
     const sc = w.bodyScale || 1;
-    const baseDist = clamp(moveInput, -1, 1) * 3.55 * dt;
-    const segs = Math.abs(baseDist) > 0.045 ? 2 : 1;
+    const baseDist = clamp(moveInput, -1, 1) * 2.55 * dt;
+    const segs = Math.abs(baseDist) > 0.04 ? 2 : 1;
     const subDx = baseDist / segs;
     let movedTotal = 0;
 
     for (let s = 0; s < segs; s++) {
       if (!w.grounded) break;
       const prevX = w.x;
-      const stepX = clamp(w.x + subDx, -HALF_W + 0.4, HALF_W - 0.4);
+      const stepX = clamp(w.x + subDx, -this.terrain.halfW + 0.4, this.terrain.halfW - 0.4);
       if (!this.wormCollides(stepX, w.y, sc)) {
         w.x = stepX;
         // 顺滑贴合圆弧弹坑下坡与矮阶
         let snapped = false;
-        for (let drop = 0.025; drop <= 0.72; drop += 0.025) {
+        for (let drop = 0.025; drop <= 0.52; drop += 0.025) {
           if (this.wormCollides(w.x, w.y - drop, sc)) {
             w.y = w.y - drop + 0.025;
             snapped = true;
@@ -2013,20 +2307,19 @@ export class Sim {
           w.grounded = false;
         }
       } else {
-        // 顺滑攀爬圆弧弹坑斜壁与 <= 0.72m 的矮台阶，并按爬升坡度合理折减水平步幅
+        // 原版严格攀爬阈值（<= 0.42m 矮坡可顺滑啃坡，陡阶需前跳/后空翻/钢梁/钩绳登台！）
         let climbed = false;
-        for (let climb = 0.025; climb <= 0.72; climb += 0.025) {
+        for (let climb = 0.025; climb <= 0.42; climb += 0.025) {
           if (
             !this.wormCollides(w.x, w.y + climb, sc) &&
             !this.wormCollides(stepX, w.y + climb, sc)
           ) {
             const slopeRatio = climb / Math.max(0.015, Math.abs(subDx));
-            const slopeFactor = slopeRatio > 0.85 ? clamp(1 / Math.hypot(1, slopeRatio * 0.65), 0.62, 0.94) : 1;
+            const slopeFactor = slopeRatio > 0.85 ? clamp(1 / Math.hypot(1, slopeRatio * 0.72), 0.58, 0.92) : 1;
             const adjX = w.x + (stepX - w.x) * slopeFactor;
             if (!this.wormCollides(adjX, w.y + climb, sc)) {
               w.x = adjX;
               w.y = w.y + climb;
-              // 贴回真实斜坡表面防止微悬空
               for (let settle = 0.025; settle <= climb; settle += 0.025) {
                 if (this.wormCollides(w.x, w.y - settle, sc)) {
                   w.y = w.y - settle + 0.025;
@@ -2056,12 +2349,12 @@ export class Sim {
   ): void {
     if ((w.getupT ?? 0) > 0 || w.skid || w.pendingDeath) return;
 
-    // 跳跃输入缓冲（落地前 0.12s 内按下跳/后空翻，着地瞬间立即响应不吞键）
+    // 跳跃输入缓冲（落地前 0.10s 内按下跳/后空翻，着地瞬间立即响应不吞键）
     if (intent.backflip) {
-      w.backflipBufT = 0.12;
+      w.backflipBufT = 0.1;
       w.jumpBufT = 0;
     } else if (intent.jump) {
-      w.jumpBufT = 0.12;
+      w.jumpBufT = 0.1;
     } else {
       if ((w.jumpBufT ?? 0) > 0) w.jumpBufT = Math.max(0, (w.jumpBufT ?? 0) - dt);
       if ((w.backflipBufT ?? 0) > 0) w.backflipBufT = Math.max(0, (w.backflipBufT ?? 0) - dt);
@@ -2081,21 +2374,21 @@ export class Sim {
           this.recordFootstepsForEgg(w, moved, evs);
         }
       } else {
+        // 原版百战天虫铁律：起跳离地后完全锁定抛物线（零空中变向加速），仅允许调整朝向备战落地！
         w.facing = wantDir;
         w.turnHoldT = 0;
-        // 收敛常规跳跃空中横移幅度（对标 Worms 精准跳台手感，与喷气包清晰区隔）
-        w.vx = clamp(w.vx + intent.moveX * 2.4 * dt, -7.2, 7.2);
       }
     } else {
       w.turnHoldT = 0;
     }
 
-    const moonBoost = this.mutators.has('moon') ? 1.16 : 1;
+    const moonBoost = this.mutators.has('moon') ? 1.15 : 1;
     const canGroundJump = w.grounded || ((w.coyoteT ?? 0) > 0 && !w.sliding && !w.jetpack);
     if (canGroundJump) {
       if ((w.backflipBufT ?? 0) > 0) {
-        w.vx = -w.facing * 2.3;
-        w.vy = 11.2 * moonBoost;
+        // 原版后空翻：微后撤 ~0.95m、高跳 ~2.10m 专供翻上头顶高台
+        w.vx = -w.facing * 1.15;
+        w.vy = 9.6 * moonBoost;
         w.grounded = false;
         w.coyoteT = 0;
         w.jumpBufT = 0;
@@ -2103,12 +2396,13 @@ export class Sim {
         w.jumpWindowT = 0;
         evs.push({ type: 'jump', wormId: w.id, backflip: true });
       } else if ((w.jumpBufT ?? 0) > 0) {
-        w.vx = w.facing * 5.2;
-        w.vy = 8.4 * moonBoost;
+        // 原版前跳：紧凑扎实跨沟 ~2.25m、高 ~0.87m，绝不发飘飞海
+        w.vx = w.facing * 4.0;
+        w.vy = 6.2 * moonBoost;
         w.grounded = false;
         w.coyoteT = 0;
         w.jumpBufT = 0;
-        w.jumpWindowT = 0.34;
+        w.jumpWindowT = 0.28;
         evs.push({ type: 'jump', wormId: w.id, backflip: false });
       }
     } else if (
@@ -2117,9 +2411,9 @@ export class Sim {
       (w.jumpWindowT ?? 0) > 0 &&
       (intent.jump || intent.backflip)
     ) {
-      // 单键跳跃双击后空翻：起跳升空初段 0.34s 内再次点按跳跃，即刻收住前冲转为高抛后空翻！
-      w.vx = -w.facing * 2.45;
-      w.vy = 11.4 * moonBoost;
+      // 单键跳跃双击后空翻：起跳升空初段 0.28s 内再次点按跳跃，收住前冲转为原版高抛后空翻！
+      w.vx = -w.facing * 1.2;
+      w.vy = 9.6 * moonBoost;
       w.jumpWindowT = 0;
       w.jumpBufT = 0;
       w.backflipBufT = 0;
@@ -2135,8 +2429,10 @@ export class Sim {
     if (this.jetActivatedThisTurn) {
       if (w.fuel > 0) {
         w.jetpack = true;
+        w.parachute = false;
+        if (w.rope) w.rope.active = false;
         w.grounded = false;
-        w.vy = Math.max(w.vy, 2.5);
+        w.vy = Math.max(w.vy, 2.8);
       }
       return;
     }
@@ -2145,8 +2441,10 @@ export class Sim {
     this.jetActivatedThisTurn = true;
     w.fuel = 100;
     w.jetpack = true;
+    w.parachute = false;
+    if (w.rope) w.rope.active = false;
     w.grounded = false;
-    w.vy = Math.max(w.vy, 3.8);
+    w.vy = Math.max(w.vy, 4.2);
     evs.push({
       type: 'fire',
       wormId: w.id,
@@ -2157,6 +2455,113 @@ export class Sim {
       dy: 1,
       power: 1,
     });
+  }
+
+  /** 忍者钩绳出钩 / 脱钩切换（14.5m 射线钉入岩壁，同回合支持空中连钩飞荡，不结束回合！） */
+  private triggerRopeAction(w: Worm, evs: WormEv[]): void {
+    if (w.rope?.active) {
+      const rp = w.rope;
+      rp.active = false;
+      w.vx = clamp(w.vx * 1.1, -12.5, 12.5);
+      w.vy = Math.max(w.vy + 2.6, 5.5);
+      w.grounded = false;
+      evs.push({
+        type: 'rope',
+        wormId: w.id,
+        attached: false,
+        ax: rp.ax,
+        ay: rp.ay,
+        x: w.x,
+        y: w.y + 0.45,
+      });
+      return;
+    }
+    if (!this.canUse(w.team, 'rope')) return;
+    const dx = w.facing * Math.cos(w.aim);
+    const dy = Math.sin(w.aim);
+    const ox = w.x;
+    const oy = w.y + 0.52;
+    const ray = this.terrain.raycast(ox, oy, dx, dy, 14.5);
+    if (!ray.hit || ray.dist < 0.7) {
+      evs.push({
+        type: 'rope',
+        wormId: w.id,
+        attached: false,
+        ax: ox + dx * 10,
+        ay: oy + dy * 10,
+        x: ox,
+        y: oy,
+      });
+      return;
+    }
+    if (!this.ropeActivatedThisTurn) {
+      this.consumeAmmo(w.team, 'rope');
+      this.ropeActivatedThisTurn = true;
+      evs.push({ type: 'banner', text: CALLOUTS.rope_hook, tone: 'gold' });
+    }
+    w.jetpack = false;
+    w.parachute = false;
+    w.grounded = false;
+    w.sliding = false;
+    w.skid = false;
+    w.rope = {
+      ax: ray.x,
+      ay: ray.y,
+      len: clamp(ray.dist, 1.25, 14.2),
+      active: true,
+    };
+    if (w.vy < 1.2) w.vy = 1.8;
+    evs.push({
+      type: 'rope',
+      wormId: w.id,
+      attached: true,
+      ax: ray.x,
+      ay: ray.y,
+      x: ox,
+      y: oy,
+    });
+    evs.push({
+      type: 'fire',
+      wormId: w.id,
+      weapon: 'rope',
+      x: ox,
+      y: oy,
+      dx,
+      dy,
+      power: 1,
+    });
+  }
+
+  /** 顺风降落伞手动开/关（空中开启立即缓降免摔伤；地面则先给一小步助跳起伞或等待坠落自动开伞） */
+  private toggleParachuteAction(w: Worm, evs: WormEv[]): void {
+    if (w.parachute) {
+      w.parachute = false;
+      evs.push({ type: 'parachute', wormId: w.id, open: false, x: w.x, y: w.y + 0.6 });
+      return;
+    }
+    if (w.grounded) {
+      // 地面点按降落伞时向前轻跃并立即展开伞翼，便于从崖边顺风飘走
+      w.vx = w.facing * 3.2;
+      w.vy = 5.4;
+      w.y += 0.1;
+      w.grounded = false;
+    }
+    w.jetpack = false;
+    if (w.rope) w.rope.active = false;
+    w.parachute = true;
+    w.sliding = false;
+    evs.push({ type: 'parachute', wormId: w.id, open: true, x: w.x, y: w.y + 0.6 });
+    evs.push({
+      type: 'fire',
+      wormId: w.id,
+      weapon: 'parachute',
+      x: w.x,
+      y: w.y + 0.6,
+      dx: 0,
+      dy: 1,
+      power: 1,
+    });
+    evs.push({ type: 'banner', text: CALLOUTS.parachute_open, tone: 'blue' });
   }
 
   /** 「屁滚金蛋」词条：奔跑累计每 3.3 米在身后滚落一颗弹跳金炸蛋 */
@@ -2187,7 +2592,7 @@ export class Sim {
 
   /** 检查脚前是否有高出深水面的安全立足陆地（用于点地走位断崖急刹） */
   private hasSafeLandAt(x: number, refY: number): boolean {
-    if (Math.abs(x) > HALF_W - 1.05) return false;
+    if (Math.abs(x) > this.terrain.halfW - 1.05) return false;
     for (let dy = 1.15; dy >= -3.1; dy -= 0.25) {
       const ty = refY + dy;
       if (ty > this.waterY + 0.3 && this.terrain.solidWorld(x, ty)) {
@@ -2204,7 +2609,7 @@ export class Sim {
     for (const dist of [1.7, 2.4, 3.1]) {
       if ((goalX - w.x) * dir < dist - 0.3) continue;
       const lx = w.x + dir * dist;
-      if (Math.abs(lx) > HALF_W - 1.3) continue;
+      if (Math.abs(lx) > this.terrain.halfW - 1.3) continue;
       const sy = this.terrain.surfaceY(lx);
       if (
         sy > this.waterY + 0.65 &&
@@ -2328,7 +2733,7 @@ export class Sim {
     }
   }
 
-  /** 为指定角色发射指定武器（供常规模式、喷气空降投弹与双盲齐射 wego 共用） */
+  /** 为指定角色发射指定武器（供常规模式、喷气/钩绳/降落伞空降投弹与双盲齐射 wego 共用） */
   private spawnWeaponAction(
     w: Worm,
     weapon: WeaponId,
@@ -2337,10 +2742,14 @@ export class Sim {
     strikeDirOpt: 1 | -1,
     targetXOpt: number,
     evs: WormEv[]
-  ): 'continue_shotgun' | 'continue_drill' | 'done' {
-    const airDrop = w.jetpack && JETPACK_DROP_WEAPONS.has(weapon);
+  ): 'continue_shotgun' | 'continue_drill' | 'invalid' | 'end_turn' | 'done' {
+    const airDrop =
+      (w.jetpack || !!w.rope?.active || !!w.parachute) &&
+      JETPACK_DROP_WEAPONS.has(weapon);
     if (!airDrop) {
       w.jetpack = false;
+      w.parachute = false;
+      if (w.rope) w.rope.active = false;
     }
     w.moveGoalX = null;
     const spec = WEAPONS[weapon];
@@ -2349,10 +2758,25 @@ export class Sim {
     const muzzleX = airDrop ? w.x : w.x + dx * 0.44;
     const muzzleY = airDrop ? w.y - 0.08 : w.y + 0.55;
 
-    if (weapon !== 'jetpack' && weapon !== 'blowtorch') {
+    if (
+      weapon !== 'jetpack' &&
+      weapon !== 'blowtorch' &&
+      weapon !== 'drill' &&
+      weapon !== 'girder' &&
+      weapon !== 'teleport' &&
+      weapon !== 'rope' &&
+      weapon !== 'parachute'
+    ) {
       this.turnFiredAttack = true;
     }
-    if (weapon !== 'jetpack' && this.rng.chance(0.55)) {
+    if (
+      weapon !== 'jetpack' &&
+      weapon !== 'girder' &&
+      weapon !== 'teleport' &&
+      weapon !== 'rope' &&
+      weapon !== 'parachute' &&
+      this.rng.chance(0.55)
+    ) {
       evs.push({ type: 'bark', wormId: w.id, kind: 'fire' });
     }
 
@@ -2365,7 +2789,7 @@ export class Sim {
       weapon === 'petrol'
     ) {
       this.consumeAmmo(w.team, weapon);
-      const spd = airDrop ? 0 : spec.speedMin + power * (spec.speedMax - spec.speedMin);
+      const spd = airDrop ? 0 : calcLaunchSpeed(spec, power);
       const kind: ProjKind =
         weapon === 'bazooka'
           ? 'rocket'
@@ -2616,6 +3040,108 @@ export class Sim {
       return 'continue_drill';
     }
 
+    if (weapon === 'drill') {
+      this.consumeAmmo(w.team, 'drill');
+      w.pneumaticT = 2.05;
+      w.pneumaticCarveAcc = 0.11; // 首帧立即向下开钻
+      this.nonChargeConsumed = true;
+      evs.push({
+        type: 'fire',
+        wormId: w.id,
+        weapon: 'drill',
+        x: w.x,
+        y: w.y,
+        dx: 0,
+        dy: -1,
+        power: 1,
+      });
+      evs.push({ type: 'banner', text: CALLOUTS.drill_go, tone: 'gold' });
+      return 'continue_drill';
+    }
+
+    if (weapon === 'girder') {
+      const gx = targetXOpt;
+      const gy = this.targetY;
+      const ang = this.girderAngleRad();
+      const halfLen = this.girderHalfLen();
+      const halfThick = GIRDER_HALF_THICK;
+      if (
+        !this.terrain.canPlaceGirder(
+          gx,
+          gy,
+          ang,
+          halfLen,
+          halfThick,
+          this.waterY,
+          this.worms
+        )
+      ) {
+        return 'invalid';
+      }
+      this.consumeAmmo(w.team, 'girder');
+      this.terrain.addGirder(gx, gy, ang, halfLen, halfThick);
+      evs.push({
+        type: 'girder',
+        x: gx,
+        y: gy,
+        angle: ang,
+        halfLen,
+        halfThick,
+      });
+      evs.push({
+        type: 'fire',
+        wormId: w.id,
+        weapon: 'girder',
+        x: gx,
+        y: gy,
+        dx: Math.cos(ang),
+        dy: Math.sin(ang),
+        power: 1,
+      });
+      evs.push({ type: 'banner', text: CALLOUTS.girder_built, tone: 'gold' });
+      return 'done';
+    }
+
+    if (weapon === 'teleport') {
+      const tx = targetXOpt;
+      const ty = this.targetY;
+      const sc = w.bodyScale || 1;
+      if (!this.terrain.canTeleportTo(tx, ty, this.waterY, sc)) {
+        return 'invalid';
+      }
+      this.consumeAmmo(w.team, 'teleport');
+      const x0 = w.x;
+      const y0 = w.y;
+      w.x = tx;
+      w.y = ty;
+      w.vx = 0;
+      w.vy = 0;
+      w.grounded = this.wormHasGround(w.x, w.y, sc);
+      w.sliding = false;
+      w.skid = false;
+      w.leapFlight = true; // 传送落位免疫微距落地摔伤
+      evs.push({
+        type: 'teleport',
+        wormId: w.id,
+        x0,
+        y0: y0 + 0.5,
+        x1: tx,
+        y1: ty + 0.5,
+      });
+      evs.push({
+        type: 'fire',
+        wormId: w.id,
+        weapon: 'teleport',
+        x: tx,
+        y: ty + 0.5,
+        dx: 0,
+        dy: 1,
+        power: 1,
+      });
+      evs.push({ type: 'banner', text: CALLOUTS.teleport_go, tone: 'blue' });
+      return 'end_turn';
+    }
+
     if (weapon === 'shotgun') {
       const maxDist = 26;
       const tHit = this.terrain.raycast(muzzleX, muzzleY, dx, dy, maxDist);
@@ -2803,7 +3329,7 @@ export class Sim {
 
       for (let i = 0; i < mCount; i++) {
         const landX = targetXOpt + (i - (mCount - 1) * 0.5) * 2.0 * strikeDirOpt;
-        const y0 = 30 + i * 2.4;
+        const y0 = Math.max(30, this.terrain.worldH + 2.0) + i * 2.4;
         const fallH = Math.max(2, y0 - ty);
         const tFall =
           (-20.68 + Math.sqrt(20.68 * 20.68 + 2 * grav * fallH)) / grav;
@@ -2854,16 +3380,23 @@ export class Sim {
     return this.worms.find((x) => x.alive && x.team === team) ?? null;
   }
 
-  /** 执行当前武器开火（整合双盲同回合齐射 wego 与抽牌连招 cards） */
+  /** 执行当前武器开火（整合位移道具不结束回合、双盲同回合齐射 wego 与抽牌连招 cards） */
   private fireActiveWeapon(w: Worm, power: number, evs: WormEv[]): void {
     const weapon = this.weapon;
     if (weapon === 'jetpack') {
       this.toggleJetpack(w, evs);
       if (this.playRule === 'cards') {
-        // 抽牌模式下开启喷气包消耗该张飞包牌后自动切到下一张可用手牌
         const nextCard = this.cardHand.find((c) => this.cardMana >= CARD_COSTS[c]);
         if (nextCard) this.weapon = nextCard;
       }
+      return;
+    }
+    if (weapon === 'rope') {
+      this.triggerRopeAction(w, evs);
+      return;
+    }
+    if (weapon === 'parachute') {
+      this.toggleParachuteAction(w, evs);
       return;
     }
     if (!this.canUse(w.team, weapon)) return;
@@ -2968,7 +3501,11 @@ export class Sim {
       this.targetX,
       evs
     );
-    if (res === 'continue_shotgun' || res === 'continue_drill') {
+    if (res === 'continue_shotgun' || res === 'continue_drill' || res === 'invalid') {
+      return;
+    }
+    if (res === 'end_turn') {
+      this.enterSettle();
       return;
     }
 
@@ -3000,7 +3537,10 @@ export class Sim {
     this.charge = 0;
     if (this.activeWorm) {
       this.activeWorm.jetpack = false;
+      this.activeWorm.parachute = false;
+      if (this.activeWorm.rope) this.activeWorm.rope.active = false;
       this.activeWorm.drillT = 0;
+      this.activeWorm.pneumaticT = 0;
     }
     this.phase = 'settle';
     this.settleCalmT = 0;
@@ -3163,7 +3703,7 @@ export class Sim {
       }
     }
 
-    const nx = clamp(w.x + dx * spd * dt, -HALF_W + 1.1, HALF_W - 1.1);
+    const nx = clamp(w.x + dx * spd * dt, -this.terrain.halfW + 1.1, this.terrain.halfW - 1.1);
     const ny = Math.max(this.waterY + 0.12, w.y + dy * spd * dt);
     if (!this.wormCollides(nx, ny, w.bodyScale)) {
       w.x = nx;
@@ -3174,6 +3714,73 @@ export class Sim {
     if (w.drillT <= 0 || cancelEarly || w.y <= this.waterY + 0.18) {
       w.drillT = 0;
       this.enterRetreat(WEAPONS.blowtorch.retreatSec);
+    }
+  }
+
+  /** 垂直气锤钻持续掘井逻辑：原地垂直向下高速凿开竖井并可随时提前停钻进撤离 */
+  private stepPneumaticDrill(w: Worm, dt: number, intent: TurnIntent, evs: WormEv[]): void {
+    w.pneumaticT = Math.max(0, (w.pneumaticT ?? 0) - dt);
+    if (!intent.charging && !intent.fireRelease) {
+      this.nonChargeConsumed = false;
+    }
+    const cancelEarly =
+      intent.jump ||
+      intent.backflip ||
+      intent.endTurn ||
+      (!this.nonChargeConsumed && (intent.fireRelease || intent.charging));
+
+    w.pneumaticCarveAcc = (w.pneumaticCarveAcc ?? 0) + dt;
+    if (w.pneumaticCarveAcc >= 0.11) {
+      w.pneumaticCarveAcc = 0;
+      const cx = w.x;
+      const cy = Math.max(this.waterY + 0.15, w.y - 0.12);
+      this.terrain.carve(cx, cy, WEAPONS.drill.radius);
+      evs.push({ type: 'pneumatic', wormId: w.id, x: cx, y: cy });
+
+      // 震伤脚下阻挡的敌方角色与油桶
+      for (const other of this.worms) {
+        if (!other.alive || other.id === w.id) continue;
+        if (Math.hypot(other.x - cx, other.y + 0.45 - cy) <= 1.05) {
+          this.damageWorm(other, 5, w.id, evs, false, false);
+          if (other.alive) {
+            other.vy = Math.min(other.vy, -2.5);
+            other.grounded = false;
+          }
+        }
+      }
+      for (const b of this.barrels) {
+        if (!b.alive) continue;
+        if (Math.hypot(b.x - cx, b.y + 0.45 - cy) <= 1.05) {
+          b.hp -= 10;
+          if (b.hp <= 0) {
+            b.alive = false;
+            this.pendingExplosions.push({
+              delay: 0.08,
+              x: b.x,
+              y: b.y + 0.4,
+              r: 2.75 * SIM_CFG.blastScale,
+              dmg: 52,
+              knock: 16,
+              ownerId: w.id,
+              style: 'barrel',
+              spawnOilFire: true,
+            });
+          }
+        }
+      }
+    }
+
+    const ny = Math.max(this.waterY + 0.25, w.y - 2.65 * dt);
+    if (!this.wormCollides(w.x, ny, w.bodyScale)) {
+      w.y = ny;
+    }
+    w.vx = 0;
+    w.vy = 0;
+    w.grounded = this.wormHasGround(w.x, w.y, w.bodyScale);
+
+    if (w.pneumaticT <= 0 || cancelEarly || w.y <= this.waterY + 0.42) {
+      w.pneumaticT = 0;
+      this.enterRetreat(WEAPONS.drill.retreatSec);
     }
   }
 
@@ -3240,7 +3847,7 @@ export class Sim {
         this.fires.splice(i, 1);
         continue;
       }
-      if (Math.abs(nx) > HALF_W + 4) {
+      if (Math.abs(nx) > this.terrain.halfW + 4) {
         this.fires.splice(i, 1);
         continue;
       }
@@ -3384,8 +3991,8 @@ export class Sim {
       }
 
       // 远超左右海界时落海激起水花移除，允许 y >= 28 高空自由抛射落回
-      if (Math.abs(nx) > HALF_W + 85) {
-        evs.push({ type: 'splash', x: clamp(nx, -HALF_W - 25, HALF_W + 25), y: this.waterY });
+      if (Math.abs(nx) > this.terrain.halfW + 85) {
+        evs.push({ type: 'splash', x: clamp(nx, -this.terrain.halfW - 25, this.terrain.halfW + 25), y: this.waterY });
         this.projs.splice(i, 1);
         continue;
       }
@@ -3664,16 +4271,49 @@ export class Sim {
     }
   }
 
+  /** 红油桶真实物理：重力下落、弧面弹跳滚动、爆炸推飞与落海消散 */
   private stepBarrels(dt: number, evs: WormEv[]): void {
+    const grav = this.effectiveGravity(SIM_CFG.gravity);
     for (const b of this.barrels) {
       if (!b.alive) continue;
-      if (!this.terrain.solidWorld(b.x, b.y - 0.04)) {
-        b.y -= 10 * dt;
-        for (let k = 0; k < 20 && this.terrain.solidWorld(b.x, b.y); k++) {
-          b.y += 0.025;
+      const onFloor = this.terrain.solidWorld(b.x, b.y - 0.05);
+      if (!onFloor || Math.hypot(b.vx, b.vy) > 0.12) {
+        b.vy -= grav * dt;
+        let nx = clamp(b.x + b.vx * dt, -this.terrain.halfW - 2.5, this.terrain.halfW + 2.5);
+        let ny = b.y + b.vy * dt;
+        if (this.terrain.solidWorld(nx, ny)) {
+          const { nx: gx, ny: gy } = this.terrain.normalWorld(b.x, b.y);
+          const vn = b.vx * gx + b.vy * gy;
+          if (vn < 0 && Math.abs(vn) > 2.4) {
+            const tx = -gy;
+            const ty = gx;
+            const vt = b.vx * tx + b.vy * ty;
+            b.vx = -vn * 0.32 * gx + vt * 0.72 * tx;
+            b.vy = -vn * 0.32 * gy + vt * 0.72 * ty;
+          } else {
+            b.vy = 0;
+            b.vx += gx * 3.8 * dt;
+            b.vx *= Math.max(0, 1 - (gy > 0.9 ? 6.5 : 2.2) * dt);
+          }
+          nx = b.x;
+          ny = b.y;
+          for (let k = 0; k < 18 && this.terrain.solidWorld(nx, ny); k++) {
+            nx += gx * 0.025;
+            ny += gy * 0.025;
+          }
+        } else if (Math.abs(b.vy) < 0.7 && this.terrain.solidWorld(nx, ny - 0.06)) {
+          const { nx: gx, ny: gy } = this.terrain.normalWorld(nx, ny - 0.03);
+          b.vx += gx * 4.2 * dt;
+          b.vx *= Math.max(0, 1 - (gy > 0.9 ? 6.2 : 2.2) * dt);
+        }
+        b.x = nx;
+        b.y = ny;
+        if (Math.hypot(b.vx, b.vy) < 0.12 && this.terrain.solidWorld(b.x, b.y - 0.05)) {
+          b.vx = 0;
+          b.vy = 0;
         }
       }
-      if (b.y <= this.waterY) {
+      if (b.y <= this.waterY || Math.abs(b.x) > this.terrain.halfW + 3) {
         b.alive = false;
         evs.push({ type: 'splash', x: b.x, y: this.waterY });
       }
@@ -3760,7 +4400,7 @@ export class Sim {
 
       if (c.chute) {
         c.vy = -3.2;
-        const nx = clamp(c.x + this.wind * 0.85 * dt, -HALF_W + 2, HALF_W - 2);
+        const nx = clamp(c.x + this.wind * 0.85 * dt, -this.terrain.halfW + 2, this.terrain.halfW - 2);
         const ny = c.y + c.vy * dt;
         if (this.terrain.solidWorld(nx, ny)) {
           c.x = nx;
@@ -3840,8 +4480,68 @@ export class Sim {
 
       this.depenetrateWorm(w);
 
+      // 0) 顺风降落伞自动展开保护（原版经典：手持降落伞从高台落下 vy < -3.0 自动开伞免摔伤！）
+      if (
+        w.id === this.activeId &&
+        this.phase === 'turn' &&
+        this.weapon === 'parachute' &&
+        !w.grounded &&
+        !w.parachute &&
+        !w.jetpack &&
+        !w.rope?.active &&
+        !w.sliding &&
+        w.vy < -3.0
+      ) {
+        w.parachute = true;
+        evs.push({ type: 'parachute', wormId: w.id, open: true, x: w.x, y: w.y + 0.6 });
+      }
+
+      // 0.5) 忍者钩绳真实单摆约束物理步进
+      if (w.rope?.active) {
+        const rp = w.rope;
+        w.vy -= this.effectiveGravity(SIM_CFG.gravity) * dt;
+        let nx = w.x + w.vx * dt;
+        let ny = w.y + w.vy * dt;
+
+        // 先检测基础岩壁碰撞并温和反弹
+        if (this.wormCollides(nx, w.y, sc)) {
+          w.vx = -w.vx * 0.35;
+          nx = w.x;
+        }
+        if (this.wormCollides(nx, ny, sc)) {
+          w.vy = -w.vy * 0.25;
+          ny = w.y;
+        }
+
+        // 单摆绳长径向投影约束（角色挂点为胸心 y + 0.45）
+        const wy = ny + 0.45;
+        const rx = nx - rp.ax;
+        const ry = wy - rp.ay;
+        const dist = Math.hypot(rx, ry);
+        if (dist > rp.len && dist > 1e-4) {
+          const ux = rx / dist;
+          const uy = ry / dist;
+          const targetX = rp.ax + ux * rp.len;
+          const targetY = rp.ay + uy * rp.len - 0.45;
+          if (!this.wormCollides(targetX, targetY, sc)) {
+            nx = targetX;
+            ny = targetY;
+          }
+          // 消除向外拉伸的径向速度分量，保留切向摆动动能
+          const vRad = w.vx * ux + w.vy * uy;
+          if (vRad > 0) {
+            w.vx -= vRad * ux;
+            w.vy -= vRad * uy;
+          }
+          w.vx *= 0.996;
+          w.vy *= 0.996;
+        }
+        w.x = clamp(nx, -this.terrain.halfW - 1.5, this.terrain.halfW + 1.5);
+        w.y = ny;
+        w.grounded = false;
+      }
       // 斜坡贴地滑行翻滚（W.M.D. Skid）：顺坡摩擦减速 + 扬尘 + 滑出崖边坠海张力！
-      if (w.grounded && w.skid && !w.jetpack) {
+      else if (w.grounded && w.skid && !w.jetpack && !w.parachute) {
         if (!this.wormHasGround(w.x, w.y, sc)) {
           w.grounded = false;
           w.skid = false;
@@ -3850,7 +4550,7 @@ export class Sim {
           const { nx: gx, ny: gy } = this.terrain.normalWorld(w.x, w.y - 0.05);
           w.vx += gx * 5.8 * dt;
           w.vx *= Math.max(0, 1 - (gy > 0.9 ? 4.4 : 1.75) * dt);
-          const stepX = clamp(w.x + w.vx * dt, -HALF_W - 2.5, HALF_W + 2.5);
+          const stepX = clamp(w.x + w.vx * dt, -this.terrain.halfW - 2.5, this.terrain.halfW + 2.5);
           if (!this.wormCollides(stepX, w.y, sc)) {
             w.x = stepX;
             let snapped = false;
@@ -3902,7 +4602,7 @@ export class Sim {
             }
           }
         }
-      } else if (w.grounded && !w.jetpack) {
+      } else if (w.grounded && !w.jetpack && !w.parachute) {
         if (!this.wormHasGround(w.x, w.y, sc)) {
           w.grounded = false;
         } else {
@@ -3911,8 +4611,8 @@ export class Sim {
         }
       }
 
-      if (!w.grounded || w.jetpack) {
-        if (!w.jetpack) {
+      if (!w.rope?.active && (!w.grounded || w.jetpack || w.parachute)) {
+        if (!w.jetpack && !w.parachute) {
           w.vy -= this.effectiveGravity(SIM_CFG.gravity) * dt;
           if (w.sliding) {
             w.vx += this.wind * 1.4 * dt;
@@ -3945,18 +4645,24 @@ export class Sim {
           }
           w.y = snapY;
           const wasLeap = w.leapFlight;
+          const wasParachute = !!w.parachute;
           w.leapFlight = false;
+          if (w.parachute) {
+            w.parachute = false;
+            evs.push({ type: 'parachute', wormId: w.id, open: false, x: w.x, y: w.y + 0.6 });
+          }
 
-          // 高处重摔扣血（被炸飞后重摔阈值略低，还原 FallingDamageOnBlasted）
-          const fallThresh = w.sliding ? 12.6 : 14.0;
+          // 原版百战天虫高处重摔扣血（约 3.5m 落差起算，被炸飞后阈值更敏感；开降落伞 100% 免摔伤！）
+          const fallThresh = w.sliding ? 11.4 : 12.4;
           if (
             impactVy > fallThresh &&
             !w.jetpack &&
+            !wasParachute &&
             !wasLeap &&
             !this.isRoastMode() &&
             !this.mutators.has('moon')
           ) {
-            const fallDmg = Math.min(35, Math.max(1, Math.round((impactVy - fallThresh) * 2.1)));
+            const fallDmg = Math.min(35, Math.max(1, Math.round((impactVy - fallThresh) * 2.2)));
             const pusher = this.lastPusher.get(w.id) ?? -1;
             this.damageWorm(w, fallDmg, pusher, evs, true, false);
             if (!w.alive) continue;
@@ -4017,6 +4723,9 @@ export class Sim {
         w.vx = 0;
         w.vy = 0;
         w.jetpack = false;
+        w.parachute = false;
+        if (w.rope) w.rope.active = false;
+        w.pneumaticT = 0;
         w.sliding = false;
         w.skid = false;
 
@@ -4118,7 +4827,10 @@ export class Sim {
           w.sliding = true;
           w.skid = false;
           w.jetpack = false;
+          w.parachute = false;
+          if (w.rope) w.rope.active = false;
           w.drillT = 0;
+          w.pneumaticT = 0;
           if (ownerId >= 0) {
             this.lastPusher.set(w.id, ownerId);
             if (owner && owner.team !== w.team && !swapCandidate) {
@@ -4165,12 +4877,13 @@ export class Sim {
       }
     }
 
-    // 错峰多米诺引爆油桶（0.14s 阶梯延迟 + 炸后散落跳跃残火！）
+    // 错峰多米诺引爆油桶（0.14s 阶梯延迟 + 炸后散落跳跃残火！未立即炸毁的油桶受冲击波推飞滚动）
     let barrelChainIdx = 0;
     for (const b of this.barrels) {
       if (!b.alive) continue;
       const d = Math.hypot(b.x - bx, b.y + 0.45 - by);
       if (d < hitR) {
+        const t = Math.max(0.15, 1 - d / hitR);
         const dmg = Math.max(10, Math.round(dmgBase * (1 - d / hitR)));
         b.hp -= dmg;
         if (b.hp <= 0) {
@@ -4187,6 +4900,14 @@ export class Sim {
             style: 'barrel',
             spawnOilFire: true,
           });
+        } else {
+          let nx = b.x - bx;
+          let ny = b.y + 0.45 - (by - 0.3);
+          const nl = Math.hypot(nx, ny) || 1;
+          nx /= nl;
+          ny = Math.max(0.35, ny / nl);
+          b.vx += nx * knockBase * 0.65 * t;
+          b.vy = Math.max(b.vy + ny * knockBase * 0.65 * t, 2.8);
         }
       }
     }
@@ -4303,6 +5024,17 @@ export class Sim {
     }
 
     if (actual > 0) {
+      // 百战天虫原版核心规则：行动角色在 turn 阶段自己吃摔伤/踩雷/火焰/爆炸伤害，立即失控并结束本回合！
+      if (this.phase === 'turn' && victim.id === this.activeId) {
+        this.turnLossTriggered = true;
+        victim.jetpack = false;
+        victim.parachute = false;
+        if (victim.rope) victim.rope.active = false;
+        victim.drillT = 0;
+        victim.pneumaticT = 0;
+        this.charging = false;
+        this.charge = 0;
+      }
       evs.push({
         type: 'hurt',
         wormId: victim.id,
@@ -4443,6 +5175,9 @@ export class Sim {
       w.turnDmg = 0;
       w.getupT = 0;
       w.drillT = 0;
+      w.pneumaticT = 0;
+      w.parachute = false;
+      if (w.rope) w.rope.active = false;
     }
     this.wegoQueued = null;
     this.turnFiredAttack = false;
@@ -4462,15 +5197,25 @@ export class Sim {
     this.charging = false;
     this.nonChargeConsumed = false;
     this.jetActivatedThisTurn = false;
+    this.ropeActivatedThisTurn = false;
+    this.turnLossTriggered = false;
     this.turnTimer = this.turnDuration();
     if (this.mutators.has('roulette')) {
       this.weapon = this.rouletteWeapon;
     } else if (this.playRule === 'cards') {
       this.dealCardHand();
-    } else if (!this.canUse(nextTeam, this.weapon) || this.weapon === 'jetpack') {
+    } else if (
+      !this.canUse(nextTeam, this.weapon) ||
+      this.weapon === 'jetpack' ||
+      this.weapon === 'rope' ||
+      this.weapon === 'parachute' ||
+      this.weapon === 'girder' ||
+      this.weapon === 'teleport'
+    ) {
       this.weapon = this.fallbackWeaponFor(nextTeam);
     }
     this.targetX = this.findInitialTargetX(nextTeam);
+    this.targetY = clamp(chosen.y + 1.8, this.waterY + 1.2, this.terrain.worldH - 2.0);
 
     // 刷新回合风力（「妖风回旋」词条每回合强制反转强风向！）
     if (this.mutators.has('boomerang')) {
@@ -4500,7 +5245,9 @@ export class Sim {
     this.barrels.push({
       id: this.nextEntityId++,
       x: x1,
-      y: 25.5,
+      y: this.terrain.worldH - 2.2,
+      vx: 0,
+      vy: 0,
       hp: 30,
       alive: true,
     });
@@ -4509,7 +5256,7 @@ export class Sim {
     this.mines.push({
       id: this.nextEntityId++,
       x: x2,
-      y: 26.5,
+      y: this.terrain.worldH - 1.2,
       vx: this.rng.range(-1.4, 1.4),
       vy: -2.0,
       triggered: false,
@@ -4588,26 +5335,30 @@ export class Sim {
     ];
     const usedPts: Array<{ x: number; y: number }> = [];
 
+    const hw = this.terrain.halfW;
+    const zoneSpan = ((hw - 2.2) * 2) / 8;
+    const minDist = hw < 22 ? 2.0 : 2.6;
     for (let z = 0; z < 8; z++) {
-      const z0 = -24 + z * 6.0;
-      const z1 = z0 + 6.0;
+      const z0 = -(hw - 2.2) + z * zoneSpan;
+      const z1 = z0 + zoneSpan;
       const inZone = candidates.filter(
         (c) =>
           c.x >= z0 &&
           c.x < z1 &&
-          usedPts.every((u) => Math.hypot(u.x - c.x, u.y - c.y) >= 2.6)
+          usedPts.every((u) => Math.hypot(u.x - c.x, u.y - c.y) >= minDist)
       );
       let pt: { x: number; y: number };
       if (inZone.length > 0) {
         pt = this.rng.pick(inZone);
       } else {
         const avail = candidates.filter((c) =>
-          usedPts.every((u) => Math.hypot(u.x - c.x, u.y - c.y) >= 2.2)
+          usedPts.every((u) => Math.hypot(u.x - c.x, u.y - c.y) >= Math.max(1.6, minDist - 0.5))
         );
+        const fbX = -(hw * 0.65) + z * ((hw * 1.3) / 7);
         pt =
           avail.length > 0
             ? avail[Math.min(avail.length - 1, Math.floor((z / 8) * avail.length))]
-            : { x: -18 + z * 5, y: Math.max(5.6, this.terrain.surfaceY(-18 + z * 5)) };
+            : { x: fbX, y: Math.max(5.6, this.terrain.surfaceY(fbX)) };
       }
       usedPts.push(pt);
       pickedByTeam[zoneTeams[z]].push(pt);
@@ -4705,18 +5456,20 @@ export class Sim {
       return this.rng.pick(src);
     };
 
-    const leftPool = candidates.filter((c) => c.x <= -1.2 && c.x >= -HALF_W + 2.4);
-    const rightPool = candidates.filter((c) => c.x >= 1.2 && c.x <= HALF_W - 2.4);
+    const hw = this.terrain.halfW;
+    const leftPool = candidates.filter((c) => c.x <= -1.2 && c.x >= -hw + 2.0);
+    const rightPool = candidates.filter((c) => c.x >= 1.2 && c.x <= hw - 2.0);
 
     this.worms = [];
     let idCounter = 0;
 
-    // 1. 部署玩家鹅鸭特攻小队（左翼阵地，面朝右侧敌阵；支持队长首发与已解锁鹅鸭混编上阵！）
+    // 1. 部署玩家鹅鸭特攻小队（左翼阵地，面朝右侧敌阵；随地图宽度自适应分带！）
+    const leftSpan = Math.max(8, hw - 4.2);
     for (let slot = 0; slot < stage.duckCount; slot++) {
-      const bandX0 = -23 + slot * (18 / Math.max(1, stage.duckCount));
-      const bandX1 = bandX0 + 8;
+      const bandX0 = -(hw - 2.4) + slot * (leftSpan / Math.max(1, stage.duckCount));
+      const bandX1 = bandX0 + Math.max(5.5, leftSpan * 0.45);
       const band = leftPool.filter((c) => c.x >= bandX0 && c.x <= bandX1);
-      const pt = pickSpaced(band.length > 0 ? band : leftPool, 2.4, false);
+      const pt = pickSpaced(band.length > 0 ? band : leftPool, hw < 22 ? 1.9 : 2.4, false);
       usedPts.push(pt);
       const hero = this.squad ? this.squad[slot % this.squad.length] : null;
       const uHp = hero ? hero.maxHp : this.playerMaxHp;
@@ -4834,6 +5587,8 @@ export class Sim {
           id: this.nextEntityId++,
           x: nearPt.x,
           y: nearPt.y,
+          vx: 0,
+          vy: 0,
           hp: 25,
           alive: true,
         });
@@ -4848,6 +5603,8 @@ export class Sim {
         id: this.nextEntityId++,
         x: p.x,
         y: p.y,
+        vx: 0,
+        vy: 0,
         hp: 30,
         alive: true,
       });
@@ -4889,7 +5646,8 @@ export class Sim {
       y: w.y,
     }));
 
-    const barrelCount = this.rng.int(3, 5);
+    const mapSpec = getMapSpec(this.terrain.mapId);
+    const barrelCount = Math.max(2, this.rng.int(3, 5) + mapSpec.barrelBonus);
     for (const p of pts) {
       if (this.barrels.length >= barrelCount) break;
       if (occupied.some((o) => Math.hypot(o.x - p.x, o.y - p.y) < 2.3)) continue;
@@ -4897,13 +5655,15 @@ export class Sim {
         id: this.nextEntityId++,
         x: p.x,
         y: p.y,
+        vx: 0,
+        vy: 0,
         hp: 30,
         alive: true,
       });
       occupied.push(p);
     }
 
-    const mineCount = this.rng.int(3, 4);
+    const mineCount = Math.max(2, this.rng.int(3, 4) + mapSpec.mineBonus);
     for (const p of pts) {
       if (this.mines.length >= mineCount) break;
       if (occupied.some((o) => Math.hypot(o.x - p.x, o.y - p.y) < 2.6)) continue;
@@ -4929,14 +5689,16 @@ export class Sim {
       (this.activeWorm && this.activeWorm.team === team && this.activeWorm.alive ? this.activeWorm : null) ??
       this.worms.find((w) => w.team === team && w.alive);
     if (!carrier) return false;
-    const baseX = clamp(carrier.x, -HALF_W + 3, HALF_W - 3);
+    const hw = this.terrain.halfW;
+    const wh = this.terrain.worldH;
+    const baseX = clamp(carrier.x, -hw + 3, hw - 3);
     const rarePool: WeaponId[] = ['holy', 'airstrike', 'banana', 'dynamite'];
     const pickW = rarePool[this.rng.int(0, rarePool.length - 1)];
     this.crates.push({
       id: this.nextEntityId++,
       kind: 'heal',
-      x: clamp(baseX - 1.1, -HALF_W + 2, HALF_W - 2),
-      y: Math.min(26, carrier.y + 8.5),
+      x: clamp(baseX - 1.1, -hw + 2, hw - 2),
+      y: Math.min(wh - 1.5, carrier.y + 8.5),
       vy: 0,
       chute: true,
       alive: true,
@@ -4945,8 +5707,8 @@ export class Sim {
       id: this.nextEntityId++,
       kind: 'ammo',
       weapon: pickW,
-      x: clamp(baseX + 1.1, -HALF_W + 2, HALF_W - 2),
-      y: Math.min(26.5, carrier.y + 9.5),
+      x: clamp(baseX + 1.1, -hw + 2, hw - 2),
+      y: Math.min(wh - 1.0, carrier.y + 9.5),
       vy: 0,
       chute: true,
       alive: true,
@@ -4995,7 +5757,7 @@ export class Sim {
 
   private findInitialTargetX(team: 0 | 1): number {
     const enemy = this.worms.find((w) => w.alive && w.team !== team);
-    return enemy ? clamp(enemy.x, -HALF_W + 2, HALF_W - 2) : 0;
+    return enemy ? clamp(enemy.x, -this.terrain.halfW + 2, this.terrain.halfW - 2) : 0;
   }
 }
 

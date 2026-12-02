@@ -460,6 +460,68 @@ function blowtorchParts(): Part[] {
   ];
 }
 
+function drillParts(): Part[] {
+  // 气锤垂直钻地机：T型工业握把 + 警示黄高压气缸 + 黑铁冲击锥钻头
+  return [
+    [0.02, 0.24, 0, 0.36, 0.06, 0.08, P.ironDark],
+    [-0.14, 0.24, 0, 0.08, 0.08, 0.09, P.red],
+    [0.18, 0.24, 0, 0.08, 0.08, 0.09, P.red],
+    [0.02, 0.08, 0, 0.16, 0.28, 0.16, P.bananaBright],
+    [0.02, 0.06, 0, 0.19, 0.06, 0.19, P.ironDark],
+    [0.02, -0.10, 0, 0.12, 0.12, 0.12, P.steel],
+    [0.02, -0.24, 0, 0.08, 0.18, 0.08, P.steelBright],
+    [0.02, -0.36, 0, 0.045, 0.10, 0.045, P.brassBright],
+  ];
+}
+
+function girderParts(): Part[] {
+  // 便携工程工字钢梁：上下翼缘蓝钢板 + 中腹腹板 + 黄黑警示铆钉块
+  return [
+    [0.08, 0.11, 0, 0.62, 0.055, 0.16, P.steelBright],
+    [0.08, -0.05, 0, 0.62, 0.055, 0.16, P.steelBright],
+    [0.08, 0.03, 0, 0.60, 0.11, 0.06, P.steel],
+    [-0.12, 0.03, 0, 0.06, 0.14, 0.17, P.bananaBright],
+    [0.08, 0.03, 0, 0.06, 0.14, 0.17, P.bananaBright],
+    [0.28, 0.03, 0, 0.06, 0.14, 0.17, P.bananaBright],
+  ];
+}
+
+function ropeParts(): Part[] {
+  // 忍者钩绳发射器：胡桃木手枪柄 + 黄铜卷线筒 + 精钢三爪飞虎爪
+  return [
+    [0.0, -0.06, 0, 0.08, 0.18, 0.08, P.walnut],
+    [0.08, 0.05, 0, 0.24, 0.11, 0.11, P.iron],
+    [0.08, 0.13, 0, 0.11, 0.11, 0.14, P.brass],
+    [0.24, 0.05, 0, 0.14, 0.07, 0.07, P.steel],
+    [0.34, 0.05, 0, 0.08, 0.08, 0.08, P.brassBright],
+    [0.37, 0.13, 0, 0.08, 0.05, 0.05, P.steelBright],
+    [0.37, -0.03, 0, 0.08, 0.05, 0.05, P.steelBright],
+    [0.37, 0.05, 0.08, 0.08, 0.05, 0.05, P.steelBright],
+  ];
+}
+
+function parachuteParts(): Part[] {
+  // 折叠降落伞包：军绿/红白双色伞袋 + 黄铜开伞拉环
+  return [
+    [0.02, 0.03, 0, 0.22, 0.26, 0.16, P.ivory],
+    [0.02, 0.09, 0, 0.24, 0.09, 0.18, P.red],
+    [0.02, -0.05, 0, 0.24, 0.06, 0.18, P.olive],
+    [0.02, 0.03, 0.09, 0.06, 0.22, 0.03, P.brass],
+    [0.14, 0.12, 0.04, 0.08, 0.08, 0.04, P.brassBright],
+  ];
+}
+
+function teleportParts(): Part[] {
+  // 空间传送遥控器：银灰科技机身 + 发光青色全息圆屏 + 量子能量天线
+  return [
+    [0.02, 0.02, 0, 0.20, 0.28, 0.11, P.iron],
+    [0.02, 0.06, 0.065, 0.14, 0.13, 0.025, P.flameCyan, true],
+    [0.02, -0.06, 0.065, 0.12, 0.05, 0.025, P.brassBright],
+    [0.02, 0.22, 0, 0.04, 0.14, 0.04, P.steelBright],
+    [0.02, 0.31, 0, 0.09, 0.09, 0.09, P.flameCyan, true],
+  ];
+}
+
 const WEAPON_PARTS: Record<WeaponId, () => Part[]> = {
   bazooka: bazookaParts,
   grenade: grenadeParts,
@@ -473,6 +535,11 @@ const WEAPON_PARTS: Record<WeaponId, () => Part[]> = {
   bat: batParts,
   firepunch: firepunchParts,
   blowtorch: blowtorchParts,
+  drill: drillParts,
+  girder: girderParts,
+  rope: ropeParts,
+  parachute: parachuteParts,
+  teleport: teleportParts,
   airstrike: airstrikeParts,
   jetpack: jetpackParts,
 };
@@ -483,6 +550,8 @@ const UI_TILT: Partial<Record<WeaponId, number>> = {
   shotgun: 0.38,
   bat: 0.52,
   blowtorch: 0.28,
+  girder: 0.34,
+  rope: 0.32,
 };
 
 const weaponCache = new Map<string, BuiltGeo>();

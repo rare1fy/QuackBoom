@@ -1,9 +1,9 @@
-// 高清 3D Low-Poly / 体素微缩景观场景（worm-03）：
-// 1. 大气渐变天穹 + 暖阳日冕
-// 2. 三层视差动态远景（远山折面群峰 + 主题地标岛屿[旋转灯塔/随风木风车/飞瀑/帆船/海鸥 | 港口龙门吊/船坞/拖船/涡轮雷达 | 喷发熔岩活火山/黑曜石断桥/悬浮余烬] + 多面体体积浮云）
-// 3. 3D 折面凿刻岩层 + 悬挑草檐/钢檐 + 真实圆弧烧灼弹坑（连续 SDF + Marching Squares 水密挤压）
-// 4. 随爆炸地形实时崩毁的前景岛面 3D 生态地物（低多边形松林、花草簇、木栏杆、巨石、码头桩、钢梁护栏、发光晶簇、溶洞钟乳与提灯）
-// 5. Low-Poly 折面波浪高光海面 + 透明水族横截面 + 贴岸浪花 + 高精度低多边形油桶/地雷/降落伞箱/钢盔石碑
+// 《嘎嘎乱炸》次世代电影级微缩软陶战斗场景引擎（worm-28）：
+// 1. 6 大全主题电影级光影与天穹着色器（阳光翠礁 / 锈铁废坞 / 赤火熔渊 / 极光冰峡[动态极光帷幕] / 金沙遗迹 / 樱谷浮岛）
+// 2. 3 种专属动态液面 Shader（清透波光海/绿洲泉、翻涌龟裂玄武岩熔岩海、极地浮冰冰海）
+// 3. 全自适应 5 档尺寸（39m 紧凑 ~ 73m 宽幅 ~ 34m 高耸巨堡）连续 SDF 挤压地形 + 立体洞窟/建筑凹陷背墙层 + 6 主题世界空间微纹理 + 战术钢梁专属金属材质
+// 4. 全 Blender 5.2 软陶场景模型与远景地标（彻底淘汰 2010 尖刺三角锥与火柴棍，全量 InstancedMesh 合批严守 <= 150 Draw Calls！）
+// 5. 随爆炸弹坑实时崩毁的前景软陶生态林/仙人掌/樱树/冰晶/风吹草簇 + 软陶玩法道具（油桶/地雷/补给箱）+ 热气球/风车/帆船/海鸥活体动效
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { scene, camera } from '../engine/world';
@@ -17,9 +17,10 @@ import {
   RENDER_LOOK,
   type RenderLookId,
 } from '../look/pbr';
+import { getSharedMicroNoiseTex, PERF } from '../look/perf';
 import { getDuckovModel } from './duckovModels';
-import { CELL, GW, GH, HALF_W, type BiomeId } from '../../core/worm/data';
-import { FNX, FNY, FSTEP, type Terrain } from '../../core/worm/terrain';
+import { CELL, type BiomeId } from '../../core/worm/data';
+import type { Terrain } from '../../core/worm/terrain';
 import type { Sim } from '../../core/worm/sim';
 
 export interface ArenaView {
@@ -28,13 +29,17 @@ export interface ArenaView {
   water: THREE.Mesh;
   rebuildTerrain(terrain: Terrain): void;
   refreshLook(sim: Sim): void;
+  applyQuality(): void;
   sync(sim: Sim, time: number, camX: number, camY: number): void;
   dispose(): void;
 }
 
-// ================================================================ 三大地貌主题高清调色板
+// ================================================================ 6 大地貌主题电影级调色板
 
 interface BiomeLook {
+  biomeIndex: number; // 0=meadow, 1=rust, 2=magma, 3=glacier, 4=desert, 5=sakura
+  liquidMode: number; // 0=ocean/oasis, 1=magma lava, 2=polar ice sea
+  auroraAmt: number;
   skyZenith: number;
   skyMid: number;
   skyHorizon: number;
@@ -54,8 +59,9 @@ interface BiomeLook {
   midBands: [number, number, number];
   pillarAccent?: number;
   deepBands: [number, number];
+  backwallCol: number;
   magmaVein?: number;
-  // 海洋调色
+  // 液面调色
   waterShallow: number;
   waterDeep: number;
   waterCut: number;
@@ -69,103 +75,231 @@ interface BiomeLook {
   vistaAccent: number;
   cloudTop: number;
   cloudBot: number;
+  // 3D 风吹地表植被簇双色（叶根 / 叶尖）
+  tuftBot?: number;
+  tuftTop?: number;
 }
 
 const BIOME_LOOKS: Record<BiomeId, BiomeLook> = {
   meadow: {
+    biomeIndex: 0,
+    liquidMode: 0,
+    auroraAmt: 0,
     skyZenith: 0x1868cf,
     skyMid: 0x4caef5,
     skyHorizon: 0xfff1d2,
     sunDisc: 0xfff8d8,
-    sunPos: [-0.28, 0.32],
+    sunPos: [-0.28, 0.34],
     fog: 0x7acaf2,
-    fogDensity: 0.0014,
+    fogDensity: 0.0012,
     hemiSky: 0xc2e2fc,
     hemiGround: 0x9c6240,
     sunColor: 0xffe8cb,
     sunIntensity: 2.38,
     fillColor: 0x74bcff,
     rimColor: 0xb2e2ff,
-    capTop: 0x4ec23b,
-    capRim: 0x339926,
+    capTop: 0x52c43f,
+    capRim: 0x359c28,
     midBands: [0xc78048, 0xab6734, 0x8c4f24],
     deepBands: [0x3f4d66, 0x2d384d],
+    backwallCol: 0x4b352a,
     waterShallow: 0x16bed6,
     waterDeep: 0x0a568f,
     waterCut: 0x128cb5,
     waterSpec: 0xfff6d2,
     foam: 0xf7feff,
-    farMount: 0x5689b5,
-    farCap: 0xeaf6ff,
-    midRock: 0x8c5e3e,
-    midCap: 0x4ab83b,
+    farMount: 0x8ab8c9,
+    farCap: 0x79cf83,
+    midRock: 0x9a7558,
+    midCap: 0x58bf4b,
     vistaAccent: 0xe64032,
     cloudTop: 0xffffff,
     cloudBot: 0xc6e4fa,
+    tuftBot: 0x357d26,
+    tuftTop: 0xa6ec52,
   },
   rust: {
+    biomeIndex: 1,
+    liquidMode: 0,
+    auroraAmt: 0,
     skyZenith: 0x1c4170,
-    skyMid: 0x4682b0,
-    skyHorizon: 0xffa862,
-    sunDisc: 0xffdc9c,
-    sunPos: [0.3, 0.24],
-    fog: 0x74a9cc,
-    fogDensity: 0.0016,
+    skyMid: 0x4b85b3,
+    skyHorizon: 0xffb16e,
+    sunDisc: 0xffe0a4,
+    sunPos: [0.30, 0.26],
+    fog: 0x79acc9,
+    fogDensity: 0.0014,
     hemiSky: 0xd0e8fa,
     hemiGround: 0x5c4033,
     sunColor: 0xffe6c4,
     sunIntensity: 2.45,
     fillColor: 0x74addc,
     rimColor: 0xffcc92,
-    capTop: 0x527a99,
-    capRim: 0x3a5b75,
+    capTop: 0x5882a3,
+    capRim: 0x3a5c78,
     midBands: [0xc4643a, 0xa64e29, 0x873b1d],
-    pillarAccent: 0x42596e,
+    pillarAccent: 0x435b70,
     deepBands: [0x303c4a, 0x212a36],
-    waterShallow: 0x18a2b0,
+    backwallCol: 0x2b3645,
+    waterShallow: 0x19a6b5,
     waterDeep: 0x0b4861,
     waterCut: 0x12788c,
     waterSpec: 0xffdca4,
     foam: 0xe8fafc,
-    farMount: 0x466b87,
-    farCap: 0x7397b0,
-    midRock: 0x4b5d6e,
-    midCap: 0x5d85a3,
+    farMount: 0x52748f,
+    farCap: 0x7d9eb5,
+    midRock: 0x516475,
+    midCap: 0x678da8,
     vistaAccent: 0xf09c24,
-    cloudTop: 0xfff6ec,
-    cloudBot: 0xb2d2e6,
+    cloudTop: 0xfff5e8,
+    cloudBot: 0xb5cfe0,
   },
   magma: {
-    skyZenith: 0x1a0b29,
-    skyMid: 0x82203b,
-    skyHorizon: 0xff6e24,
-    sunDisc: 0xffc262,
-    sunPos: [0.05, 0.28],
-    fog: 0x6e2836,
-    fogDensity: 0.0017,
-    hemiSky: 0xffbe96,
-    hemiGround: 0x4a1a20,
+    biomeIndex: 2,
+    liquidMode: 1,
+    auroraAmt: 0,
+    skyZenith: 0x1c0c2b,
+    skyMid: 0x7d203a,
+    skyHorizon: 0xff7028,
+    sunDisc: 0xffc668,
+    sunPos: [0.06, 0.30],
+    fog: 0x6b2836,
+    fogDensity: 0.0015,
+    hemiSky: 0xffc29a,
+    hemiGround: 0x521d20,
     sunColor: 0xffd8a8,
-    sunIntensity: 2.45,
+    sunIntensity: 2.46,
     fillColor: 0xdc6248,
     rimColor: 0xffa25c,
-    capTop: 0x45385c,
-    capRim: 0x2e2440,
-    midBands: [0x70303d, 0x57222d, 0x3e1720],
-    deepBands: [0x2c141c, 0x1f0d13],
-    magmaVein: 0xff5c18,
-    waterShallow: 0xff661a,
-    waterDeep: 0x991808,
+    capTop: 0x483b61,
+    capRim: 0x2f2542,
+    midBands: [0x6e2e3b, 0x54202b, 0x3b151e],
+    deepBands: [0x2b131b, 0x1e0c12],
+    backwallCol: 0x26121a,
+    magmaVein: 0xff621a,
+    waterShallow: 0xff7820,
+    waterDeep: 0x2a1014,
     waterCut: 0xd93c10,
-    waterSpec: 0xffea78,
-    foam: 0xffd242,
-    farMount: 0x421b2b,
-    farCap: 0x732c3d,
-    midRock: 0x361723,
-    midCap: 0x522637,
+    waterSpec: 0xffef88,
+    foam: 0xffd648,
+    farMount: 0x441c2c,
+    farCap: 0x7a3040,
+    midRock: 0x391926,
+    midCap: 0x57283a,
     vistaAccent: 0xff6618,
-    cloudTop: 0xffc2a6,
-    cloudBot: 0x753042,
+    cloudTop: 0xffc6a8,
+    cloudBot: 0x753244,
+  },
+  glacier: {
+    biomeIndex: 3,
+    liquidMode: 2,
+    auroraAmt: 1.0,
+    skyZenith: 0x0f2d5e,
+    skyMid: 0x2c6eb5,
+    skyHorizon: 0xd6f4ff,
+    sunDisc: 0xf4fbff,
+    sunPos: [-0.30, 0.36],
+    fog: 0x8cc9e8,
+    fogDensity: 0.0012,
+    hemiSky: 0xd8f3ff,
+    hemiGround: 0x5c84ad,
+    sunColor: 0xf2f8ff,
+    sunIntensity: 2.42,
+    fillColor: 0x86d9ff,
+    rimColor: 0x7df5ff,
+    capTop: 0xf2f9ff,
+    capRim: 0xcbe6f8,
+    midBands: [0x6cc8ea, 0x4caad4, 0x348ab8],
+    deepBands: [0x1f5682, 0x163d61],
+    backwallCol: 0x1d4b73,
+    waterShallow: 0x1889b8,
+    waterDeep: 0x0a345c,
+    waterCut: 0x126694,
+    waterSpec: 0xe6fbff,
+    foam: 0xf2fbff,
+    farMount: 0x7cb0d4,
+    farCap: 0xeaf7ff,
+    midRock: 0x5e9ec7,
+    midCap: 0xe6f6ff,
+    vistaAccent: 0x52f2d8,
+    cloudTop: 0xffffff,
+    cloudBot: 0xbce0f7,
+    tuftBot: 0x8ad8f5,
+    tuftTop: 0xf2fbff,
+  },
+  desert: {
+    biomeIndex: 4,
+    liquidMode: 0,
+    auroraAmt: 0,
+    skyZenith: 0x1a68bd,
+    skyMid: 0x5ba8e8,
+    skyHorizon: 0xffe4b0,
+    sunDisc: 0xfff5c4,
+    sunPos: [-0.36, 0.36],
+    fog: 0xe3c291,
+    fogDensity: 0.0011,
+    hemiSky: 0xffeacc,
+    hemiGround: 0xb06c38,
+    sunColor: 0xffebc2,
+    sunIntensity: 2.52,
+    fillColor: 0xffc685,
+    rimColor: 0xffe09e,
+    capTop: 0xf2cb77,
+    capRim: 0xdca752,
+    midBands: [0xd97d42, 0xbf6330, 0x9e4b22],
+    deepBands: [0x6e3a24, 0x4f2819],
+    backwallCol: 0x5e3422,
+    waterShallow: 0x20bfa8,
+    waterDeep: 0x0e6b6b,
+    waterCut: 0x18968a,
+    waterSpec: 0xfff3ba,
+    foam: 0xfff6dc,
+    farMount: 0xcf9b6c,
+    farCap: 0xf0cc92,
+    midRock: 0xb87648,
+    midCap: 0xe6bc7a,
+    vistaAccent: 0xf2ba2e,
+    cloudTop: 0xfffaf0,
+    cloudBot: 0xe8cfb0,
+    tuftBot: 0x99792b,
+    tuftTop: 0xebcb60,
+  },
+  sakura: {
+    biomeIndex: 5,
+    liquidMode: 0,
+    auroraAmt: 0,
+    skyZenith: 0x3b76cc,
+    skyMid: 0x87bdf5,
+    skyHorizon: 0xffdce8,
+    sunDisc: 0xfff5eb,
+    sunPos: [-0.24, 0.35],
+    fog: 0xd9c2d8,
+    fogDensity: 0.0011,
+    hemiSky: 0xffe8f2,
+    hemiGround: 0x7c6a7d,
+    sunColor: 0xfff0e6,
+    sunIntensity: 2.38,
+    fillColor: 0xffb8d4,
+    rimColor: 0xffcce2,
+    capTop: 0x6bc758,
+    capRim: 0x499c3e,
+    midBands: [0x8b8e9e, 0x707485, 0x575b6b],
+    deepBands: [0x3d4252, 0x2c303d],
+    backwallCol: 0x3e3b4a,
+    waterShallow: 0x32bfa8,
+    waterDeep: 0x195e6e,
+    waterCut: 0x25948a,
+    waterSpec: 0xffeef6,
+    foam: 0xfff5fa,
+    farMount: 0x8c8fae,
+    farCap: 0xffc7dc,
+    midRock: 0x797b8f,
+    midCap: 0xf7b2cc,
+    vistaAccent: 0xe03d34,
+    cloudTop: 0xfff8fc,
+    cloudBot: 0xe3cde0,
+    tuftBot: 0x4b9444,
+    tuftTop: 0xffb8d4,
   },
 };
 
@@ -228,7 +362,7 @@ function resolveBiomeLook(biome: BiomeId): BiomeLook {
   };
 }
 
-// ================================================================ Low-Poly 折面几何构建工具库
+// ================================================================ 共享几何与材质工具库
 
 interface GeoBucket {
   solid: THREE.BufferGeometry[];
@@ -244,6 +378,7 @@ const _tmpCol = new THREE.Color();
 const _tmpCol2 = new THREE.Color();
 
 let sharedLowPolyMat: THREE.Material | null = null;
+let sharedSoftPropMat: THREE.Material | null = null;
 let sharedGlowMat: THREE.Material | null = null;
 let sharedCloudMat: THREE.Material | null = null;
 let sharedGrassTuftGeo: THREE.BufferGeometry | null = null;
@@ -251,6 +386,8 @@ let sharedGrassTuftMat: THREE.MeshStandardMaterial | null = null;
 const GRASS_UNIFORMS = {
   uTime: { value: 0 },
   uWind: { value: 0 },
+  uBotCol: { value: new THREE.Color(0x357d26) },
+  uTopCol: { value: new THREE.Color(0xa6ec52) },
 };
 
 function getSoftCloudMat(): THREE.Material {
@@ -262,13 +399,43 @@ function getSoftCloudMat(): THREE.Material {
       emissiveIntensity: 0.20,
       roughness: 0.90,
       metalness: 0.0,
-      envMapIntensity: 0.32,
+      envMapIntensity: 0.30,
     });
   }
   return sharedCloudMat;
 }
 
-/** 单 Draw Call 3D 风吹嫩草簇几何体（4 瓣丰茂弧弯嫩草叶 + 底部墨绿到叶尖阳光嫩黄渐变） */
+function getSoftPropMat(): THREE.Material {
+  if (!sharedSoftPropMat) {
+    sharedSoftPropMat = getSharedPbrMat({
+      smoothHero: true,
+      envMapIntensity: 0.68,
+      rimStrength: 0.14,
+    });
+  }
+  return sharedSoftPropMat;
+}
+
+function getLowPolyMat(): THREE.Material {
+  if (!sharedLowPolyMat) {
+    sharedLowPolyMat = getSharedPbrMat({
+      envMapIntensity: 0.68,
+      rimStrength: 0.14,
+      defaultRoughness: 0.58,
+      defaultMetalness: 0.06,
+    });
+  }
+  return sharedLowPolyMat;
+}
+
+function getGlowBasicMat(): THREE.Material {
+  if (!sharedGlowMat) {
+    sharedGlowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+  }
+  return sharedGlowMat;
+}
+
+/** 单 Draw Call 3D 风吹嫩草/冰晶/金草/樱草簇几何体（顶点色存储垂直梯度 t 供 6 主题实时换色！） */
 function getGrassTuftGeo(): THREE.BufferGeometry {
   if (sharedGrassTuftGeo) return sharedGrassTuftGeo;
   const blades: THREE.BufferGeometry[] = [];
@@ -278,12 +445,10 @@ function getGrassTuftGeo(): THREE.BufferGeometry {
     [0.0, 0.08, 0.06, 0.85, 0.135, 0.52],
     [-0.03, -0.09, -0.16, -1.15, 0.115, 0.40],
   ];
-  const cBot = new THREE.Color(0x367d26);
-  const cTop = new THREE.Color(0xa6ec52);
   for (const [ox, oz, rz, ry, r, h] of specs) {
-    const g = new THREE.ConeGeometry(r, h, 4, 2).toNonIndexed();
+    // 敞口三棱草叶（每簇仅 12 面，比原 80 面省 85% 面数，中远景同样丰茂！）
+    const g = new THREE.ConeGeometry(r, h, 3, 1, true).toNonIndexed();
     g.translate(0, h * 0.46, 0);
-    // 顶部轻微弧形弯折，更有活体嫩草感
     const pa = g.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pa.count; i++) {
       const py = pa.getY(i);
@@ -301,9 +466,9 @@ function getGrassTuftGeo(): THREE.BufferGeometry {
     const cols = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       const t = Math.max(0, Math.min(1, (pa.getY(i) + 0.02) / h));
-      cols[i * 3] = cBot.r + (cTop.r - cBot.r) * t;
-      cols[i * 3 + 1] = cBot.g + (cTop.g - cBot.g) * t;
-      cols[i * 3 + 2] = cBot.b + (cTop.b - cBot.b) * t;
+      cols[i * 3] = t;
+      cols[i * 3 + 1] = t;
+      cols[i * 3 + 2] = t;
     }
     g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
     blades.push(g);
@@ -315,61 +480,56 @@ function getGrassTuftGeo(): THREE.BufferGeometry {
   return merged;
 }
 
-/** GPU 顶点风吹摆动 3D 嫩草材质（0 CPU 每帧循环开销、接收真实阴影与风力实时联动！） */
+/** GPU 顶点风吹摆动 3D 植被簇材质（单 Draw Call，按主题动态换色：绿草/樱花草/金草/冰晶簇！） */
 function getGrassTuftMat(): THREE.MeshStandardMaterial {
   if (sharedGrassTuftMat) return sharedGrassTuftMat;
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.72,
+    roughness: 0.70,
     metalness: 0.0,
     envMapIntensity: 0.42,
   });
   mat.onBeforeCompile = sh => {
     sh.uniforms.uTime = GRASS_UNIFORMS.uTime;
     sh.uniforms.uWind = GRASS_UNIFORMS.uWind;
+    sh.uniforms.uBotCol = GRASS_UNIFORMS.uBotCol;
+    sh.uniforms.uTopCol = GRASS_UNIFORMS.uTopCol;
     sh.vertexShader =
-      'uniform float uTime;\nuniform float uWind;\n' +
+      'uniform float uTime;\nuniform float uWind;\nvarying float vTuftH;\n' +
       sh.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        float gH = clamp(position.y / 0.36, 0.0, 1.0);
+        float gH = clamp(position.y / 0.44, 0.0, 1.0);
+        vTuftH = gH;
         vec3 gOrigin = vec3(0.0);
         #ifdef USE_INSTANCING
           gOrigin = instanceMatrix[3].xyz;
         #endif
         float gSway = sin(uTime * 2.7 + gOrigin.x * 0.92 + gOrigin.z * 1.45) * 0.088
                     + sin(uTime * 5.1 + gOrigin.x * 2.25) * 0.028;
-        transformed.x += (gSway + uWind * 0.13) * gH * gH;
+        transformed.x += (gSway + uWind * 0.14) * gH * gH;
         transformed.z += cos(uTime * 2.2 + gOrigin.x * 1.18) * 0.028 * gH * gH;`,
       );
+    sh.fragmentShader =
+      'uniform vec3 uBotCol;\nuniform vec3 uTopCol;\nvarying float vTuftH;\n' +
+      sh.fragmentShader.replace(
+        '#include <color_fragment>',
+        `vec3 tuftGrad = mix(uBotCol, uTopCol, smoothstep(0.05, 0.95, vTuftH));
+        #ifdef USE_INSTANCING_COLOR
+          diffuseColor.rgb *= tuftGrad * vColor.rgb;
+        #else
+          diffuseColor.rgb *= tuftGrad;
+        #endif`,
+      );
   };
-  mat.customProgramCacheKey = () => 'worm_grass_tuft_sway_v1';
+  mat.customProgramCacheKey = () => 'worm_grass_tuft_sway_v2';
   sharedGrassTuftMat = mat;
   return mat;
 }
 
-function getLowPolyMat(): THREE.Material {
-  if (!sharedLowPolyMat) {
-    sharedLowPolyMat = getSharedPbrMat({
-      envMapIntensity: 0.72,
-      rimStrength: 0.14,
-      defaultRoughness: 0.58,
-      defaultMetalness: 0.06,
-    });
-  }
-  return sharedLowPolyMat;
-}
-
-function getGlowBasicMat(): THREE.Material {
-  if (!sharedGlowMat) {
-    sharedGlowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-  }
-  return sharedGlowMat;
-}
-
-/** 将任意 BufferGeometry 转为带平面法线（Flat-Shaded Low-Poly）与顶点色的非索引几何体并压入合批桶 */
-function pushLowPolyPart(
+/** 压入平滑或折面几何到合批桶（smooth=true 保留平滑法线，彻底告别丑陋尖刺折面！） */
+function pushPart(
   bucket: GeoBucket,
   srcGeo: THREE.BufferGeometry,
   opts: {
@@ -385,12 +545,16 @@ function pushLowPolyPart(
     color: number;
     topColor?: number;
     glow?: boolean;
+    smooth?: boolean;
     shadeByNormal?: boolean;
+    roughness?: number;
+    metalness?: number;
   }
 ): void {
   const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+  const keepNrm = !!opts.smooth && !!g.attributes.normal;
   for (const k of Object.keys(g.attributes)) {
-    if (k !== 'position') g.deleteAttribute(k);
+    if (k !== 'position' && !(keepNrm && k === 'normal')) g.deleteAttribute(k);
   }
   _tmpPos.set(opts.x ?? 0, opts.y ?? 0, opts.z ?? 0);
   _tmpEuler.set(opts.rx ?? 0, opts.ry ?? 0, opts.rz ?? 0);
@@ -398,7 +562,7 @@ function pushLowPolyPart(
   _tmpScl.set(opts.sx ?? 1, opts.sy ?? 1, opts.sz ?? 1);
   _tmpMat4.compose(_tmpPos, _tmpQuat, _tmpScl);
   g.applyMatrix4(_tmpMat4);
-  g.computeVertexNormals();
+  if (!keepNrm) g.computeVertexNormals();
 
   const posA = g.attributes.position as THREE.BufferAttribute;
   const nrmA = g.attributes.normal as THREE.BufferAttribute;
@@ -450,7 +614,9 @@ function pushLowPolyPart(
 
   g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
   if (!opts.glow) {
-    const [pr, pm] = inferPbrFromColor(opts.color);
+    const [inferredR, inferredM] = inferPbrFromColor(opts.color);
+    const pr = opts.roughness ?? inferredR;
+    const pm = opts.metalness ?? inferredM;
     const pbrArr = new Float32Array(count * 2);
     for (let i = 0; i < count; i++) {
       pbrArr[i * 2] = pr;
@@ -494,95 +660,107 @@ function finalizeBucket(
   }
 }
 
-// ================================================================ 高精度 Low-Poly 四大玩法道具几何体
+/** 实例化一组同款 Blender 5.2 软陶场景道具（单 InstancedMesh = 1 DC，可选附加发光层！） */
+function addInstancedSoftProps(
+  propId: string,
+  transforms: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }>,
+  parent: THREE.Object3D,
+  opts?: { castShadow?: boolean; receiveShadow?: boolean; glowCol?: number }
+): void {
+  if (transforms.length === 0) return;
+  const parts = getDuckovModel(propId);
+  if (!parts) return;
+  const m4 = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const eul = new THREE.Euler();
+  const scl = new THREE.Vector3();
 
-function makeBarrelGeo(): THREE.BufferGeometry {
-  const b: GeoBucket = { solid: [], glow: [] };
-  const red = 0xdc382c,
-    yellow = 0xf5c62c,
-    iron = 0x2c333d,
-    brass = 0xe0ad42;
-  // 10 棱柱油桶三段桶身 + 滚箍
-  pushLowPolyPart(b, new THREE.CylinderGeometry(0.25, 0.25, 0.28, 10), { y: 0.16, color: red });
-  pushLowPolyPart(b, new THREE.CylinderGeometry(0.255, 0.255, 0.30, 10), { y: 0.45, color: yellow });
-  pushLowPolyPart(b, new THREE.CylinderGeometry(0.25, 0.25, 0.28, 10), { y: 0.74, color: red });
-  for (const ry of [0.04, 0.30, 0.60, 0.86]) {
-    pushLowPolyPart(b, new THREE.CylinderGeometry(0.272, 0.272, 0.055, 10), { y: ry, color: iron });
+  if (parts.solid) {
+    const inst = new THREE.InstancedMesh(parts.solid.geo, getSoftPropMat(), transforms.length);
+    inst.userData.sharedGeo = true;
+    inst.castShadow = !!opts?.castShadow;
+    inst.receiveShadow = opts?.receiveShadow !== false;
+    for (let i = 0; i < transforms.length; i++) {
+      const t = transforms[i];
+      pos.set(t.x, t.y, t.z);
+      eul.set(0, t.ry, 0);
+      quat.setFromEuler(eul);
+      scl.set(t.sx, t.sy, t.sz);
+      m4.compose(pos, quat, scl);
+      inst.setMatrixAt(i, m4);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    parent.add(inst);
   }
-  // 警示菱章与黄铜油塞
-  pushLowPolyPart(b, new THREE.BoxGeometry(0.14, 0.14, 0.04), { y: 0.45, z: 0.25, rz: Math.PI / 4, color: red });
-  pushLowPolyPart(b, new THREE.CylinderGeometry(0.05, 0.05, 0.05, 8), { x: 0.1, y: 0.9, z: 0.05, color: brass });
-  const merged = mergeGeometries(b.solid, false)!;
-  for (const g of b.solid) g.dispose();
-  merged.computeBoundingSphere();
-  return merged;
-}
-
-function makeMineBaseGeo(): THREE.BufferGeometry {
-  const b: GeoBucket = { solid: [], glow: [] };
-  const olive = 0x3e5a38,
-    oliveTop = 0x55784c,
-    brass = 0xe0ad42,
-    iron = 0x282e36;
-  pushLowPolyPart(b, new THREE.CylinderGeometry(0.21, 0.26, 0.11, 10), { y: 0.055, color: olive });
-  pushLowPolyPart(b, new THREE.CylinderGeometry(0.14, 0.20, 0.06, 10), { y: 0.14, color: oliveTop });
-  pushLowPolyPart(b, new THREE.CylinderGeometry(0.075, 0.085, 0.04, 8), { y: 0.18, color: iron });
-  for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2 + Math.PI / 4;
-    pushLowPolyPart(b, new THREE.CylinderGeometry(0.025, 0.032, 0.06, 6), {
-      x: Math.cos(a) * 0.2,
-      y: 0.13,
-      z: Math.sin(a) * 0.2,
-      color: brass,
+  if (parts.glow) {
+    const gMat = new THREE.MeshBasicMaterial({
+      color: opts?.glowCol ?? 0xffffff,
+      vertexColors: !opts?.glowCol,
+      toneMapped: false,
     });
+    const instG = new THREE.InstancedMesh(parts.glow.geo, gMat, transforms.length);
+    instG.userData.sharedGeo = true;
+    instG.userData.ownMat = true;
+    for (let i = 0; i < transforms.length; i++) {
+      const t = transforms[i];
+      pos.set(t.x, t.y, t.z);
+      eul.set(0, t.ry, 0);
+      quat.setFromEuler(eul);
+      scl.set(t.sx, t.sy, t.sz);
+      m4.compose(pos, quat, scl);
+      instG.setMatrixAt(i, m4);
+    }
+    instG.instanceMatrix.needsUpdate = true;
+    parent.add(instG);
   }
+}
+
+/** 构造单个 Blender 5.2 软陶模型组（供动态飘浮热气球/起伏帆船使用） */
+function makeSingleSoftPropGroup(propId: string, scale = 1): THREE.Group | null {
+  const parts = getDuckovModel(propId);
+  if (!parts) return null;
+  const g = new THREE.Group();
+  if (parts.solid) {
+    const m = new THREE.Mesh(parts.solid.geo, getSoftPropMat());
+    m.userData.sharedGeo = true;
+    m.castShadow = false;
+    m.receiveShadow = true;
+    g.add(m);
+  }
+  if (parts.glow) {
+    const gm = new THREE.Mesh(parts.glow.geo, getGlowBasicMat());
+    gm.userData.sharedGeo = true;
+    g.add(gm);
+  }
+  g.scale.setScalar(scale);
+  return g;
+}
+
+// ================================================================ 玩法实体道具几何体（优先使用 Blender 5.2 软陶模型！）
+
+function makeFallbackBarrelGeo(): THREE.BufferGeometry {
+  const b: GeoBucket = { solid: [], glow: [] };
+  pushPart(b, new THREE.CylinderGeometry(0.25, 0.25, 0.86, 12), { y: 0.45, color: 0xdc382c, smooth: true });
+  pushPart(b, new THREE.CylinderGeometry(0.256, 0.256, 0.28, 12), { y: 0.45, color: 0xf5c62c, smooth: true });
   const merged = mergeGeometries(b.solid, false)!;
   for (const g of b.solid) g.dispose();
-  merged.computeBoundingSphere();
   return merged;
 }
 
-function makeCrateBoxGeo(kind: 'heal' | 'ammo'): THREE.BufferGeometry {
+function makeFallbackMineGeo(): THREE.BufferGeometry {
   const b: GeoBucket = { solid: [], glow: [] };
-  if (kind === 'heal') {
-    const white = 0xf4f7fb,
-      steel = 0x94a2b2,
-      red = 0xe6392e;
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.56, 0.56, 0.52), { y: 0.3, color: white });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.62, 0.08, 0.56), { y: 0.04, color: steel });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.62, 0.08, 0.56), { y: 0.56, color: steel });
-    for (const sx of [-0.27, 0.27]) {
-      pushLowPolyPart(b, new THREE.BoxGeometry(0.08, 0.52, 0.56), { x: sx, y: 0.3, color: steel });
-    }
-    for (const sz of [0.27, -0.27]) {
-      pushLowPolyPart(b, new THREE.BoxGeometry(0.28, 0.1, 0.04), { y: 0.3, z: sz, color: red });
-      pushLowPolyPart(b, new THREE.BoxGeometry(0.1, 0.28, 0.04), { y: 0.3, z: sz, color: red });
-    }
-  } else {
-    const wood = 0x9e6a3a,
-      woodDark = 0x704722,
-      brass = 0xe0ac40,
-      brassBright = 0xf6cf62;
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.58, 0.56, 0.52), { y: 0.3, color: wood });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.64, 0.09, 0.56), { y: 0.045, color: woodDark });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.64, 0.09, 0.56), { y: 0.555, color: woodDark });
-    for (const sx of [-0.27, 0.27]) {
-      pushLowPolyPart(b, new THREE.BoxGeometry(0.09, 0.52, 0.56), { x: sx, y: 0.3, color: woodDark });
-    }
-    for (const [sx, sy] of [
-      [-0.28, 0.55],
-      [0.28, 0.55],
-      [-0.28, 0.05],
-      [0.28, 0.05],
-    ]) {
-      pushLowPolyPart(b, new THREE.BoxGeometry(0.11, 0.11, 0.58), { x: sx, y: sy, color: brass });
-    }
-    pushLowPolyPart(b, new THREE.CylinderGeometry(0.07, 0.07, 0.2, 8), { y: 0.28, z: 0.27, color: brassBright });
-    pushLowPolyPart(b, new THREE.ConeGeometry(0.07, 0.11, 8), { y: 0.43, z: 0.27, color: brassBright });
-  }
+  pushPart(b, new THREE.CylinderGeometry(0.18, 0.25, 0.14, 12), { y: 0.07, color: 0x3e5a38, smooth: true });
   const merged = mergeGeometries(b.solid, false)!;
   for (const g of b.solid) g.dispose();
-  merged.computeBoundingSphere();
+  return merged;
+}
+
+function makeFallbackCrateGeo(kind: 'heal' | 'ammo'): THREE.BufferGeometry {
+  const b: GeoBucket = { solid: [], glow: [] };
+  pushPart(b, new THREE.BoxGeometry(0.56, 0.56, 0.52), { y: 0.3, color: kind === 'heal' ? 0xf4f7fb : 0x9e6a3a });
+  const merged = mergeGeometries(b.solid, false)!;
+  for (const g of b.solid) g.dispose();
   return merged;
 }
 
@@ -591,13 +769,12 @@ function makeChuteGeo(kind: 'heal' | 'ammo'): THREE.BufferGeometry {
   const accent = kind === 'heal' ? 0xe84438 : 0xe88a28;
   const cream = 0xfaf6ec;
   const rope = 0x483c32;
-  // 8 瓣立体低多边形圆拱伞盖
   const segs = 8;
   for (let i = 0; i < segs; i++) {
     const a0 = (i / segs) * Math.PI * 2;
     const col = i % 2 === 0 ? cream : accent;
-    const dome = new THREE.SphereGeometry(0.76, 3, 4, a0, (Math.PI * 2) / segs, 0, Math.PI * 0.48);
-    pushLowPolyPart(b, dome, { y: 1.02, color: col });
+    const dome = new THREE.SphereGeometry(0.76, 4, 5, a0, (Math.PI * 2) / segs, 0, Math.PI * 0.48);
+    pushPart(b, dome, { y: 1.02, color: col, smooth: true });
   }
   for (const [sx, sz] of [
     [-0.56, 0.22],
@@ -605,12 +782,10 @@ function makeChuteGeo(kind: 'heal' | 'ammo'): THREE.BufferGeometry {
     [-0.56, -0.22],
     [0.56, -0.22],
   ]) {
-    const dx = sx * 0.5,
-      dz = sz * 0.85;
-    pushLowPolyPart(b, new THREE.CylinderGeometry(0.014, 0.014, 0.78, 5), {
-      x: dx * 1.45,
+    pushPart(b, new THREE.CylinderGeometry(0.014, 0.014, 0.78, 5), {
+      x: sx * 0.72,
       y: 0.94,
-      z: dz,
+      z: sz * 0.85,
       rz: sx > 0 ? -0.38 : 0.38,
       color: rope,
     });
@@ -630,39 +805,39 @@ function makeGraveGeo(team: 0 | 1, graveId: 'classic' | 'salted_fish' | 'gold_to
     goldMid = 0xf5a311;
   const helm = team === 0 ? 0xe64533 : 0x3290e8;
   const helmRim = team === 0 ? 0xa6281c : 0x1d5ca4;
-  pushLowPolyPart(b, new THREE.BoxGeometry(0.52, 0.1, 0.34), { y: 0.05, color: stoneDark });
-  pushLowPolyPart(b, new THREE.BoxGeometry(0.4, 0.08, 0.28), { y: 0.13, color: stone });
+  pushPart(b, new THREE.BoxGeometry(0.52, 0.1, 0.34), { y: 0.05, color: stoneDark });
+  pushPart(b, new THREE.BoxGeometry(0.4, 0.08, 0.28), { y: 0.13, color: stone });
   if (graveId === 'salted_fish') {
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.32, 0.28, 0.24), { y: 0.31, color: stone });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.18, 0.06, 0.16), { y: 0.48, color: goldMid });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.40, 0.20, 0.14), { x: -0.02, y: 0.64, color: goldHi });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.12, 0.24, 0.08), { x: -0.25, y: 0.64, color: goldMid });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.10, 0.11, 0.10), { x: 0.20, y: 0.64, color: 0xffd233 });
+    pushPart(b, new THREE.BoxGeometry(0.32, 0.28, 0.24), { y: 0.31, color: stone });
+    pushPart(b, new THREE.BoxGeometry(0.18, 0.06, 0.16), { y: 0.48, color: goldMid });
+    pushPart(b, new THREE.BoxGeometry(0.40, 0.20, 0.14), { x: -0.02, y: 0.64, color: goldHi });
+    pushPart(b, new THREE.BoxGeometry(0.12, 0.24, 0.08), { x: -0.25, y: 0.64, color: goldMid });
+    pushPart(b, new THREE.BoxGeometry(0.10, 0.11, 0.10), { x: 0.20, y: 0.64, color: 0xffd233 });
   } else if (graveId === 'gold_toilet') {
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.30, 0.18, 0.28), { y: 0.26, z: 0.04, color: goldMid });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.36, 0.10, 0.32), { y: 0.38, z: 0.05, color: goldHi });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.24, 0.05, 0.20), { y: 0.45, z: 0.06, color: 0xd91e36 });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.32, 0.34, 0.12), { y: 0.59, z: -0.10, color: goldHi });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.36, 0.05, 0.15), { y: 0.77, z: -0.10, color: 0xfff07a });
+    pushPart(b, new THREE.BoxGeometry(0.30, 0.18, 0.28), { y: 0.26, z: 0.04, color: goldMid });
+    pushPart(b, new THREE.BoxGeometry(0.36, 0.10, 0.32), { y: 0.38, z: 0.05, color: goldHi });
+    pushPart(b, new THREE.BoxGeometry(0.24, 0.05, 0.20), { y: 0.45, z: 0.06, color: 0xd91e36 });
+    pushPart(b, new THREE.BoxGeometry(0.32, 0.34, 0.12), { y: 0.59, z: -0.10, color: goldHi });
+    pushPart(b, new THREE.BoxGeometry(0.36, 0.05, 0.15), { y: 0.77, z: -0.10, color: 0xfff07a });
   } else if (graveId === 'crown_duck') {
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.34, 0.36, 0.20), { y: 0.35, color: 0x5272b8 });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.32, 0.12, 0.22), { y: 0.58, color: goldHi });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.08, 0.16, 0.14), { x: -0.12, y: 0.70, color: goldHi });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.09, 0.22, 0.14), { x: 0, y: 0.74, color: 0xfff06b });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.08, 0.16, 0.14), { x: 0.12, y: 0.70, color: goldHi });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.08, 0.08, 0.05), { y: 0.58, z: 0.12, color: 0x24f5ff });
+    pushPart(b, new THREE.BoxGeometry(0.34, 0.36, 0.20), { y: 0.35, color: 0x5272b8 });
+    pushPart(b, new THREE.BoxGeometry(0.32, 0.12, 0.22), { y: 0.58, color: goldHi });
+    pushPart(b, new THREE.BoxGeometry(0.08, 0.16, 0.14), { x: -0.12, y: 0.70, color: goldHi });
+    pushPart(b, new THREE.BoxGeometry(0.09, 0.22, 0.14), { x: 0, y: 0.74, color: 0xfff06b });
+    pushPart(b, new THREE.BoxGeometry(0.08, 0.16, 0.14), { x: 0.12, y: 0.70, color: goldHi });
+    pushPart(b, new THREE.BoxGeometry(0.08, 0.08, 0.05), { y: 0.58, z: 0.12, color: 0x24f5ff });
   } else {
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.32, 0.4, 0.18), { y: 0.36, color: stone });
-    pushLowPolyPart(b, new THREE.CylinderGeometry(0.16, 0.16, 0.18, 8).rotateX(Math.PI / 2), { y: 0.56, color: stoneLight });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.05, 0.22, 0.03), { y: 0.41, z: 0.1, color: stoneDark });
-    pushLowPolyPart(b, new THREE.BoxGeometry(0.15, 0.05, 0.03), { y: 0.45, z: 0.1, color: stoneDark });
-    // 歪扣在碑顶的低多边形圆弧钢盔
-    pushLowPolyPart(b, new THREE.CylinderGeometry(0.17, 0.19, 0.04, 10), { x: 0.04, y: 0.69, rz: -0.18, color: helmRim });
-    pushLowPolyPart(b, new THREE.SphereGeometry(0.145, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.55), {
+    pushPart(b, new THREE.BoxGeometry(0.32, 0.4, 0.18), { y: 0.36, color: stone });
+    pushPart(b, new THREE.CylinderGeometry(0.16, 0.16, 0.18, 10).rotateX(Math.PI / 2), { y: 0.56, color: stoneLight, smooth: true });
+    pushPart(b, new THREE.BoxGeometry(0.05, 0.22, 0.03), { y: 0.41, z: 0.1, color: stoneDark });
+    pushPart(b, new THREE.BoxGeometry(0.15, 0.05, 0.03), { y: 0.45, z: 0.1, color: stoneDark });
+    pushPart(b, new THREE.CylinderGeometry(0.17, 0.19, 0.04, 12), { x: 0.04, y: 0.69, rz: -0.18, color: helmRim, smooth: true });
+    pushPart(b, new THREE.SphereGeometry(0.145, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), {
       x: 0.04,
       y: 0.69,
       rz: -0.18,
       color: helm,
+      smooth: true,
     });
   }
   const merged = mergeGeometries(b.solid, false)!;
@@ -671,15 +846,29 @@ function makeGraveGeo(team: 0 | 1, graveId: 'classic' | 'salted_fish' | 'gold_to
   return merged;
 }
 
-// ================================================================ 1. 大气渐变天穹 + 太阳日冕着色器
+// ================================================================ 1. 大气渐变天穹 + 太阳日冕 + 动态极光帷幕着色器
 
-function buildSkyBackdrop(look: BiomeLook): { mesh: THREE.Mesh; setLook(l: BiomeLook): void } {
+function buildSkyBackdrop(look: BiomeLook): {
+  mesh: THREE.Mesh;
+  uniforms: {
+    uZenith: { value: THREE.Color };
+    uMid: { value: THREE.Color };
+    uHorizon: { value: THREE.Color };
+    uSunCol: { value: THREE.Color };
+    uSunPos: { value: THREE.Vector2 };
+    uAurora: { value: number };
+    uTime: { value: number };
+  };
+  setLook(l: BiomeLook): void;
+} {
   const uniforms = {
     uZenith: { value: new THREE.Color(look.skyZenith) },
     uMid: { value: new THREE.Color(look.skyMid) },
     uHorizon: { value: new THREE.Color(look.skyHorizon) },
     uSunCol: { value: new THREE.Color(look.sunDisc) },
     uSunPos: { value: new THREE.Vector2(look.sunPos[0], look.sunPos[1]) },
+    uAurora: { value: look.auroraAmt },
+    uTime: { value: 0 },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -697,64 +886,139 @@ function buildSkyBackdrop(look: BiomeLook): { mesh: THREE.Mesh; setLook(l: Biome
       precision highp float;
       uniform vec3 uZenith, uMid, uHorizon, uSunCol;
       uniform vec2 uSunPos;
+      uniform float uAurora, uTime;
       varying vec2 vUv;
       void main() {
-        float h = clamp((vUv.y - 0.18) / 0.82, 0.0, 1.0);
+        float h = clamp((vUv.y - 0.16) / 0.84, 0.0, 1.0);
         vec3 sky = mix(uHorizon, uMid, smoothstep(0.0, 0.42, h));
         sky = mix(sky, uZenith, smoothstep(0.36, 1.0, h));
-        // 太阳圆盘与柔和双层大气日冕
-        vec2 p = (vUv - 0.5) * vec2(2.05, 1.0);
+
+        // 太阳圆盘与柔和双层米氏日冕
+        vec2 p = (vUv - 0.5) * vec2(2.15, 1.0);
         float d = length(p - uSunPos);
-        float core = 1.0 - smoothstep(0.048, 0.056, d);
-        float halo1 = exp(-d * 8.5) * 0.46;
-        float halo2 = exp(-d * 2.8) * 0.22;
-        sky += uSunCol * (core * 0.95 + halo1 + halo2);
-        // 海平线暖雾柔光带
-        float mist = exp(-abs(vUv.y - 0.24) * 14.0) * 0.18;
+        float core = 1.0 - smoothstep(0.044, 0.052, d);
+        float halo1 = exp(-d * 8.8) * 0.44;
+        float halo2 = exp(-d * 2.6) * 0.22;
+        sky += uSunCol * (core * 0.92 + halo1 + halo2);
+
+        // 极光冰峡专属：天穹可见视口区（vUv.y 0.48..0.64）翠青/紫罗兰动态极光帷幕！
+        if (uAurora > 0.05) {
+          float w1 = sin(vUv.x * 13.0 + uTime * 0.28 + sin(vUv.x * 5.2 - uTime * 0.16) * 1.5);
+          float bandY1 = 0.545 + 0.024 * w1;
+          float d1 = vUv.y - bandY1;
+          float curt1 = (d1 >= 0.0 ? exp(-d1 * 26.0) : exp(d1 * 72.0)) * (0.58 + 0.42 * sin(vUv.x * 34.0 + uTime * 0.65));
+          float bandY2 = 0.585 + 0.020 * cos(vUv.x * 9.5 - uTime * 0.22);
+          float d2 = vUv.y - bandY2;
+          float curt2 = (d2 >= 0.0 ? exp(-d2 * 22.0) : exp(d2 * 65.0)) * (0.52 + 0.48 * cos(vUv.x * 27.0 - uTime * 0.48));
+          float skyMask = smoothstep(0.45, 0.52, vUv.y) * smoothstep(0.76, 0.62, vUv.y);
+          vec3 aurCol = vec3(0.18, 0.96, 0.72) * curt1 * 0.52 + vec3(0.48, 0.54, 1.0) * curt2 * 0.40;
+          sky += aurCol * skyMask * uAurora;
+        }
+
+        // 海平线柔和暖光过渡带
+        float mist = exp(-abs(vUv.y - 0.22) * 13.0) * 0.18;
         sky = mix(sky, uHorizon, mist);
         gl_FragColor = vec4(sky, 1.0);
       }
     `,
   });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(340, 170), mat);
-  mesh.position.set(0, 16, -92);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(460, 210), mat);
+  mesh.position.set(0, 18, -96);
   mesh.renderOrder = -10;
   mesh.frustumCulled = false;
   return {
     mesh,
+    uniforms,
     setLook(l: BiomeLook) {
       uniforms.uZenith.value.setHex(l.skyZenith);
       uniforms.uMid.value.setHex(l.skyMid);
       uniforms.uHorizon.value.setHex(l.skyHorizon);
       uniforms.uSunCol.value.setHex(l.sunDisc);
       uniforms.uSunPos.value.set(l.sunPos[0], l.sunPos[1]);
+      uniforms.uAurora.value = l.auroraAmt;
     },
   };
 }
 
-// ================================================================ 2. 多层立体 Low-Poly 远景微缩世界（山脉 + 地标岛屿 + 动画帆船/海鸥/风车/灯塔/火山）
+// ================================================================ 2. 多层软陶微缩远景世界（0 尖刺三角锥！全 6 主题精雕地标 + 热气球/风车/帆船/海鸥）
 
-function addPineTree(b: GeoBucket, x: number, y: number, z: number, scale = 1, snowOrAsh?: number): void {
-  pushLowPolyPart(b, new THREE.CylinderGeometry(0.09 * scale, 0.15 * scale, 0.65 * scale, 6), {
-    x,
-    y: y + 0.3 * scale,
-    z,
-    color: 0x6b472b,
-  });
-  const greens = [0x2f7d38, 0x3e9642, 0x54b24a];
-  for (let tier = 0; tier < 3; tier++) {
-    const r = (0.68 - tier * 0.16) * scale;
-    const h = (0.78 - tier * 0.1) * scale;
-    const cy = y + (0.78 + tier * 0.46) * scale;
-    pushLowPolyPart(b, new THREE.ConeGeometry(r, h, 7), {
-      x,
-      y: cy,
-      z,
-      ry: tier * 0.45,
-      color: greens[tier],
-      topColor: tier === 2 && snowOrAsh ? snowOrAsh : greens[Math.min(2, tier + 1)],
-    });
+type VistaHillStyle = 'ridge' | 'alpine' | 'dune' | 'mesa' | 'volcano';
+
+/** 哑光手绘级远景山脊/雪峰/沙丘/台地（彻底杜绝塑料球反光，按地貌定制自然轮廓！） */
+function addSculptedVistaHill(
+  b: GeoBucket,
+  cx: number,
+  baseY: number,
+  cz: number,
+  rx: number,
+  h: number,
+  rz: number,
+  botCol: number,
+  topCol: number,
+  style: VistaHillStyle,
+  phase = 0
+): void {
+  const segW = style === 'alpine' ? 10 : (PERF.tier === 'ultra' ? 18 : 11);
+  const segH = style === 'alpine' ? 6 : (PERF.tier === 'ultra' ? 10 : 6);
+  const geo = new THREE.SphereGeometry(1, segW, segH, 0, Math.PI * 2, 0, Math.PI * 0.54);
+  const pa = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pa.count; i++) {
+    const px = pa.getX(i);
+    const py = Math.max(0, pa.getY(i));
+    const pz = pa.getZ(i);
+    const ang = Math.atan2(pz, px);
+    let sx = px;
+    let sy = py;
+    let sz = pz;
+
+    if (style === 'alpine') {
+      // 阿尔卑斯折脊雪峰：宽展凹坡山脚 + 不对称刀锋山脊，零圆球感！
+      const ridge = 1.0 + 0.16 * Math.cos(ang * 3 + phase);
+      const slope = 1.0 + Math.pow(1.0 - py, 1.55) * 0.68;
+      sx = (px * ridge + py * 0.18 * Math.sin(phase)) * rx * slope;
+      sy = Math.pow(py, 0.86) * h * (0.94 + 0.12 * Math.sin(px * 2.2 + phase));
+      sz = pz * rz * slope;
+    } else if (style === 'dune') {
+      // 风蚀弯月大沙丘：一面缓坡迎风、一面陡坡背光，呈波浪沙脊！
+      const skew = py * 0.38 * (phase > 0 ? 1 : -1);
+      const wave = 1.0 + 0.14 * Math.sin(px * 2.8 + phase);
+      sx = (px * 1.18 + skew) * rx * (1.0 + (1.0 - py) * 0.35);
+      sy = Math.pow(py, 0.92) * h * wave;
+      sz = pz * rz * (1.0 + (1.0 - py) * 0.25);
+    } else if (style === 'mesa') {
+      // 工业港湾平顶海岸台地：顶部平整收肩，绝不圆滚滚！
+      const plateau = py > 0.68 ? 0.68 + (py - 0.68) * 0.22 : py;
+      const shoulder = 1.0 + Math.pow(1.0 - py, 1.3) * 0.35;
+      sx = px * rx * shoulder;
+      sy = plateau * h * 1.15;
+      sz = pz * rz * shoulder;
+    } else if (style === 'volcano') {
+      // 火山凹坡远峰：优雅的火山锥曲面
+      const flank = 1.0 + Math.pow(1.0 - py, 1.75) * 0.72;
+      sx = px * rx * flank;
+      sy = Math.min(0.88, py) * h * 1.08;
+      sz = pz * rz * flank;
+    } else {
+      // 柔美双肩层叠春山（宽平缓坡 + 轻微不对称双峰起伏）
+      const doubleHump = 0.88 + 0.16 * Math.cos(px * 2.4 + phase);
+      const wideBase = 1.0 + Math.pow(1.0 - py, 1.35) * 0.45;
+      sx = px * rx * wideBase;
+      sy = Math.pow(py, 0.88) * h * doubleHump;
+      sz = pz * rz * wideBase;
+    }
+    pa.setXYZ(i, sx, sy, sz);
   }
+  geo.computeVertexNormals();
+  pushPart(b, geo, {
+    x: cx,
+    y: baseY - 0.6,
+    z: cz,
+    color: botCol,
+    topColor: topCol,
+    smooth: style !== 'alpine',
+    roughness: 0.95,
+    metalness: 0.0,
+  });
 }
 
 function addPuffyCloudCluster(
@@ -777,8 +1041,7 @@ function addPuffyCloudCluster(
   _tmpCol.setHex(botCol);
   _tmpCol2.setHex(topCol);
   for (const [ox, oy, oz, rx, ry] of puffs) {
-    // 平滑球体保留丝滑法线，呈现宫崎骏/任天堂级蓬松软陶棉云（彻底告别刺眼三角碎面云！）
-    const src = new THREE.SphereGeometry(1, 12, 9);
+    const src = new THREE.SphereGeometry(1, 8, 6);
     _tmpPos.set(cx + ox * scale, cy + oy * scale, cz + oz * scale);
     _tmpQuat.identity();
     _tmpScl.set(rx * scale, ry * scale, 0.72 * scale);
@@ -807,14 +1070,16 @@ function addPuffyCloudCluster(
 interface VistaRig {
   group: THREE.Group;
   clouds: THREE.Group;
+  cloudWrapW: number;
   rotors: Array<{ obj: THREE.Object3D; axis: 'z' | 'y'; baseSpd: number; windDriven?: boolean }>;
   boats: Array<{ obj: THREE.Object3D; baseX: number; baseZ: number; amp: number; ph: number }>;
   birds: Array<{ grp: THREE.Group; wingL: THREE.Mesh; wingR: THREE.Mesh; cx: number; cy: number; cz: number; r: number; spd: number; ph: number }>;
-  floaters: Array<{ obj: THREE.Object3D; baseY: number; ph: number }>;
+  floaters: Array<{ obj: THREE.Object3D; baseX: number; baseY: number; ampX: number; ampY: number; ph: number; spinY?: number }>;
   dispose(): void;
 }
 
-function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig {
+function buildRichVista(terrain: Terrain, waterY: number): VistaRig {
+  const biome = terrain.biome;
   const look = resolveBiomeLook(biome);
   const group = new THREE.Group();
   group.name = 'rich_vista';
@@ -825,217 +1090,121 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
   const birds: VistaRig['birds'] = [];
   const floaters: VistaRig['floaters'] = [];
 
-  let s = (seed ^ 0x6d2b79f5) >>> 0;
+  // 随地图尺寸自适应放大远景视野跨度（宽幅 73m 巨图边缘绝不露白空！）
+  const spanScale = Math.max(1.0, terrain.halfW / 28);
+  const skyLift = Math.max(0, terrain.worldH - 28) * 0.55;
+
+  let s = (terrain.seed ^ 0x6d2b79f5) >>> 0;
   const rnd = () => {
     s = (Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x165667b1) >>> 0;
     return (s >>> 0) / 4294967296;
   };
 
-  // 1) 远景天际线（meadow 采用暖白沙滩 + 翠绿植被顶的热带环礁，杜绝雪山或青冰块错觉！）
-  if (biome === 'meadow') {
-    const atollXs = [-72, -44, -14, 18, 48, 76];
-    for (let i = 0; i < atollXs.length; i++) {
-      const px = atollXs[i] + (rnd() - 0.5) * 6;
-      const pz = -56 - (i % 2) * 6;
-      const topR = 8.2 + rnd() * 4.5;
-      const h = 3.2 + rnd() * 2.2;
-      // 暖沙浅滩基座
-      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topR * 1.12, topR * 1.38, 1.1, 8), {
-        x: px,
-        y: waterY + 0.15,
-        z: pz,
-        ry: rnd() * Math.PI,
-        sx: 1.38,
-        sz: 0.66,
-        color: 0xe6dcb8,
-      });
-      // 大气雾化暖褐礁石腰线
-      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topR * 0.92, topR * 1.14, h, 8), {
-        x: px,
-        y: waterY + h * 0.48,
-        z: pz,
-        ry: rnd() * Math.PI,
-        sx: 1.34,
-        sz: 0.64,
-        color: 0xb59c7e,
-      });
-      // 去饱和热带翠绿植被岛盖
-      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topR * 0.95, topR * 0.90, 0.85, 8), {
-        x: px,
-        y: waterY + h + 0.15,
-        z: pz,
-        ry: rnd() * Math.PI,
-        sx: 1.35,
-        sz: 0.65,
-        color: 0x76c77e,
-        topColor: 0x8edb8a,
+  /** 平滑圆润哑光远景环礁岛基座（告别多棱生硬圆柱与塑料反光！） */
+  const addSoftIslet = (cx: number, cz: number, topR: number, h: number, rockCol: number, capCol: number, sandCol?: number) => {
+    if (sandCol !== undefined) {
+      pushPart(staticBucket, new THREE.CylinderGeometry(topR * 1.15, topR * 1.38, 1.0, 14), {
+        x: cx, y: waterY + 0.15, z: cz, sz: 0.68, color: sandCol, smooth: true, roughness: 0.92, metalness: 0.0,
       });
     }
-  } else {
-    const peakXs = [-82, -64, -46, -28, -10, 10, 28, 46, 64, 82];
-    for (let i = 0; i < peakXs.length; i++) {
-      const px = peakXs[i] + (rnd() - 0.5) * 6;
-      const pz = -50 - (i % 3) * 5;
-      const r = 8 + rnd() * 5.5;
-      const h = 12 + rnd() * 11;
-      const sides = 6 + (i % 2);
-      pushLowPolyPart(staticBucket, new THREE.ConeGeometry(r, h, sides), {
-        x: px,
-        y: waterY + h * 0.42 - 2,
-        z: pz,
-        ry: rnd() * Math.PI,
-        sx: 1.25,
-        sz: 0.75,
-        color: look.farMount,
-        topColor: look.farCap,
-      });
-    }
-  }
-
-  // 2) 远中景主题地标群岛（推远至 z = -28 .. -30 并缩小体量、拉高空气雾感，绝不与前景可破坏礁岛混淆！）
-  const addMidIslet = (cx: number, cz: number, topW: number, h: number) => {
-    const rockCol = biome === 'meadow' ? 0x7fb8cc : look.midRock;
-    const capCol = biome === 'meadow' ? 0x7ad68e : look.midCap;
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topW, topW * 1.32, h, 8), {
-      x: cx,
-      y: waterY + h * 0.5 - 2.2,
-      z: cz,
-      ry: 0.35,
-      sz: 0.72,
-      color: rockCol,
+    pushPart(staticBucket, new THREE.CylinderGeometry(topR * 0.96, topR * 1.24, h, 14), {
+      x: cx, y: waterY + h * 0.45 - 1.2, z: cz, sz: 0.68, color: rockCol, smooth: true, roughness: 0.92, metalness: 0.0,
     });
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(topW * 1.04, topW * 0.98, 0.75, 8), {
-      x: cx,
-      y: waterY + h - 2.0,
-      z: cz,
-      ry: 0.35,
-      sz: 0.74,
-      color: capCol,
+    pushPart(staticBucket, new THREE.SphereGeometry(topR * 1.02, 14, 7, 0, Math.PI * 2, 0, Math.PI * 0.45), {
+      x: cx, y: waterY + h - 1.55, z: cz, sy: 0.28, sz: 0.68, color: capCol, smooth: true, roughness: 0.92, metalness: 0.0,
     });
-    return waterY + h - 1.62;
+    return waterY + h - 1.28;
   };
 
-  if (biome === 'meadow') {
-    // 左远景海岸灯塔小礁（推远至 z=-46 并缩小比例，彻底拉开前后景景深且绝不贴靠前景鸭子！）
-    const topL = addMidIslet(-42, -46, 2.5, 4.2);
-    for (let t = 0; t < 5; t++) {
-      const r0 = 0.52 - t * 0.045;
-      const r1 = 0.58 - t * 0.045;
-      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(r0, r1, 0.68, 8), {
-        x: -42.2,
-        y: topL + 0.34 + t * 0.66,
-        z: -45.8,
-        color: t % 2 === 0 ? 0xeaf6ff : 0xe05c52,
-      });
+  /** 远景软陶热气球添加助手（全清朗主题共享的童话感活体点睛！） */
+  const addBalloons = (specs: Array<[number, number, number, number]>) => {
+    for (let i = 0; i < specs.length; i++) {
+      const [bx, by, bz, sc] = specs[i];
+      const bal = makeSingleSoftPropGroup('prop:scene_balloon', sc);
+      if (bal) {
+        bal.position.set(bx * spanScale, by + skyLift, bz);
+        group.add(bal);
+        floaters.push({ obj: bal, baseX: bx * spanScale, baseY: by + skyLift, ampX: 2.2, ampY: 0.85, ph: i * 2.1 + 0.6, spinY: 0.18 });
+      }
     }
-    const lanY = topL + 3.75;
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.45, 0.45, 0.16, 8), { x: -42.2, y: lanY - 0.26, z: -45.8, color: 0x3b4d63 });
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.32, 0.32, 0.48, 8), {
-      x: -42.2,
-      y: lanY,
-      z: -45.8,
-      color: 0xfff3ad,
-      glow: true,
-    });
-    pushLowPolyPart(staticBucket, new THREE.ConeGeometry(0.48, 0.58, 8), { x: -42.2, y: lanY + 0.48, z: -45.8, color: 0xd9483b });
-    addPineTree(staticBucket, -43.6, topL, -46.2, 0.72);
+  };
+
+  // ---------------- 1) 远景平滑山脉 / 群岛天际线（0 尖刺三角锥！）
+  if (biome === 'meadow') {
+    const atollXs = [-80, -50, -18, 18, 52, 82];
+    for (let i = 0; i < atollXs.length; i++) {
+      const px = atollXs[i] * spanScale + (rnd() - 0.5) * 5;
+      const pz = -58 - (i % 2) * 7;
+      const r = 8.5 + rnd() * 4.2;
+      const h = 4.2 + rnd() * 3.0;
+      addSoftIslet(px, pz, r, h, 0xb59c7e, 0x76c77e, 0xe8deb8);
+      if (i % 2 === 0) {
+        addSculptedVistaHill(staticBucket, px - 1.2, waterY + h - 1.4, pz - 1.2, r * 0.72, 3.6 + rnd() * 2.4, r * 0.45, 0x6ebc74, 0x8edb8a, 'ridge', i * 1.3);
+      }
+    }
+
+    // 左远景 Blender 软陶灯塔岛 + 旋转柔光束
+    const lhX = -40 * spanScale;
+    const lhZ = -44;
+    const topL = addSoftIslet(lhX, lhZ, 3.8, 4.4, 0x998874, 0x74cb7c, 0xe8deb8);
+    addInstancedSoftProps('prop:plaza_lighthouse', [{ x: lhX - 0.3, y: topL - 0.25, z: lhZ, sx: 2.75, sy: 2.75, sz: 2.75, ry: 0.28 }], group);
+    addInstancedSoftProps('prop:plaza_palm', [
+      { x: lhX + 2.0, y: topL - 0.1, z: lhZ - 0.3, sx: 1.45, sy: 1.45, sz: 1.45, ry: 0.9 },
+      { x: -16 * spanScale, y: waterY + 3.4, z: -56, sx: 1.5, sy: 1.5, sz: 1.5, ry: 2.1 },
+    ], group);
 
     const beamPivot = new THREE.Group();
-    beamPivot.position.set(-42.2, lanY, -45.8);
-    const beamGeo = new THREE.ConeGeometry(1.0, 6.5, 8, 1, true);
-    beamGeo.translate(0, -3.25, 0);
+    beamPivot.position.set(lhX, topL + 3.7, lhZ);
+    const beamGeo = new THREE.ConeGeometry(1.1, 7.5, 8, 1, true);
+    beamGeo.translate(0, -3.75, 0);
     beamGeo.rotateZ(Math.PI / 2);
     const beamMat = new THREE.MeshBasicMaterial({
-      color: 0xfff3b0,
-      transparent: true,
-      opacity: 0.09,
-      side: THREE.DoubleSide,
-      depthWrite: false,
+      color: 0xfff3b0, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false,
     });
-    const beam1 = new THREE.Mesh(beamGeo, beamMat);
-    const beam2 = new THREE.Mesh(beamGeo.clone().rotateY(Math.PI), beamMat);
-    beamPivot.add(beam1, beam2);
+    beamPivot.add(new THREE.Mesh(beamGeo, beamMat), new THREE.Mesh(beamGeo.clone().rotateY(Math.PI), beamMat));
     group.add(beamPivot);
     rotors.push({ obj: beamPivot, axis: 'y', baseSpd: 0.55 });
 
-    // 右远景风车小礁（推远至 z=-46）
-    const topR = addMidIslet(42, -46, 2.8, 4.6);
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.65, 0.90, 2.4, 7), { x: 42.3, y: topR + 1.15, z: -45.6, color: 0xdbe6ed });
-    pushLowPolyPart(staticBucket, new THREE.ConeGeometry(0.80, 0.85, 7), { x: 42.3, y: topR + 2.75, z: -45.6, color: 0xb86b4b });
-    addPineTree(staticBucket, 43.8, topR, -46.0, 0.78);
+    // 右远景 Blender 软陶风车磨坊 + 小屋岛 + 随风速旋转风车翼
+    const wmX = 40 * spanScale;
+    const wmZ = -44;
+    const topR = addSoftIslet(wmX, wmZ, 4.4, 4.8, 0x998874, 0x74cb7c, 0xe8deb8);
+    addInstancedSoftProps('prop:scene_windmill', [{ x: wmX - 0.6, y: topR - 0.1, z: wmZ, sx: 2.15, sy: 2.15, sz: 2.15, ry: -0.22 }], group);
+    addInstancedSoftProps('prop:scene_cottage', [{ x: wmX + 2.3, y: topR - 0.1, z: wmZ - 0.5, sx: 1.65, sy: 1.65, sz: 1.65, ry: -0.45 }], group);
 
-    // 随风速实时旋转的四叶木风车翼
     const hub = new THREE.Group();
-    hub.position.set(42.3, topR + 2.05, -44.8);
+    hub.position.set(wmX - 0.85, topR + 3.10, wmZ + 1.12);
+    hub.rotation.y = -0.22;
     const bladeBucket: GeoBucket = { solid: [], glow: [] };
-    pushLowPolyPart(bladeBucket, new THREE.CylinderGeometry(0.18, 0.18, 0.3, 8).rotateX(Math.PI / 2), { color: 0x5c3a20 });
+    pushPart(bladeBucket, new THREE.CylinderGeometry(0.18, 0.18, 0.28, 10).rotateX(Math.PI / 2), { color: 0x5c3a20, smooth: true });
     for (let k = 0; k < 4; k++) {
       const ang = (k * Math.PI) / 2;
-      const dx = Math.cos(ang),
-        dy = Math.sin(ang);
-      pushLowPolyPart(bladeBucket, new THREE.BoxGeometry(0.10, 1.9, 0.08), {
-        x: dx * 0.95,
-        y: dy * 0.95,
-        rz: ang - Math.PI / 2,
-        color: 0x6e4425,
-      });
-      pushLowPolyPart(bladeBucket, new THREE.BoxGeometry(0.38, 1.4, 0.04), {
-        x: dx * 1.10 - dy * 0.15,
-        y: dy * 1.10 + dx * 0.15,
-        z: 0.03,
-        rz: ang - Math.PI / 2,
-        color: 0xfbf4e4,
-      });
+      const dx = Math.cos(ang), dy = Math.sin(ang);
+      pushPart(bladeBucket, new THREE.BoxGeometry(0.11, 2.05, 0.08), { x: dx * 1.0, y: dy * 1.0, rz: ang - Math.PI / 2, color: 0x6e4425 });
+      pushPart(bladeBucket, new THREE.BoxGeometry(0.42, 1.52, 0.04), { x: dx * 1.18 - dy * 0.16, y: dy * 1.18 + dx * 0.16, z: 0.03, rz: ang - Math.PI / 2, color: 0xfbf4e4 });
     }
     finalizeBucket(bladeBucket, hub);
     group.add(hub);
-    rotors.push({ obj: hub, axis: 'z', baseSpd: -0.9, windDriven: true });
+    rotors.push({ obj: hub, axis: 'z', baseSpd: -0.95, windDriven: true });
 
-    // 彻底移除中景海面石拱桥（保证中央海沟死亡区视野 100% 清透！）
-
-    // 海面双桅低多边形小帆船 ×2
-    for (const [bx, bz, sc, ph] of [
-      [-13.5, -12.5, 1.05, 0.4],
-      [14.8, -21.0, 0.85, 2.3],
-    ]) {
-      const boat = new THREE.Group();
-      const bb: GeoBucket = { solid: [], glow: [] };
-      pushLowPolyPart(bb, new THREE.CylinderGeometry(1.35 * sc, 0.85 * sc, 0.65 * sc, 6), {
-        y: 0.22 * sc,
-        sx: 1.55,
-        sz: 0.58,
-        color: 0x8c4e2b,
-      });
-      pushLowPolyPart(bb, new THREE.BoxGeometry(2.1 * sc, 0.14 * sc, 0.72 * sc), { y: 0.56 * sc, color: 0xdcb888 });
-      pushLowPolyPart(bb, new THREE.CylinderGeometry(0.06 * sc, 0.08 * sc, 3.1 * sc, 6), { y: 2.0 * sc, color: 0x5c381e });
-      // 三角主帆与前帆
-      pushLowPolyPart(bb, new THREE.ConeGeometry(1.15 * sc, 2.4 * sc, 3), {
-        x: -0.35 * sc,
-        y: 1.95 * sc,
-        ry: Math.PI / 6,
-        sz: 0.18,
-        color: 0xfffaf0,
-      });
-      pushLowPolyPart(bb, new THREE.ConeGeometry(0.68 * sc, 1.7 * sc, 3), {
-        x: 0.65 * sc,
-        y: 1.65 * sc,
-        ry: -Math.PI / 6,
-        sz: 0.16,
-        color: 0xe64838,
-      });
-      finalizeBucket(bb, boat);
-      boat.position.set(bx, waterY, bz);
-      group.add(boat);
-      boats.push({ obj: boat, baseX: bx, baseZ: bz, amp: 1.6, ph });
+    // 远景 Blender 软陶帆船 ×2（替换旧版粗糙折面船！）
+    for (const [bx, bz, sc, ph] of [[-15 * spanScale, -16.5, 2.4, 0.4], [17 * spanScale, -24.0, 2.1, 2.3]]) {
+      const boat = makeSingleSoftPropGroup('prop:plaza_boat', sc);
+      if (boat) {
+        boat.position.set(bx, waterY, bz);
+        group.add(boat);
+        boats.push({ obj: boat, baseX: bx, baseZ: bz, amp: 1.8, ph });
+      }
     }
 
-    // 盘旋扇翅海鸥群 ×3（每只仅左右两片合批翼身网格 = 共 6 次 draw call，稳压总调用 <= 150）
+    // 远空童话热气球 ×2 + 盘旋海鸥 ×3
+    addBalloons([[-24, 21.5, -34, 1.85], [22, 23.0, -40, 1.55]]);
     const wingLGeo = (() => {
       const bb: GeoBucket = { solid: [], glow: [] };
-      pushLowPolyPart(bb, new THREE.ConeGeometry(0.07, 0.34, 5).rotateX(Math.PI / 2), { x: -0.02, color: 0xfafcff });
+      pushPart(bb, new THREE.ConeGeometry(0.07, 0.34, 6).rotateX(Math.PI / 2), { x: -0.02, color: 0xfafcff, smooth: true });
       const wg = new THREE.BoxGeometry(0.44, 0.04, 0.16);
       wg.translate(0.22, 0, 0);
-      pushLowPolyPart(bb, wg, { color: 0xf8fcff });
+      pushPart(bb, wg, { color: 0xf8fcff });
       const m = mergeGeometries(bb.solid, false)!;
       for (const x of bb.solid) x.dispose();
       return m;
@@ -1044,7 +1213,7 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
       const bb: GeoBucket = { solid: [], glow: [] };
       const wg = new THREE.BoxGeometry(0.44, 0.04, 0.16);
       wg.translate(-0.22, 0, 0);
-      pushLowPolyPart(bb, wg, { color: 0xf8fcff });
+      pushPart(bb, wg, { color: 0xf8fcff });
       const m = mergeGeometries(bb.solid, false)!;
       for (const x of bb.solid) x.dispose();
       return m;
@@ -1057,174 +1226,205 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
       g.add(wL, wR);
       group.add(g);
       birds.push({
-        grp: g,
-        wingL: wL,
-        wingR: wR,
-        cx: -8 + i * 8.5,
-        cy: 20.0 + (i % 2) * 2.1,
-        cz: -18 - i * 3,
-        r: 6.2 + i * 1.6,
-        spd: 0.44 + (i % 2) * 0.1,
-        ph: i * 2.1,
+        grp: g, wingL: wL, wingR: wR,
+        cx: (-10 + i * 10) * spanScale, cy: 20.5 + skyLift + (i % 2) * 2.2, cz: -19 - i * 3.5,
+        r: 6.5 + i * 1.6, spd: 0.44 + (i % 2) * 0.1, ph: i * 2.1,
       });
     }
   } else if (biome === 'rust') {
-    // 左右双座巨型港口钢桁架龙门吊机（z = -16）
-    for (const [cx, dir] of [
-      [-26, 1],
-      [26, -1],
-    ] as const) {
-      const baseTop = addMidIslet(cx, -16, 4.6, 6.2);
-      const steel = 0x455362,
-        orange = 0xd66832,
-        yellow = 0xebb028;
-      // 四根斜撑立柱与横梁
-      for (const lx of [-1.4, 1.4]) {
-        pushLowPolyPart(staticBucket, new THREE.BoxGeometry(0.45, 11.5, 0.45), {
-          x: cx + lx,
-          y: baseTop + 5.6,
-          z: -16,
-          rz: -lx * 0.05,
-          color: orange,
-        });
-      }
-      for (let h = 2; h <= 9; h += 2.4) {
-        pushLowPolyPart(staticBucket, new THREE.BoxGeometry(2.9, 0.28, 0.35), { x: cx, y: baseTop + h, z: -16, color: steel });
-      }
-      // 顶部悬臂大梁与黄色驾驶室
-      pushLowPolyPart(staticBucket, new THREE.BoxGeometry(11.5, 0.85, 0.95), {
-        x: cx + dir * 2.6,
-        y: baseTop + 11.4,
-        z: -16,
-        color: yellow,
-      });
-      pushLowPolyPart(staticBucket, new THREE.BoxGeometry(1.8, 1.35, 1.3), {
-        x: cx + dir * 1.2,
-        y: baseTop + 10.3,
-        z: -15.6,
-        color: yellow,
-      });
-      pushLowPolyPart(staticBucket, new THREE.BoxGeometry(0.9, 0.55, 0.1), {
-        x: cx + dir * 1.35,
-        y: baseTop + 10.35,
-        z: -14.92,
-        color: 0xffe48c,
-        glow: true,
-      });
-      // 悬吊钢索与集装箱
-      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.05, 0.05, 4.6, 5), {
-        x: cx + dir * 6.4,
-        y: baseTop + 8.8,
-        z: -16,
-        color: 0x262d36,
-      });
-      pushLowPolyPart(staticBucket, new THREE.BoxGeometry(2.4, 1.35, 1.2), {
-        x: cx + dir * 6.4,
-        y: baseTop + 6.0,
-        z: -16,
-        color: dir > 0 ? 0x2f74a8 : 0xb8432e,
-      });
+    // 远景哑光海岸台地群丘（告别塑料圆球！）
+    for (let i = 0; i < 7; i++) {
+      const px = (-82 + i * 27) * spanScale + (rnd() - 0.5) * 6;
+      const pz = -58 - (i % 3) * 6;
+      addSculptedVistaHill(staticBucket, px, waterY - 0.5, pz, 13 + rnd() * 5, 7.5 + rnd() * 4.8, 8, look.farMount, look.farCap, 'mesa', i * 1.1);
     }
 
-    // 中远景船坞拱廊、高耸排烟囱与旋转巨型排风涡轮
-    const dockY = addMidIslet(0, -24, 7.2, 6.8);
-    pushLowPolyPart(staticBucket, new THREE.BoxGeometry(11.6, 4.8, 4.2), { x: 0, y: dockY + 2.3, z: -24, color: 0x4b5866 });
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(2.6, 2.6, 11.8, 8).rotateZ(Math.PI / 2), {
-      x: 0,
-      y: dockY + 4.7,
-      z: -24,
-      sz: 0.72,
-      color: 0x6d7f90,
-    });
-    for (const wx of [-3.8, -1.3, 1.3, 3.8]) {
-      pushLowPolyPart(staticBucket, new THREE.BoxGeometry(1.1, 1.2, 0.12), {
-        x: wx,
-        y: dockY + 2.4,
-        z: -21.85,
-        color: 0xffc668,
-        glow: true,
-      });
-    }
-    for (const sx of [-4.2, -2.4]) {
-      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.45, 0.62, 6.5, 8), { x: sx, y: dockY + 7.6, z: -24.5, color: 0x3b444f });
-      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.48, 0.48, 0.65, 8), { x: sx, y: dockY + 10.2, z: -24.5, color: 0xd44d32 });
-    }
+    // 左右双座 Blender 5.2 精雕软陶港湾龙门吊（z = -24，彻底告别火柴棍 Box！）
+    const topL = addSoftIslet(-30 * spanScale, -24, 5.2, 5.2, look.midRock, look.midCap);
+    const topR = addSoftIslet(30 * spanScale, -24, 5.2, 5.2, look.midRock, look.midCap);
+    addInstancedSoftProps('prop:scene_crane', [
+      { x: -30 * spanScale, y: topL - 0.1, z: -24, sx: 3.1, sy: 3.1, sz: 3.1, ry: 0.12 },
+      { x: 30 * spanScale, y: topR - 0.1, z: -24, sx: 3.1, sy: 3.1, sz: 3.1, ry: Math.PI - 0.12 },
+    ], group);
+
+    // 中远景 Blender 软陶储油罐双烟囱群 + 软陶集装箱码头（z = -34，不干扰前景洞口！）
+    const dockY = addSoftIslet(0, -34, 8.2, 5.6, look.midRock, look.midCap);
+    addInstancedSoftProps('prop:scene_industrial_silo', [
+      { x: -2.2, y: dockY - 0.1, z: -34.2, sx: 3.2, sy: 3.2, sz: 3.2, ry: 0.15 },
+      { x: 3.8, y: dockY - 0.1, z: -35.0, sx: 2.5, sy: 2.5, sz: 2.5, ry: -0.35 },
+    ], group);
+    addInstancedSoftProps('prop:scene_container', [
+      { x: -32 * spanScale, y: topL - 0.1, z: -22.2, sx: 1.5, sy: 1.5, sz: 1.5, ry: 0.2 },
+      { x: 32 * spanScale, y: topR - 0.1, z: -22.2, sx: 1.5, sy: 1.5, sz: 1.5, ry: -0.25 },
+      { x: 0.8, y: dockY - 0.1, z: -31.8, sx: 1.9, sy: 1.9, sz: 1.9, ry: 0.08 },
+    ], group);
 
     // 旋转工业巨扇涡轮
     const fan = new THREE.Group();
-    fan.position.set(3.4, dockY + 5.1, -21.8);
+    fan.position.set(2.4, dockY + 4.4, -31.6);
     const fb: GeoBucket = { solid: [], glow: [] };
-    pushLowPolyPart(fb, new THREE.CylinderGeometry(0.32, 0.32, 0.3, 8).rotateX(Math.PI / 2), { color: 0xdba638 });
+    pushPart(fb, new THREE.CylinderGeometry(0.32, 0.32, 0.3, 10).rotateX(Math.PI / 2), { color: 0xdba638, smooth: true });
     for (let k = 0; k < 6; k++) {
       const a = (k * Math.PI) / 3;
-      pushLowPolyPart(fb, new THREE.BoxGeometry(0.28, 1.45, 0.08), {
-        x: Math.cos(a) * 0.75,
-        y: Math.sin(a) * 0.75,
-        rz: a - Math.PI / 2,
-        color: 0x92a4b5,
-      });
+      pushPart(fb, new THREE.BoxGeometry(0.28, 1.45, 0.08), { x: Math.cos(a) * 0.75, y: Math.sin(a) * 0.75, rz: a - Math.PI / 2, color: 0x92a4b5 });
     }
     finalizeBucket(fb, fan);
     group.add(fan);
     rotors.push({ obj: fan, axis: 'z', baseSpd: -1.6, windDriven: true });
 
-    // 海面蒸汽铁甲拖船 ×2
-    for (const [bx, bz, sc, ph] of [
-      [-12.5, -12.8, 1.0, 0.8],
-      [13.8, -19.5, 0.9, 2.7],
-    ]) {
+    // 海面蒸汽拖船 ×2（圆润船身）
+    for (const [bx, bz, sc, ph] of [[-14 * spanScale, -16.5, 1.05, 0.8], [15 * spanScale, -22.5, 0.92, 2.7]]) {
       const tug = new THREE.Group();
       const tb: GeoBucket = { solid: [], glow: [] };
-      pushLowPolyPart(tb, new THREE.CylinderGeometry(1.5 * sc, 1.05 * sc, 0.85 * sc, 8), {
-        y: 0.32 * sc,
-        sx: 1.75,
-        sz: 0.65,
-        color: 0x9e3428,
-      });
-      pushLowPolyPart(tb, new THREE.BoxGeometry(1.35 * sc, 0.95 * sc, 0.95 * sc), { x: -0.35 * sc, y: 1.15 * sc, color: 0xe8eef2 });
-      pushLowPolyPart(tb, new THREE.CylinderGeometry(0.22 * sc, 0.26 * sc, 1.2 * sc, 8), { x: -1.1 * sc, y: 1.35 * sc, color: 0x2c333c });
-      pushLowPolyPart(tb, new THREE.BoxGeometry(1.15 * sc, 0.72 * sc, 0.82 * sc), { x: 1.05 * sc, y: 1.0 * sc, color: 0xd98c2b });
+      pushPart(tb, new THREE.CylinderGeometry(1.5 * sc, 1.05 * sc, 0.85 * sc, 12), { y: 0.32 * sc, sx: 1.75, sz: 0.65, color: 0x9e3428, smooth: true });
+      pushPart(tb, new THREE.BoxGeometry(1.35 * sc, 0.95 * sc, 0.95 * sc), { x: -0.35 * sc, y: 1.15 * sc, color: 0xe8eef2 });
+      pushPart(tb, new THREE.CylinderGeometry(0.22 * sc, 0.26 * sc, 1.2 * sc, 10), { x: -1.1 * sc, y: 1.35 * sc, color: 0x2c333c, smooth: true });
+      pushPart(tb, new THREE.BoxGeometry(1.15 * sc, 0.72 * sc, 0.82 * sc), { x: 1.05 * sc, y: 1.0 * sc, color: 0xd98c2b });
       finalizeBucket(tb, tug);
       tug.position.set(bx, waterY, bz);
       group.add(tug);
-      boats.push({ obj: tug, baseX: bx, baseZ: bz, amp: 1.1, ph });
+      boats.push({ obj: tug, baseX: bx, baseZ: bz, amp: 1.2, ph });
     }
+  } else if (biome === 'glacier') {
+    // 远景哑光阿尔卑斯折脊雪峰群山（多棱雪脊，彻底告别反光白球！）
+    for (let i = 0; i < 8; i++) {
+      const px = (-84 + i * 24) * spanScale + (rnd() - 0.5) * 5;
+      const pz = -56 - (i % 3) * 6;
+      addSculptedVistaHill(staticBucket, px, waterY - 0.6, pz, 11 + rnd() * 4.5, 11.5 + rnd() * 8.5, 8.5, look.farMount, look.farCap, 'alpine', i * 1.7 + 0.5);
+    }
+
+    // 左右中远景极地冰川岛：Blender 软陶暖光雪屋 + 覆雪冷杉 + 巨型透亮冰川水晶！
+    const topL = addSoftIslet(-32 * spanScale, -30, 5.2, 4.8, look.midRock, look.midCap);
+    const topR = addSoftIslet(32 * spanScale, -30, 5.4, 5.0, look.midRock, look.midCap);
+    addInstancedSoftProps('prop:scene_igloo', [
+      { x: -31.5 * spanScale, y: topL - 0.1, z: -29.2, sx: 2.35, sy: 2.35, sz: 2.35, ry: 0.42 },
+      { x: 31.5 * spanScale, y: topR - 0.1, z: -29.2, sx: 2.25, sy: 2.25, sz: 2.25, ry: -0.38 },
+    ], group);
+    addInstancedSoftProps('prop:scene_snow_pine', [
+      { x: -34.2 * spanScale, y: topL - 0.1, z: -30.5, sx: 2.1, sy: 2.1, sz: 2.1, ry: 0.4 },
+      { x: -29.0 * spanScale, y: topL - 0.1, z: -31.2, sx: 1.75, sy: 1.75, sz: 1.75, ry: 1.6 },
+      { x: 34.4 * spanScale, y: topR - 0.1, z: -30.6, sx: 2.2, sy: 2.2, sz: 2.2, ry: 2.2 },
+    ], group);
+    addInstancedSoftProps('prop:scene_ice_crystal', [
+      { x: -16 * spanScale, y: waterY + 2.2, z: -42, sx: 3.6, sy: 4.2, sz: 3.6, ry: 0.5 },
+      { x: 16 * spanScale, y: waterY + 2.4, z: -44, sx: 3.9, sy: 4.4, sz: 3.9, ry: -0.6 },
+    ], group);
+
+    // 海面缓慢飘荡的柔和冰排浮块 ×3
+    for (const [fx, fz, sc, ph] of [[-14 * spanScale, -16, 2.2, 0.3], [3, -24, 2.6, 1.9], [18 * spanScale, -18, 2.0, 3.8]]) {
+      const floe = new THREE.Group();
+      const fb: GeoBucket = { solid: [], glow: [] };
+      pushPart(fb, new THREE.CylinderGeometry(1.15 * sc, 1.32 * sc, 0.48, 12), { y: 0.08, sz: 0.72, color: 0x86d6f5, topColor: 0xf4fbff, smooth: true });
+      finalizeBucket(fb, floe);
+      floe.position.set(fx, waterY, fz);
+      group.add(floe);
+      boats.push({ obj: floe, baseX: fx, baseZ: fz, amp: 1.4, ph });
+    }
+    addBalloons([[0, 23.5, -36, 1.75]]);
+  } else if (biome === 'desert') {
+    // 远景哑光绵延风蚀弯月大沙丘 + 雄伟古埃及金字塔剪影
+    for (let i = 0; i < 8; i++) {
+      const px = (-86 + i * 24.5) * spanScale + (rnd() - 0.5) * 5;
+      const pz = -58 - (i % 2) * 8;
+      addSculptedVistaHill(staticBucket, px, waterY - 0.8, pz, 16 + rnd() * 6, 6.2 + rnd() * 4.2, 10, look.farMount, look.farCap, 'dune', (i % 2 === 0 ? 1 : -1) * (1.2 + i * 0.4));
+    }
+    // 远景双座巍峨大金字塔地标（哑光砂岩四棱锥）
+    pushPart(staticBucket, new THREE.ConeGeometry(13.5, 16.5, 4), {
+      x: -24 * spanScale, y: waterY + 7.2, z: -64, ry: Math.PI / 4 + 0.14, color: 0xc28a52, topColor: 0xf2c985, roughness: 0.94, metalness: 0.0,
+    });
+    pushPart(staticBucket, new THREE.ConeGeometry(9.8, 12.2, 4), {
+      x: 26 * spanScale, y: waterY + 5.2, z: -60, ry: Math.PI / 4 - 0.18, color: 0xb87e48, topColor: 0xeac07a, roughness: 0.94, metalness: 0.0,
+    });
+
+    // 左右中远景绿洲沙岛：Blender 软陶金顶方尖碑 + 绿洲椰树 + 商队条纹帐篷！
+    const topL = addSoftIslet(-32 * spanScale, -32, 5.2, 4.4, look.midRock, look.midCap, 0xf0d090);
+    const topR = addSoftIslet(32 * spanScale, -32, 5.2, 4.4, look.midRock, look.midCap, 0xf0d090);
+    addInstancedSoftProps('prop:scene_obelisk', [
+      { x: -33.2 * spanScale, y: topL - 0.1, z: -32.2, sx: 2.5, sy: 2.5, sz: 2.5, ry: 0.25 },
+      { x: 33.2 * spanScale, y: topR - 0.1, z: -32.2, sx: 2.5, sy: 2.5, sz: 2.5, ry: -0.25 },
+    ], group);
+    addInstancedSoftProps('prop:plaza_palm', [
+      { x: -30.2 * spanScale, y: topL - 0.1, z: -31.5, sx: 1.85, sy: 1.85, sz: 1.85, ry: 0.7 },
+      { x: 30.2 * spanScale, y: topR - 0.1, z: -31.5, sx: 1.85, sy: 1.85, sz: 1.85, ry: 2.3 },
+    ], group);
+    addInstancedSoftProps('prop:plaza_tent', [
+      { x: -31.4 * spanScale, y: topL - 0.1, z: -30.6, sx: 1.8, sy: 1.8, sz: 1.8, ry: 0.32 },
+    ], group);
+    addBalloons([[-18, 22.0, -34, 1.75], [20, 23.8, -42, 1.55]]);
+  } else if (biome === 'sakura') {
+    // 远景哑光柔美层叠春山（宽平缓坡，彻底告别高光粉球！）
+    for (let i = 0; i < 7; i++) {
+      const px = (-84 + i * 28) * spanScale + (rnd() - 0.5) * 5;
+      const pz = -60 - (i % 2) * 7;
+      addSculptedVistaHill(staticBucket, px, waterY - 0.6, pz, 17 + rnd() * 5, 7.5 + rnd() * 4.5, 9, look.farMount, look.farCap, 'ridge', i * 1.4);
+    }
+
+    // 远景宫崎骏风浮空樱岛 ×2（多块错落悬崖岩簇 + 迷你飞瀑 + 软陶樱树与朱红鸟居！）
+    const floatSpecs: Array<[number, number, number, number]> = [
+      [-31 * spanScale, 12.5 + skyLift * 0.5, -34, 4.6],
+      [31 * spanScale, 14.0 + skyLift * 0.5, -36, 4.8],
+    ];
+    const sakTreePts: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }> = [];
+    const toriiPts: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }> = [];
+    for (let i = 0; i < floatSpecs.length; i++) {
+      const [fx, fy, fz, rad] = floatSpecs[i];
+      // 中央主岩柱 + 四周错落副岩块，雕出立体浮空岛底（不再是单调尖锥！）
+      pushPart(staticBucket, new THREE.CylinderGeometry(rad * 0.88, rad * 0.24, rad * 0.92, 9), {
+        x: fx, y: fy - rad * 0.48, z: fz, sz: 0.72, color: 0x6c6f82, topColor: 0x8b8ea3, roughness: 0.92, metalness: 0.0,
+      });
+      pushPart(staticBucket, new THREE.CylinderGeometry(rad * 0.52, rad * 0.14, rad * 0.78, 7), {
+        x: fx - rad * 0.44, y: fy - rad * 0.36, z: fz + 0.35, rz: -0.14, sz: 0.75, color: 0x5d6073, topColor: 0x7d8094, roughness: 0.92, metalness: 0.0,
+      });
+      pushPart(staticBucket, new THREE.CylinderGeometry(rad * 0.48, rad * 0.12, rad * 0.84, 7), {
+        x: fx + rad * 0.42, y: fy - rad * 0.40, z: fz - 0.25, rz: 0.12, sz: 0.75, color: 0x626578, topColor: 0x84879c, roughness: 0.92, metalness: 0.0,
+      });
+      pushPart(staticBucket, new THREE.DodecahedronGeometry(rad * 0.34, 0), {
+        x: fx + (i === 0 ? 0.35 : -0.35), y: fy - rad * 0.92, z: fz + 0.1, sy: 1.35, color: 0x55586b, roughness: 0.92, metalness: 0.0,
+      });
+      // 柔和圆顶草坪帽
+      pushPart(staticBucket, new THREE.SphereGeometry(rad * 1.05, 14, 7, 0, Math.PI * 2, 0, Math.PI * 0.45), {
+        x: fx, y: fy - 0.15, z: fz, sy: 0.28, sz: 0.74, color: 0x73c965, topColor: 0x9ce386, smooth: true, roughness: 0.88, metalness: 0.0,
+      });
+      // 浮岛细长灵泉飞瀑垂帘
+      const fallH = fy - waterY - 0.2;
+      if (fallH > 2.5) {
+        pushPart(staticBucket, new THREE.CylinderGeometry(0.18, 0.34, fallH, 8), {
+          x: fx + (i === 0 ? 1.15 : -1.15), y: fy - fallH * 0.5 - 0.1, z: fz + rad * 0.52,
+          color: 0x9cf0f8, topColor: 0xe6ffff, glow: true, smooth: true,
+        });
+      }
+      sakTreePts.push(
+        { x: fx - 1.9, y: fy + 0.35, z: fz - 0.4, sx: 2.1, sy: 2.1, sz: 2.1, ry: 0.6 + i },
+        { x: fx + 2.1, y: fy + 0.35, z: fz + 0.2, sx: 1.85, sy: 1.85, sz: 1.85, ry: 2.1 + i },
+      );
+      toriiPts.push({ x: fx, y: fy + 0.35, z: fz + 0.5, sx: 1.65, sy: 1.65, sz: 1.65, ry: i === 0 ? 0.18 : -0.18 });
+    }
+    addInstancedSoftProps('prop:scene_sakura_tree', sakTreePts, group);
+    addInstancedSoftProps('prop:scene_torii', toriiPts, group);
+    addBalloons([[0, 24.5, -38, 1.65]]);
   } else {
-    // magma：中央巨型喷发熔岩活火山锥 + 贴合锥面蜿蜒流淌的熔岩脉 + 远景黑曜石尖碑与悬浮余烬
-    const volX = 1.5,
-      volZ = -30;
-    const volH = 23.5,
-      rTop = 3.3,
-      rBot = 15.8;
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(rTop, rBot, volH, 14), {
-      x: volX,
-      y: waterY + volH * 0.5 - 2.0,
-      z: volZ,
-      ry: 0.35,
-      sz: 0.78,
-      color: 0x341d27,
-      topColor: 0x592a36,
+    // magma：哑光凹坡活火山群峰 + 中央巨型喷发火山 + 蜿蜒贴坡流淌熔岩脉 + Blender 软陶玄武岩熔核尖碑！
+    for (let i = 0; i < 6; i++) {
+      const px = (-78 + i * 31) * spanScale;
+      if (Math.abs(px) < 16) continue;
+      addSculptedVistaHill(staticBucket, px, waterY - 0.8, -58 - (i % 2) * 6, 13 + rnd() * 4, 11 + rnd() * 6, 9, look.farMount, look.farCap, 'volcano', i * 1.5);
+    }
+
+    const volX = 1.5, volZ = -38;
+    const volH = 26.5 + skyLift * 0.5, rTop = 3.8, rBot = 18.2;
+    pushPart(staticBucket, new THREE.CylinderGeometry(rTop, rBot, volH, 18), {
+      x: volX, y: waterY + volH * 0.5 - 2.0, z: volZ, sz: 0.78, color: 0x341d27, topColor: 0x5c2b38, smooth: true, roughness: 0.94, metalness: 0.0,
     });
-    // 火山口暗红熔岩冠与纤细贴坡流淌的熔岩流脉（告别粗糙大橙六边形块！）
-    pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(3.0, 2.5, 1.1, 14), {
-      x: volX,
-      y: waterY + volH - 1.9,
-      z: volZ,
-      sz: 0.78,
-      color: 0xe84c18,
-      glow: true,
+    pushPart(staticBucket, new THREE.CylinderGeometry(3.4, 2.8, 1.1, 16), {
+      x: volX, y: waterY + volH - 1.9, z: volZ, sz: 0.78, color: 0xe84c18, glow: true, smooth: true,
     });
-    for (const [baseAng, wig] of [
-      [-0.48, 0.08],
-      [0.08, -0.07],
-      [0.54, 0.09],
-    ]) {
+    for (const [baseAng, wig] of [[-0.48, 0.08], [0.06, -0.07], [0.54, 0.09]]) {
       const steps = 16;
       const pts: Array<[number, number, number, number]> = [];
       for (let k = 0; k <= steps; k++) {
         const t = k / steps;
         const ang = baseAng + Math.sin(t * 5.2) * wig;
-        const rad = rTop + (rBot - rTop) * t - 0.12;
+        const rad = rTop + (rBot - rTop) * t - 0.14;
         const ly = waterY + (volH - 1.9) * (1 - t);
         const lx = volX + Math.sin(ang) * rad;
         const lz = volZ + Math.cos(ang) * rad * 0.78;
@@ -1233,84 +1433,57 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
       for (let k = 0; k < steps; k++) {
         const [x0, y0, z0, t0] = pts[k];
         const [x1, y1, z1] = pts[k + 1];
-        const dx = x1 - x0;
-        const dy = y1 - y0;
-        const dz = z1 - z0;
+        const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
         const segLen = Math.hypot(dx, dy, dz) * 1.18;
-        const w = 0.20 + t0 * 0.24;
-        const q = new THREE.Quaternion().setFromUnitVectors(
-          new THREE.Vector3(0, 1, 0),
-          new THREE.Vector3(dx, dy, dz).normalize(),
-        );
+        const w = 0.22 + t0 * 0.24;
+        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx, dy, dz).normalize());
         const eul = new THREE.Euler().setFromQuaternion(q);
-        pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(w * 0.85, w, segLen, 7), {
-          x: (x0 + x1) * 0.5,
-          y: (y0 + y1) * 0.5,
-          z: (z0 + z1) * 0.5,
-          rx: eul.x,
-          ry: eul.y,
-          rz: eul.z,
-          color: t0 < 0.32 ? 0xff9a2e : t0 < 0.68 ? 0xf05218 : 0xc92c10,
-          glow: true,
+        pushPart(staticBucket, new THREE.CylinderGeometry(w * 0.85, w, segLen, 8), {
+          x: (x0 + x1) * 0.5, y: (y0 + y1) * 0.5, z: (z0 + z1) * 0.5,
+          rx: eul.x, ry: eul.y, rz: eul.z,
+          color: t0 < 0.32 ? 0xff9a2e : t0 < 0.68 ? 0xf05218 : 0xc92c10, glow: true, smooth: true,
         });
       }
     }
 
-    // 左右远景黑曜石高耸方尖群礁（置于 z = -22，与前景战斗层拉开清晰大气层次）
-    for (const [cx, sgn] of [
-      [-27, 1],
-      [27, -1],
-    ] as const) {
-      const ry = addMidIslet(cx, -22, 4.6, 8.2);
-      pushLowPolyPart(staticBucket, new THREE.CylinderGeometry(0.55, 1.25, 7.8, 6), {
-        x: cx - sgn * 1.4,
-        y: ry + 3.6,
-        z: -22,
-        rz: sgn * 0.08,
-        color: 0x38212d,
-      });
-      pushLowPolyPart(staticBucket, new THREE.OctahedronGeometry(0.95, 0), {
-        x: cx + sgn * 1.4,
-        y: ry + 1.3,
-        z: -21.4,
-        sy: 2.3,
-        rz: -sgn * 0.2,
-        color: 0xe8481c,
-        glow: true,
-      });
-    }
+    // 左右中远景软陶玄武岩熔核尖碑群
+    const topL = addSoftIslet(-32 * spanScale, -28, 5.2, 6.2, look.midRock, look.midCap);
+    const topR = addSoftIslet(32 * spanScale, -28, 5.2, 6.2, look.midRock, look.midCap);
+    addInstancedSoftProps('prop:scene_magma_spire', [
+      { x: -32 * spanScale, y: topL - 0.2, z: -28, sx: 4.2, sy: 4.8, sz: 4.2, ry: 0.4 },
+      { x: 32 * spanScale, y: topR - 0.2, z: -28, sx: 4.2, sy: 4.8, sz: 4.2, ry: -0.5 },
+    ], group);
 
-    // 围绕火山口缓缓浮动的余烬浮石 ×6
-    for (let i = 0; i < 6; i++) {
-      const shard = new THREE.Group();
-      const sb: GeoBucket = { solid: [], glow: [] };
-      pushLowPolyPart(sb, new THREE.DodecahedronGeometry(0.75 + (i % 3) * 0.25, 0), { sy: 1.35, color: 0x3b2029 });
-      pushLowPolyPart(sb, new THREE.OctahedronGeometry(0.42, 0), { y: -0.35, sy: 1.4, color: 0xff6e24, glow: true });
-      finalizeBucket(sb, shard);
-      const fx = -16 + i * 6.8;
-      const fy = 16.5 + (i % 3) * 3.2;
-      shard.position.set(fx, fy, -19 - (i % 2) * 5);
-      group.add(shard);
-      floaters.push({ obj: shard, baseY: fy, ph: i * 1.1 });
+    // 围绕火山口缓慢浮动的圆润软陶玄武岩余烬浮石 ×4（告别粗糙锯齿十二面体！）
+    for (let i = 0; i < 4; i++) {
+      const shard = makeSingleSoftPropGroup('prop:scene_magma_spire', 1.45 + (i % 2) * 0.35);
+      if (shard) {
+        const fx = (-16 + i * 11) * spanScale;
+        const fy = 17.5 + skyLift * 0.5 + (i % 2) * 3.2;
+        shard.position.set(fx, fy, -24 - (i % 2) * 5);
+        group.add(shard);
+        floaters.push({ obj: shard, baseX: fx, baseY: fy, ampX: 0.4, ampY: 0.72, ph: i * 1.4, spinY: 0.38 });
+      }
     }
   }
 
   finalizeBucket(staticBucket, group);
 
-  // 3) 多面体明暗体积浮云组（两份无缝循环宽度 130m）
+  // ---------------- 2) 平滑蓬松奶油体积浮云组（自适应宽度无缝循环！）
   const clouds = new THREE.Group();
+  const cloudWrapW = Math.round(140 * spanScale);
   const cb: GeoBucket = { solid: [], glow: [] };
   const cloudSpecs: Array<[number, number, number, number]> = [
-    [-52, 23.5, -24, 1.45],
-    [-31, 26.2, -30, 1.85],
-    [-9, 22.8, -22, 1.3],
-    [14, 25.6, -28, 1.75],
-    [36, 23.2, -25, 1.5],
-    [56, 26.0, -32, 1.65],
+    [-56, 24.0 + skyLift, -26, 1.50],
+    [-32, 26.8 + skyLift, -32, 1.88],
+    [-8,  23.4 + skyLift, -24, 1.35],
+    [16,  26.2 + skyLift, -30, 1.78],
+    [38,  23.8 + skyLift, -27, 1.52],
+    [60,  26.4 + skyLift, -34, 1.68],
   ];
-  for (const shift of [0, 130]) {
+  for (const shift of [0, cloudWrapW]) {
     for (const [cx, cy, cz, sc] of cloudSpecs) {
-      addPuffyCloudCluster(cb, cx + shift - 65, cy, cz, sc, look.cloudTop, look.cloudBot);
+      addPuffyCloudCluster(cb, cx * spanScale + shift - cloudWrapW * 0.5, cy, cz, sc, look.cloudTop, look.cloudBot);
     }
   }
   finalizeBucket(cb, clouds, { solidMat: getSoftCloudMat() });
@@ -1319,6 +1492,7 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
   return {
     group,
     clouds,
+    cloudWrapW,
     rotors,
     boats,
     birds,
@@ -1326,19 +1500,36 @@ function buildRichVista(seed: number, biome: BiomeId, waterY: number): VistaRig 
     dispose() {
       group.traverse(o => {
         const m = o as THREE.Mesh;
-        if (m.isMesh) m.geometry.dispose();
+        if (m.isMesh && !m.userData.sharedGeo) m.geometry.dispose();
+        if (m.isMesh && m.userData.ownMat && m.material) {
+          (m.material as THREE.Material).dispose();
+        }
       });
     },
   };
 }
 
-// ================================================================ 3. 前景岛礁可摧毁 3D 地表生态景物生成
+// ================================================================ 3. 前景岛礁可摧毁 Blender 5.2 软陶生态景物
 
 interface DecorSpot {
   x: number;
   y: number;
   z: number;
-  kind: 'tree' | 'rock' | 'flower' | 'fence' | 'piling' | 'crystal' | 'girder' | 'stalactite';
+  kind:
+    | 'pine'
+    | 'palm'
+    | 'boulder'
+    | 'fence'
+    | 'piling'
+    | 'container'
+    | 'snow_pine'
+    | 'ice_crystal'
+    | 'cactus'
+    | 'obelisk'
+    | 'sakura_tree'
+    | 'torii'
+    | 'magma_spire'
+    | 'stalactite';
   scale: number;
   rotY: number;
   variant: number;
@@ -1347,66 +1538,89 @@ interface DecorSpot {
 
 function generateDecorSpots(terrain: Terrain, waterY: number): DecorSpot[] {
   const spots: DecorSpot[] = [];
+  const halfW = terrain.halfW;
   let s = (terrain.seed ^ 0x9e3779b9) >>> 0;
   const rnd = () => {
     s = (Math.imul(s ^ (s >>> 15), 0x85ebca6b) + 0xc2b2ae35) >>> 0;
     return (s >>> 0) / 4294967296;
   };
 
-  // 沿岛礁表面每隔 1.4m 采样，布置在前后景肩部（z = -0.66m 为主），绝不挡住 z = 0 的虫兵弹道视线
-  for (let x = -HALF_W + 2.2; x <= HALF_W - 2.2; x += 1.45) {
+  let toriiPlaced = 0;
+  let obeliskPlaced = 0;
+
+  // 沿岛礁表面布置在前后景肩部（z = -0.66m 为主），绝不挡住 z = 0 角色与弹道！
+  const stepX = terrain.sizeClass === 'wide' || terrain.sizeClass === 'colossal' ? 1.85 : 1.55;
+  for (let x = -halfW + 2.0; x <= halfW - 2.0; x += stepX) {
     const sy = terrain.surfaceY(x);
-    if (sy > waterY + 0.65) {
-      // 检查左右 0.6m 是否平缓
+    if (sy > waterY + 0.75) {
       const syL = terrain.surfaceY(x - 0.55);
       const syR = terrain.surfaceY(x + 0.55);
-      if (Math.abs(syL - sy) < 0.22 && Math.abs(syR - sy) < 0.22) {
+      if (Math.abs(syL - sy) < 0.28 && Math.abs(syR - sy) < 0.28) {
         const r = rnd();
         if (terrain.biome === 'meadow') {
-          if (r < 0.22) {
-            spots.push({ x, y: sy, z: -0.62, kind: 'tree', scale: 0.78 + rnd() * 0.42, rotY: rnd() * 6.28, variant: (rnd() * 3) | 0 });
-          } else if (r < 0.42) {
-            spots.push({ x, y: sy, z: -0.60, kind: 'fence', scale: 0.95, rotY: 0, variant: 0 });
-          } else if (r < 0.64) {
-            spots.push({ x, y: sy, z: rnd() < 0.5 ? 0.66 : -0.64, kind: 'flower', scale: 0.85 + rnd() * 0.35, rotY: rnd() * 6.28, variant: (rnd() * 3) | 0 });
-          } else if (r < 0.78) {
-            spots.push({ x, y: sy, z: -0.58, kind: 'rock', scale: 0.75 + rnd() * 0.45, rotY: rnd() * 6.28, variant: 0 });
+          if (r < 0.24) {
+            spots.push({ x, y: sy, z: -0.66, kind: 'pine', scale: 0.90 + rnd() * 0.40, rotY: rnd() * 6.28, variant: 0 });
+          } else if (r < 0.36) {
+            spots.push({ x, y: sy, z: -0.68, kind: 'palm', scale: 0.64 + rnd() * 0.24, rotY: rnd() * 6.28, variant: 0 });
+          } else if (r < 0.54) {
+            spots.push({ x, y: sy, z: -0.62, kind: 'fence', scale: 0.95, rotY: 0, variant: 0 });
+          } else if (r < 0.70) {
+            spots.push({ x, y: sy, z: -0.60, kind: 'boulder', scale: 0.85 + rnd() * 0.45, rotY: rnd() * 6.28, variant: 0 });
           }
         } else if (terrain.biome === 'rust') {
-          if (r < 0.34) {
-            spots.push({ x, y: sy, z: -0.64, kind: 'fence', scale: 1.0, rotY: 0, variant: 1 });
-          } else if (r < 0.56) {
-            spots.push({ x, y: sy, z: -0.60, kind: 'girder', scale: 0.85 + rnd() * 0.35, rotY: rnd() * 0.4 - 0.2, variant: (rnd() * 2) | 0 });
+          if (r < 0.30) {
+            spots.push({ x, y: sy, z: -0.65, kind: 'fence', scale: 1.0, rotY: 0, variant: 1 });
+          } else if (r < 0.52) {
+            spots.push({ x, y: sy, z: -0.68, kind: 'container', scale: 0.62 + rnd() * 0.22, rotY: rnd() * 0.28 - 0.14, variant: 0 });
+          } else if (r < 0.66) {
+            spots.push({ x, y: sy, z: -0.60, kind: 'boulder', scale: 0.8 + rnd() * 0.35, rotY: rnd() * 6.28, variant: 1 });
+          }
+        } else if (terrain.biome === 'glacier') {
+          if (r < 0.30) {
+            spots.push({ x, y: sy, z: -0.66, kind: 'snow_pine', scale: 0.95 + rnd() * 0.42, rotY: rnd() * 6.28, variant: 0 });
+          } else if (r < 0.58) {
+            spots.push({ x, y: sy, z: -0.64, kind: 'ice_crystal', scale: 0.72 + rnd() * 0.45, rotY: rnd() * 6.28, variant: 0 });
+          }
+        } else if (terrain.biome === 'desert') {
+          if (r < 0.32) {
+            spots.push({ x, y: sy, z: -0.64, kind: 'cactus', scale: 0.82 + rnd() * 0.42, rotY: rnd() * 6.28, variant: 0 });
+          } else if (r < 0.46 && obeliskPlaced < 3 && Math.abs(syL - sy) < 0.14 && Math.abs(syR - sy) < 0.14) {
+            obeliskPlaced++;
+            spots.push({ x, y: sy, z: -0.70, kind: 'obelisk', scale: 0.78 + rnd() * 0.25, rotY: rnd() * 0.4 - 0.2, variant: 0 });
+          } else if (r < 0.58 && sy < 11.0) {
+            spots.push({ x, y: sy, z: -0.68, kind: 'palm', scale: 0.66 + rnd() * 0.22, rotY: rnd() * 6.28, variant: 0 });
           } else if (r < 0.72) {
-            spots.push({ x, y: sy, z: -0.58, kind: 'rock', scale: 0.8 + rnd() * 0.3, rotY: rnd() * 6.28, variant: 1 });
+            spots.push({ x, y: sy, z: -0.60, kind: 'boulder', scale: 0.85 + rnd() * 0.4, rotY: rnd() * 6.28, variant: 2 });
+          }
+        } else if (terrain.biome === 'sakura') {
+          if (r < 0.16 && toriiPlaced < 2 && Math.abs(syL - sy) < 0.12 && Math.abs(syR - sy) < 0.12) {
+            toriiPlaced++;
+            spots.push({ x, y: sy, z: -0.70, kind: 'torii', scale: 0.88 + rnd() * 0.16, rotY: rnd() * 0.2 - 0.1, variant: 0 });
+          } else if (r < 0.44) {
+            spots.push({ x, y: sy, z: -0.68, kind: 'sakura_tree', scale: 0.96 + rnd() * 0.42, rotY: rnd() * 6.28, variant: 0 });
+          } else if (r < 0.60) {
+            spots.push({ x, y: sy, z: -0.62, kind: 'boulder', scale: 0.85 + rnd() * 0.35, rotY: rnd() * 6.28, variant: 0 });
           }
         } else {
-          if (r < 0.32) {
-            spots.push({ x, y: sy, z: -0.60, kind: 'crystal', scale: 0.8 + rnd() * 0.5, rotY: rnd() * 6.28, variant: (rnd() * 2) | 0 });
-          } else if (r < 0.56) {
-            spots.push({ x, y: sy, z: -0.58, kind: 'rock', scale: 0.85 + rnd() * 0.45, rotY: rnd() * 6.28, variant: 2 });
+          // magma
+          if (r < 0.36) {
+            spots.push({ x, y: sy, z: -0.64, kind: 'magma_spire', scale: 0.78 + rnd() * 0.48, rotY: rnd() * 6.28, variant: 0 });
           }
         }
       }
     }
 
-    // 海岸浅滩木桩 / 系缆桩
-    if (sy > 0.2 && Math.abs(sy - waterY) < 1.2 && rnd() < 0.45) {
-      spots.push({ x: x + (rnd() - 0.5) * 0.4, y: waterY - 0.4, z: 0.72, kind: 'piling', scale: 0.9 + rnd() * 0.25, rotY: 0, variant: 0 });
+    // 海岸浅滩木桩 / 系缆桩（非熔岩海）
+    if (terrain.biome !== 'magma' && sy > 0.2 && Math.abs(sy - waterY) < 1.3 && rnd() < 0.42) {
+      spots.push({ x: x + (rnd() - 0.5) * 0.4, y: waterY - 0.4, z: 0.74, kind: 'piling', scale: 0.9 + rnd() * 0.25, rotY: 0, variant: 0 });
     }
 
-    // 岩洞/桥底悬挂钟乳石或矿灯
-    for (let cy = waterY + 2.5; cy < 22; cy += 1.4) {
-      if (terrain.sampleSdf(x, cy) > 0.12 && terrain.sampleSdf(x, cy - 0.35) < -0.08 && rnd() < 0.26) {
+    // 岩洞/桥底悬挂钟乳石或暖光矿灯
+    for (let cy = waterY + 2.5; cy < terrain.worldH - 4.5; cy += 1.6) {
+      if (terrain.sampleSdf(x, cy) > 0.12 && terrain.sampleSdf(x, cy - 0.35) < -0.08 && rnd() < 0.24) {
         spots.push({
-          x,
-          y: cy - 0.12,
-          z: -0.35,
-          kind: 'stalactite',
-          scale: 0.8 + rnd() * 0.45,
-          rotY: rnd() * 6.28,
-          variant: (rnd() * 3) | 0,
-          ceiling: true,
+          x, y: cy - 0.12, z: -0.35, kind: 'stalactite',
+          scale: 0.8 + rnd() * 0.42, rotY: rnd() * 6.28, variant: (rnd() * 3) | 0, ceiling: true,
         });
         break;
       }
@@ -1416,216 +1630,122 @@ function generateDecorSpots(terrain: Terrain, waterY: number): DecorSpot[] {
   return spots;
 }
 
+const DECOR_MODEL_MAP: Partial<Record<DecorSpot['kind'], string>> = {
+  pine: 'prop:arena_pine',
+  palm: 'prop:plaza_palm',
+  boulder: 'prop:plaza_boulders',
+  container: 'prop:scene_container',
+  snow_pine: 'prop:scene_snow_pine',
+  ice_crystal: 'prop:scene_ice_crystal',
+  cactus: 'prop:scene_cactus',
+  obelisk: 'prop:scene_obelisk',
+  sakura_tree: 'prop:scene_sakura_tree',
+  torii: 'prop:scene_torii',
+  magma_spire: 'prop:scene_magma_spire',
+};
+
 function buildIslandDecorMeshes(terrain: Terrain, spots: DecorSpot[], parent: THREE.Group): void {
   const b: GeoBucket = { solid: [], glow: [] };
-  const pineSpots: DecorSpot[] = [];
-  const CW = FNX - 1,
-    CH = FNY - 1;
+  const softBatches = new Map<string, Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }>>();
+  const { fnx, fny, fstep, halfW } = terrain;
+  const CW = fnx - 1, CH = fny - 1;
 
   for (const sp of spots) {
     const checkY = sp.ceiling ? sp.y + 0.22 : sp.y - 0.18;
     if (sp.kind !== 'piling' && terrain.sampleSdf(sp.x, checkY) <= 0.01) continue;
-    const ix = Math.max(0, Math.min(CW, Math.round((sp.x + HALF_W) / FSTEP)));
-    const iy = Math.max(0, Math.min(CH, Math.round(sp.y / FSTEP)));
-    if (sp.kind !== 'piling' && terrain.scorch[iy * FNX + ix] > 0.3) continue;
+    const ix = Math.max(0, Math.min(CW, Math.round((sp.x + halfW) / fstep)));
+    const iy = Math.max(0, Math.min(CH, Math.round(sp.y / fstep)));
+    if (sp.kind !== 'piling' && terrain.scorch[iy * fnx + ix] > 0.28) continue;
+
+    const modelId = DECOR_MODEL_MAP[sp.kind];
+    if (modelId && getDuckovModel(modelId)?.solid) {
+      let arr = softBatches.get(modelId);
+      if (!arr) {
+        arr = [];
+        softBatches.set(modelId, arr);
+      }
+      const sMul = sp.kind === 'pine' || sp.kind === 'snow_pine' ? 1.16 : 1.0;
+      const sc = sp.scale * sMul;
+      arr.push({ x: sp.x, y: sp.y - 0.04, z: sp.z, sx: sc, sy: sc, sz: sc, ry: sp.rotY });
+      continue;
+    }
 
     const sc = sp.scale;
-    if (sp.kind === 'tree') {
-      if (getDuckovModel('prop:arena_pine')?.solid) {
-        pineSpots.push(sp);
-      } else {
-        addPineTree(b, sp.x, sp.y - 0.04, sp.z, sc * 0.92);
-      }
-    } else if (sp.kind === 'flower') {
-      const grassCol = 0x4ca838;
-      for (let k = 0; k < 3; k++) {
-        const ox = (k - 1) * 0.14 * sc;
-        pushLowPolyPart(b, new THREE.ConeGeometry(0.09 * sc, 0.32 * sc, 5), {
-          x: sp.x + ox,
-          y: sp.y + 0.14 * sc,
-          z: sp.z,
-          rz: (k - 1) * 0.22,
-          color: grassCol,
-        });
-      }
-      const petalCols = [0xffdf4a, 0xff768b, 0xf8f9ff];
-      pushLowPolyPart(b, new THREE.DodecahedronGeometry(0.085 * sc, 0), {
-        x: sp.x,
-        y: sp.y + 0.32 * sc,
-        z: sp.z + 0.03,
-        color: petalCols[sp.variant % 3],
-      });
-    } else if (sp.kind === 'fence') {
+    if (sp.kind === 'fence') {
       if (sp.variant === 0) {
-        // 乡村木栏杆
-        const wood = 0x8a5a36,
-          woodTop = 0xa46e44;
+        const wood = 0x8a5a36, woodTop = 0xa46e44;
         for (const ox of [-0.46, 0.46]) {
-          pushLowPolyPart(b, new THREE.CylinderGeometry(0.055, 0.065, 0.56, 6), { x: sp.x + ox, y: sp.y + 0.26, z: sp.z, color: wood });
+          pushPart(b, new THREE.CylinderGeometry(0.055, 0.065, 0.56, 8), { x: sp.x + ox, y: sp.y + 0.26, z: sp.z, color: wood, smooth: true });
         }
-        pushLowPolyPart(b, new THREE.BoxGeometry(1.06, 0.075, 0.06), { x: sp.x, y: sp.y + 0.42, z: sp.z, color: woodTop });
-        pushLowPolyPart(b, new THREE.BoxGeometry(1.06, 0.075, 0.06), { x: sp.x, y: sp.y + 0.22, z: sp.z, color: woodTop });
+        pushPart(b, new THREE.BoxGeometry(1.06, 0.075, 0.06), { x: sp.x, y: sp.y + 0.42, z: sp.z, color: woodTop });
+        pushPart(b, new THREE.BoxGeometry(1.06, 0.075, 0.06), { x: sp.x, y: sp.y + 0.22, z: sp.z, color: woodTop });
       } else {
-        // 工业黄黑警示护栏
-        const steel = 0x3b444f,
-          yellow = 0xf0b629;
+        const steel = 0x3b444f, yellow = 0xf0b629;
         for (const ox of [-0.48, 0.48]) {
-          pushLowPolyPart(b, new THREE.BoxGeometry(0.08, 0.62, 0.08), { x: sp.x + ox, y: sp.y + 0.29, z: sp.z, color: steel });
+          pushPart(b, new THREE.BoxGeometry(0.08, 0.62, 0.08), { x: sp.x + ox, y: sp.y + 0.29, z: sp.z, color: steel });
         }
-        pushLowPolyPart(b, new THREE.BoxGeometry(1.08, 0.085, 0.07), { x: sp.x, y: sp.y + 0.52, z: sp.z, color: yellow });
-        pushLowPolyPart(b, new THREE.BoxGeometry(1.08, 0.065, 0.06), { x: sp.x, y: sp.y + 0.28, z: sp.z, color: steel });
-      }
-    } else if (sp.kind === 'rock') {
-      const col = sp.variant === 0 ? 0x747e8a : sp.variant === 1 ? 0x525d69 : 0x3a2630;
-      const top = sp.variant === 0 ? 0x5da846 : sp.variant === 1 ? 0x7a8a99 : 0x5c3642;
-      pushLowPolyPart(b, new THREE.DodecahedronGeometry(0.32 * sc, 0), {
-        x: sp.x,
-        y: sp.y + 0.16 * sc,
-        z: sp.z,
-        ry: sp.rotY,
-        sx: 1.25,
-        sy: 0.78,
-        color: col,
-        topColor: top,
-      });
-    } else if (sp.kind === 'girder') {
-      // 废坞排气管阀或警示灯桩
-      pushLowPolyPart(b, new THREE.CylinderGeometry(0.11 * sc, 0.13 * sc, 0.95 * sc, 8), {
-        x: sp.x,
-        y: sp.y + 0.45 * sc,
-        z: sp.z,
-        color: 0x596978,
-      });
-      pushLowPolyPart(b, new THREE.CylinderGeometry(0.17 * sc, 0.17 * sc, 0.12 * sc, 8), {
-        x: sp.x,
-        y: sp.y + 0.92 * sc,
-        z: sp.z,
-        color: 0xb85234,
-      });
-      if (sp.variant === 1) {
-        pushLowPolyPart(b, new THREE.SphereGeometry(0.085 * sc, 7, 5), {
-          x: sp.x,
-          y: sp.y + 1.04 * sc,
-          z: sp.z,
-          color: 0xffa828,
-          glow: true,
-        });
-      }
-    } else if (sp.kind === 'crystal') {
-      for (const [ox, h, rz] of [
-        [0, 0.68, 0.08],
-        [-0.16, 0.44, 0.34],
-        [0.17, 0.48, -0.3],
-      ]) {
-        pushLowPolyPart(b, new THREE.OctahedronGeometry(0.16 * sc, 0), {
-          x: sp.x + ox * sc,
-          y: sp.y + h * 0.45 * sc,
-          z: sp.z,
-          sy: h * 2.8,
-          rz,
-          color: sp.variant === 0 ? 0xff5a1f : 0xff9828,
-          glow: true,
-        });
+        pushPart(b, new THREE.BoxGeometry(1.08, 0.085, 0.07), { x: sp.x, y: sp.y + 0.52, z: sp.z, color: yellow });
+        pushPart(b, new THREE.BoxGeometry(1.08, 0.065, 0.06), { x: sp.x, y: sp.y + 0.28, z: sp.z, color: steel });
       }
     } else if (sp.kind === 'piling') {
-      pushLowPolyPart(b, new THREE.CylinderGeometry(0.1 * sc, 0.11 * sc, 1.35 * sc, 7), {
-        x: sp.x,
-        y: sp.y + 0.55 * sc,
-        z: sp.z,
-        color: 0x6a492c,
-        topColor: 0x8d6540,
+      pushPart(b, new THREE.CylinderGeometry(0.1 * sc, 0.11 * sc, 1.35 * sc, 8), {
+        x: sp.x, y: sp.y + 0.55 * sc, z: sp.z, color: 0x6a492c, topColor: 0x8d6540, smooth: true,
       });
-      pushLowPolyPart(b, new THREE.CylinderGeometry(0.125 * sc, 0.125 * sc, 0.08 * sc, 7), {
-        x: sp.x,
-        y: sp.y + 0.95 * sc,
-        z: sp.z,
-        color: 0x3b2c20,
+      pushPart(b, new THREE.CylinderGeometry(0.125 * sc, 0.125 * sc, 0.08 * sc, 8), {
+        x: sp.x, y: sp.y + 0.95 * sc, z: sp.z, color: 0x3b2c20, smooth: true,
       });
     } else if (sp.kind === 'stalactite') {
       if (sp.variant === 0 && terrain.biome !== 'magma') {
-        // 洞顶悬挂暖光矿灯
-        pushLowPolyPart(b, new THREE.CylinderGeometry(0.02, 0.02, 0.35, 5), { x: sp.x, y: sp.y - 0.12, z: sp.z, color: 0x2f353d });
-        pushLowPolyPart(b, new THREE.OctahedronGeometry(0.12, 0), { x: sp.x, y: sp.y - 0.34, z: sp.z, color: 0xffda75, glow: true });
+        pushPart(b, new THREE.CylinderGeometry(0.02, 0.02, 0.35, 6), { x: sp.x, y: sp.y - 0.12, z: sp.z, color: 0x2f353d });
+        pushPart(b, new THREE.SphereGeometry(0.11, 8, 6), { x: sp.x, y: sp.y - 0.34, z: sp.z, color: 0xffda75, glow: true, smooth: true });
       } else {
-        const rockCol = terrain.biome === 'magma' ? 0x452834 : 0x5c6472;
-        pushLowPolyPart(b, new THREE.ConeGeometry(0.15 * sc, 0.62 * sc, 6), {
-          x: sp.x,
-          y: sp.y - 0.24 * sc,
-          z: sp.z,
-          rx: Math.PI,
-          color: rockCol,
+        const rockCol = terrain.biome === 'glacier' ? 0x8be4ff : terrain.biome === 'magma' ? 0x452834 : 0x5c6472;
+        pushPart(b, new THREE.ConeGeometry(0.14 * sc, 0.62 * sc, 7), {
+          x: sp.x, y: sp.y - 0.24 * sc, z: sp.z, rx: Math.PI, color: rockCol, smooth: true,
         });
       }
     }
   }
 
-  // 单 InstancedMesh 合批全部 Blender 软陶松树（自带 BVH AO 与真实方向投影，仅 1 Draw Call！）
-  if (pineSpots.length > 0) {
-    const pinePart = getDuckovModel('prop:arena_pine')?.solid;
-    if (pinePart) {
-      const pineMat = getSharedPbrMat({ smoothHero: true, envMapIntensity: 0.65, rimStrength: 0.12 });
-      const inst = new THREE.InstancedMesh(pinePart.geo, pineMat, pineSpots.length);
-      inst.userData.sharedGeo = true;
-      inst.castShadow = true;
-      inst.receiveShadow = true;
-      const m4 = new THREE.Matrix4();
-      const pos = new THREE.Vector3();
-      const quat = new THREE.Quaternion();
-      const eul = new THREE.Euler();
-      const scl = new THREE.Vector3();
-      for (let i = 0; i < pineSpots.length; i++) {
-        const sp = pineSpots[i];
-        const s = sp.scale * 1.18;
-        pos.set(sp.x, sp.y - 0.05, sp.z);
-        eul.set(0, sp.rotY, 0);
-        quat.setFromEuler(eul);
-        scl.set(s, s, s);
-        m4.compose(pos, quat, scl);
-        inst.setMatrixAt(i, m4);
-      }
-      inst.instanceMatrix.needsUpdate = true;
-      parent.add(inst);
-    }
+  // 每种 Blender 软陶生态模型仅用 1 个 InstancedMesh（1 Draw Call！自带 BVH AO 与真实方向投影！）
+  const propShadow = PERF.spec.extraPropShadow;
+  for (const [modelId, list] of softBatches) {
+    addInstancedSoftProps(modelId, list, parent, { castShadow: propShadow, receiveShadow: true });
   }
 
-  // 单 InstancedMesh 合批 320 簇 GPU 实时随风摇曳的 3D 嫩草丛（仅 1 Draw Call！爆炸弹坑自动清除焦土上的草簇！）
-  if (terrain.biome === 'meadow') {
+  // 单 InstancedMesh 合批 GPU 随风摇曳 3D 地被簇（meadow 嫩草 / sakura 樱草 / desert 金草 / glacier 冰霜簇！）
+  const look = resolveBiomeLook(terrain.biome);
+  if (look.tuftBot !== undefined && look.tuftTop !== undefined) {
+    const maxTufts = PERF.spec.grassCount;
     const tuftSpots: Array<{ x: number; y: number; z: number; sc: number; ry: number; shade: number }> = [];
     let gs = (terrain.seed ^ 0x517cc1b7) >>> 0;
     const grnd = () => {
       gs = (Math.imul(gs ^ (gs >>> 15), 0x2c1b3c6d) + 0x165667b1) >>> 0;
       return (gs >>> 0) / 4294967296;
     };
-    for (let x = -HALF_W + 0.9; x <= HALF_W - 0.9 && tuftSpots.length < 320; x += 0.34) {
+    const gStep = Math.max(0.32, (halfW * 2) / Math.max(80, maxTufts * 0.68));
+    for (let x = -halfW + 0.9; x <= halfW - 0.9 && tuftSpots.length < maxTufts; x += gStep) {
       const sy = terrain.surfaceY(x);
-      if (sy <= 2.95) continue;
+      if (sy <= terrain.initialWaterY + 0.85) continue;
       const syL = terrain.surfaceY(x - 0.35);
       const syR = terrain.surfaceY(x + 0.35);
-      if (Math.abs(syL - sy) > 0.32 || Math.abs(syR - sy) > 0.32) continue;
-      const gix = Math.max(0, Math.min(CW, Math.round((x + HALF_W) / FSTEP)));
-      const giy = Math.max(0, Math.min(CH, Math.round((sy - 0.14) / FSTEP)));
-      if ((terrain.fmat[giy * FNX + gix] || 2) !== 1) continue;
-      if (terrain.scorch[giy * FNX + gix] > 0.22) continue;
+      if (Math.abs(syL - sy) > 0.36 || Math.abs(syR - sy) > 0.36) continue;
+      const gix = Math.max(0, Math.min(CW, Math.round((x + halfW) / fstep)));
+      const giy = Math.max(0, Math.min(CH, Math.round((sy - 0.14) / fstep)));
+      if ((terrain.fmat[giy * fnx + gix] || 2) !== 1) continue;
+      if (terrain.scorch[giy * fnx + gix] > 0.22) continue;
 
-      // 前草檐 + 后肩部双排丰茂嫩草（绝不遮挡 z=0 鸭脚与弹道）
-      if (grnd() < 0.82 && tuftSpots.length < 320) {
+      const dens = terrain.biome === 'desert' || terrain.biome === 'glacier' ? 0.54 : 0.82;
+      if (grnd() < dens && tuftSpots.length < maxTufts) {
         tuftSpots.push({
-          x: x + (grnd() - 0.5) * 0.22,
-          y: sy,
-          z: 0.74 + grnd() * 0.22,
-          sc: 0.78 + grnd() * 0.56,
-          ry: grnd() * Math.PI * 2,
-          shade: grnd(),
+          x: x + (grnd() - 0.5) * 0.22, y: sy, z: 0.74 + grnd() * 0.22,
+          sc: 0.76 + grnd() * 0.52, ry: grnd() * Math.PI * 2, shade: grnd(),
         });
       }
-      if (grnd() < 0.76 && tuftSpots.length < 320) {
+      if (grnd() < dens * 0.9 && tuftSpots.length < maxTufts) {
         tuftSpots.push({
-          x: x + (grnd() - 0.5) * 0.22,
-          y: sy,
-          z: -(0.68 + grnd() * 0.24),
-          sc: 0.84 + grnd() * 0.60,
-          ry: grnd() * Math.PI * 2,
-          shade: grnd(),
+          x: x + (grnd() - 0.5) * 0.22, y: sy, z: -(0.68 + grnd() * 0.24),
+          sc: 0.80 + grnd() * 0.56, ry: grnd() * Math.PI * 2, shade: grnd(),
         });
       }
     }
@@ -1645,10 +1765,10 @@ function buildIslandDecorMeshes(terrain: Terrain, spots: DecorSpot[], parent: TH
         pos.set(sp.x, sp.y - 0.03, sp.z);
         eul.set(0, sp.ry, 0);
         quat.setFromEuler(eul);
-        scl.set(sp.sc, sp.sc * (0.88 + sp.shade * 0.32), sp.sc);
+        scl.set(sp.sc, sp.sc * (0.86 + sp.shade * 0.30), sp.sc);
         m4.compose(pos, quat, scl);
         grassInst.setMatrixAt(i, m4);
-        col.setHex(sp.shade < 0.33 ? 0xdff5c6 : sp.shade < 0.72 ? 0xf6ffea : 0xc5e8b0);
+        col.setHex(sp.shade < 0.33 ? 0xe6f2dc : sp.shade < 0.72 ? 0xffffff : 0xd0e6c8);
         grassInst.setColorAt(i, col);
       }
       grassInst.instanceMatrix.needsUpdate = true;
@@ -1657,141 +1777,251 @@ function buildIslandDecorMeshes(terrain: Terrain, spots: DecorSpot[], parent: TH
     }
   }
 
-  finalizeBucket(b, parent, { castShadow: true, receiveShadow: true });
+  finalizeBucket(b, parent, { castShadow: propShadow, receiveShadow: true });
 }
 
-// ================================================================ 4. 2.5D 折面凿刻岩层 + 悬挑草檐 + 圆弧弹坑挤压网格
+// ================================================================ 4. 2.5D 连续 SDF 立体地形 + 凹陷洞窟背墙网格
+
+function buildBackwallMesh(terrain: Terrain, look: BiomeLook, mat: THREE.Material): THREE.Mesh | null {
+  const { fnx, fny, fstep, halfW, backwall } = terrain;
+  const step = 2; // 每 0.28~0.32m 合并采样，轻量化仅 1 Draw Call！
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const col: number[] = [];
+  const pbr: number[] = [];
+
+  const baseC = new THREE.Color(look.backwallCol);
+  const cTmp = new THREE.Color();
+
+  for (let iy = 0; iy < fny - step; iy += step) {
+    const y0 = iy * fstep;
+    const y1 = Math.min(terrain.worldH, (iy + step) * fstep);
+    let ix = 0;
+    while (ix < fnx - step) {
+      if (!backwall[iy * fnx + ix]) {
+        ix += step;
+        continue;
+      }
+      let end = ix + step;
+      while (end < fnx - step && backwall[iy * fnx + end]) {
+        end += step;
+      }
+      const x0 = -halfW + ix * fstep;
+      const x1 = -halfW + end * fstep;
+      const band = (Math.floor(y0 / 1.1) % 3 === 0) ? 1.06 : (Math.floor(y0 / 1.1) % 3 === 1) ? 0.94 : 0.84;
+      cTmp.copy(baseC).multiplyScalar(band);
+      const r = cTmp.r, g = cTmp.g, b = cTmp.b;
+      const zFace = -0.96;
+
+      // 朝向镜头 (+Z) 的凹陷洞壁/船舱内壁面片
+      pos.push(x0, y0, zFace, x1, y0, zFace, x1, y1, zFace);
+      pos.push(x0, y0, zFace, x1, y1, zFace, x0, y1, zFace);
+      for (let k = 0; k < 6; k++) {
+        nrm.push(0, 0, 1);
+        col.push(r, g, b);
+        pbr.push(0.84, 0.06);
+      }
+      ix = end;
+    }
+  }
+
+  if (pos.length === 0) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('aPbr', new THREE.Float32BufferAttribute(pbr, 2));
+  geo.computeBoundingSphere();
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  mesh.name = 'terrain_backwall';
+  return mesh;
+}
+
+// 模块级可复用扩容顶点缓冲（消除爆炸重建地形时数十万个临时 JS 数组引起的移动端 GC 掉帧！）
+let _tCap = 32768;
+let _tPos = new Float32Array(_tCap * 3);
+let _tNrm = new Float32Array(_tCap * 3);
+let _tCol = new Float32Array(_tCap * 3);
+let _tPbr = new Float32Array(_tCap * 2);
+const _polyX = new Float64Array(6);
+const _polyY = new Float64Array(6);
+const _polyR = new Float32Array(6);
+const _polyG = new Float32Array(6);
+const _polyB = new Float32Array(6);
+
+function ensureTerrainBufCap(neededVerts: number): void {
+  if (neededVerts <= _tCap) return;
+  while (_tCap < neededVerts) _tCap <<= 1;
+  const nPos = new Float32Array(_tCap * 3);
+  nPos.set(_tPos);
+  _tPos = nPos;
+  const nNrm = new Float32Array(_tCap * 3);
+  nNrm.set(_tNrm);
+  _tNrm = nNrm;
+  const nCol = new Float32Array(_tCap * 3);
+  nCol.set(_tCol);
+  _tCol = nCol;
+  const nPbr = new Float32Array(_tCap * 2);
+  nPbr.set(_tPbr);
+  _tPbr = nPbr;
+}
 
 function buildExtrudedSdfTerrainMesh(
   terrain: Terrain,
   look: BiomeLook,
   mat: THREE.Material
 ): THREE.Mesh {
-  const CW = FNX - 1;
-  const CH = FNY - 1;
-  const sdf = terrain.sdf;
-  const fmat = terrain.fmat;
-  const scorch = terrain.scorch;
+  const { fnx, fny, fstep, halfW, sdf, fmat, scorch } = terrain;
+  const CW = fnx - 1;
+  const CH = fny - 1;
   const isMagma = terrain.biome === 'magma';
+  const isRust = terrain.biome === 'rust';
+  const isGlacier = terrain.biome === 'glacier';
 
-  const pos: number[] = [];
-  const nrm: number[] = [];
-  const col: number[] = [];
-  const pbr: number[] = [];
+  let vCount = 0;
+  let _pR = 0.64;
+  let _pM = 0.05;
+  let _cR = 1;
+  let _cG = 1;
+  let _cB = 1;
 
-  const evalPbr = (wx: number, wy: number): [number, number] => {
-    const ix = Math.max(0, Math.min(FNX - 1, Math.round((wx + HALF_W) / FSTEP)));
-    const iy = Math.max(0, Math.min(FNY - 1, Math.round(wy / FSTEP)));
-    const m = fmat[iy * FNX + ix] || 2;
+  const sampleScorch = (wx: number, wy: number): number => {
+    const fx = Math.max(0, Math.min(CW - 1e-4, (wx + halfW) / fstep));
+    const fy = Math.max(0, Math.min(CH - 1e-4, wy / fstep));
+    const ix = fx | 0;
+    const iy = fy | 0;
+    const tx = fx - ix;
+    const ty = fy - iy;
+    const r0 = iy * fnx + ix;
+    const r1 = r0 + fnx;
+    const b0 = scorch[r0] + (scorch[r0 + 1] - scorch[r0]) * tx;
+    const b1 = scorch[r1] + (scorch[r1 + 1] - scorch[r1]) * tx;
+    return b0 + (b1 - b0) * ty;
+  };
+
+  const evalPbr = (wx: number, wy: number): void => {
+    const ix = Math.max(0, Math.min(fnx - 1, Math.round((wx + halfW) / fstep)));
+    const iy = Math.max(0, Math.min(fny - 1, Math.round(wy / fstep)));
+    const m = fmat[iy * fnx + ix] || 2;
     const sc = sampleScorch(wx, wy);
-    if (sc > 0.35) {
-      return isMagma ? [0.26, 0.22] : [0.84, 0.04];
-    }
-    // 贴近海平面的湿润礁石泛着海水光泽
-    if (wy < 3.05) {
-      return [0.22, 0.12];
-    }
+    if (m === 4) { _pR = 0.30; _pM = 0.72; return; }
+    if (sc > 0.35) { _pR = isMagma ? 0.26 : 0.84; _pM = isMagma ? 0.22 : 0.04; return; }
+    if (wy < terrain.initialWaterY + 0.95) { _pR = 0.22; _pM = 0.12; return; }
     if (m === 1) {
-      if (terrain.biome === 'rust') return [0.34, 0.68];
-      if (isMagma) return [0.32, 0.24];
-      return [0.74, 0.02];
+      if (isRust) { _pR = 0.34; _pM = 0.68; return; }
+      if (isGlacier) { _pR = 0.56; _pM = 0.04; return; }
+      if (isMagma) { _pR = 0.32; _pM = 0.24; return; }
+      _pR = 0.74; _pM = 0.02; return;
     }
-    if (m === 2 && terrain.biome === 'rust' && ((wx + HALF_W) % 8.4) < 1.4) {
-      return [0.38, 0.62];
-    }
-    return isMagma ? [0.56, 0.1] : [0.64, 0.05];
+    if (isGlacier) { _pR = 0.24; _pM = 0.08; return; }
+    if (m === 2 && isRust && ((wx + halfW) % 8.4) < 1.4) { _pR = 0.38; _pM = 0.62; return; }
+    _pR = isMagma ? 0.56 : 0.64;
+    _pM = isMagma ? 0.1 : 0.05;
   };
 
   const cTmp = new THREE.Color();
   const cScorchMid = new THREE.Color(isMagma ? 0x2b151a : 0x4e3022);
   const cScorchLip = new THREE.Color(isMagma ? 0xd4461a : 0x20191b);
 
-  const sampleScorch = (wx: number, wy: number): number => {
-    const fx = Math.max(0, Math.min(CW - 1e-4, (wx + HALF_W) / FSTEP));
-    const fy = Math.max(0, Math.min(CH - 1e-4, wy / FSTEP));
-    const ix = fx | 0;
-    const iy = fy | 0;
-    const tx = fx - ix;
-    const ty = fy - iy;
-    const r0 = iy * FNX + ix;
-    const r1 = r0 + FNX;
-    const b0 = scorch[r0] + (scorch[r0 + 1] - scorch[r0]) * tx;
-    const b1 = scorch[r1] + (scorch[r1 + 1] - scorch[r1]) * tx;
-    return b0 + (b1 - b0) * ty;
-  };
-
-  // 连续平滑檐盖与烧灼凹坑厚度 + 大尺度低多边形岩块明暗色阶（消除细长横条三角面拉丝伪影，保留立体悬挑草檐与干净折面岩块感）
   const hashLattice = (lx: number, ly: number): number => {
     let h = (Math.imul(lx, 374761393) + Math.imul(ly, 668265263) + Math.imul(terrain.seed, 1442695041)) | 0;
     h = Math.imul(h ^ (h >>> 13), 1274126177);
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   };
 
+  /** 连续平滑表层盖帽权重（0=中层岩土, 1=雪帽/草皮/金沙表层）：彻底消除斜坡底缘的格点锯齿阶梯！ */
+  const capBlendAt = (wx: number, wy: number, ix: number, iy: number, sc: number): number => {
+    const m = fmat[iy * fnx + ix] || 2;
+    if (m === 4 || sc >= 0.25) return 0;
+    // 仅在 3×3 邻域确实存在原生表层(m=1)时才沿连续 SDF 平滑外推，绝不误把弹坑壁/洞顶染回草皮！
+    let nearCap = m === 1;
+    if (!nearCap) {
+      const ix0 = Math.max(0, ix - 1), ix1 = Math.min(fnx - 1, ix + 1);
+      const iy0 = Math.max(0, iy - 1), iy1 = Math.min(fny - 1, iy + 2);
+      outer: for (let y = iy0; y <= iy1; y++) {
+        const r = y * fnx;
+        for (let x = ix0; x <= ix1; x++) {
+          if (fmat[r + x] === 1) { nearCap = true; break outer; }
+        }
+      }
+    }
+    if (!nearCap) return 0;
+    // 采样当前点正上方 0.64m 的连续 SDF：靠近空气时为负 → capT=1，埋深超过 0.64m 时为正 → capT 平滑过渡至 0！
+    const dAbove = terrain.sampleSdf(wx, wy + 0.64);
+    const t = Math.max(0, Math.min(1, 0.5 - dAbove / 0.28));
+    return t * t * (3 - 2 * t);
+  };
+
   const zHalfAt = (wx: number, wy: number): number => {
     const sc = sampleScorch(wx, wy);
-    // 采样距顶盖边缘的平滑过渡，使草皮/钢板顶盖向外饱满悬挑至 0.99m，岩层主体平整厚实为 0.86m，弹坑烧灼口内凹至 0.74m
-    const ix = Math.max(0, Math.min(FNX - 1, Math.round((wx + HALF_W) / FSTEP)));
-    const iy = Math.max(0, Math.min(FNY - 1, Math.round(wy / FSTEP)));
-    const isCap = (fmat[iy * FNX + ix] || 2) === 1 && sc < 0.25;
-    let baseZ = isCap ? 1.03 : 0.84;
-    if (sc > 0.04) {
-      baseZ *= 1 - sc * 0.14;
-    }
+    const ix = Math.max(0, Math.min(fnx - 1, Math.round((wx + halfW) / fstep)));
+    const iy = Math.max(0, Math.min(fny - 1, Math.round(wy / fstep)));
+    const m = fmat[iy * fnx + ix] || 2;
+    if (m === 4) return 0.96;
+    const capT = capBlendAt(wx, wy, ix, iy, sc);
+    let baseZ = 0.85 + 0.19 * capT;
+    if (sc > 0.04) baseZ *= 1 - sc * 0.14;
     return baseZ;
   };
 
-  const evalColor = (wx: number, wy: number, shade: number, isTopRibbon: boolean): [number, number, number] => {
-    const ix = Math.max(0, Math.min(FNX - 1, Math.round((wx + HALF_W) / FSTEP)));
-    const iy = Math.max(0, Math.min(FNY - 1, Math.round(wy / FSTEP)));
-    const m = fmat[iy * FNX + ix] || 2;
-    const sc = sampleScorch(wx, wy);
+  const cCapTmp = new THREE.Color();
 
-    let hex: number;
-    if (m === 1 && sc < 0.25) {
-      if (isTopRibbon || terrain.sampleSdf(wx, wy + 0.24) <= 0) {
-        hex = look.capTop;
-      } else {
-        hex = look.capRim;
-      }
-    } else if (m === 2) {
-      if (look.pillarAccent && ((wx + HALF_W) % 8.4) < 1.4) {
-        hex = look.pillarAccent;
-      } else {
-        hex = look.midBands[Math.max(0, Math.floor(wy / 2.1)) % 3];
-      }
-    } else {
+  const evalColor = (wx: number, wy: number, shade: number, isTopRibbon: boolean): void => {
+    const ix = Math.max(0, Math.min(fnx - 1, Math.round((wx + halfW) / fstep)));
+    const iy = Math.max(0, Math.min(fny - 1, Math.round(wy / fstep)));
+    const m = fmat[iy * fnx + ix] || 2;
+    const sc = sampleScorch(wx, wy);
+    const capT = capBlendAt(wx, wy, ix, iy, sc);
+
+    let subHex: number;
+    if (m === 4) {
+      const stripe = Math.floor((wx + wy) * 1.9) & 1;
+      subHex = isTopRibbon ? 0x8ea9c4 : stripe ? 0x5c7996 : 0x4b647d;
+    } else if (m === 3) {
       if (
         look.magmaVein &&
         wy >= 2.1 &&
-        wy <= 2.9 &&
-        ((wx + HALF_W) % 5.6) >= 1.4 &&
-        ((wx + HALF_W) % 5.6) < 3.5 &&
+        wy <= 2.95 &&
+        ((wx + halfW) % 5.6) >= 1.4 &&
+        ((wx + halfW) % 5.6) < 3.5 &&
         terrain.sampleSdf(wx, wy + 1.4) > 0
       ) {
-        hex = look.magmaVein;
+        subHex = look.magmaVein;
       } else {
-        hex = look.deepBands[Math.max(0, Math.floor(wy / 2.1)) % 2];
+        subHex = look.deepBands[Math.max(0, Math.floor(wy / 2.1)) % 2];
+      }
+    } else {
+      if (look.pillarAccent && ((wx + halfW) % 8.4) < 1.4) {
+        subHex = look.pillarAccent;
+      } else {
+        subHex = look.midBands[Math.max(0, Math.floor(wy / 2.1)) % 3];
       }
     }
 
-    // 大块分层岩壁切面明暗 + 渐进草檐接触阴影带 + 悬空桥底压暗 AO（告别单调直板墙！）
     let blockTone = 1.0;
-    if (m >= 2 && sc < 0.25) {
+    if (m !== 4 && sc < 0.25) {
       const rowIdx = Math.floor(wy / 1.05);
-      const colIdx = Math.floor((wx + HALF_W + (rowIdx & 1 ? 1.05 : 0)) / 2.1);
-      const bandShade = rowIdx % 3 === 0 ? 1.06 : rowIdx % 3 === 1 ? 0.93 : 0.82;
-      // 紧贴上层草皮悬挑屋檐下的 3 阶柔和阴影衰减带
-      let underGrassAo = 1.0;
-      if (fmat[Math.min(FNY - 1, iy + 1) * FNX + ix] === 1) underGrassAo = 0.66;
-      else if (fmat[Math.min(FNY - 1, iy + 2) * FNX + ix] === 1) underGrassAo = 0.80;
-      else if (fmat[Math.min(FNY - 1, iy + 3) * FNX + ix] === 1) underGrassAo = 0.91;
-      // 桥洞底部悬崖阴面自然加深
-      const overhangAo = terrain.sampleSdf(wx, wy - 0.48) <= 0 ? 0.76 : 1.0;
-      blockTone = bandShade * underGrassAo * overhangAo * (0.94 + hashLattice(colIdx, rowIdx) * 0.13);
+      const colIdx = Math.floor((wx + halfW + (rowIdx & 1 ? 1.05 : 0)) / 2.1);
+      const bandShade = rowIdx % 3 === 0 ? 1.05 : rowIdx % 3 === 1 ? 0.94 : 0.84;
+      // 柔和连续的帽檐下 AO 阴影带（紧贴连续 capT 边缘而非阶梯格点！）
+      const dRim = terrain.sampleSdf(wx, wy + 0.96);
+      const underCapAo = capT < 0.5 && dRim < 0.45 ? 0.72 + 0.28 * Math.max(0, Math.min(1, dRim / 0.45)) : 1.0;
+      const overhangAo = terrain.sampleSdf(wx, wy - 0.50) <= 0 ? 0.74 : 1.0;
+      blockTone = bandShade * underCapAo * overhangAo * (0.94 + hashLattice(colIdx, rowIdx) * 0.12);
     }
 
-    cTmp.setHex(hex);
+    cTmp.setHex(subHex);
     cTmp.multiplyScalar(blockTone);
+
+    if (capT > 0.01) {
+      const capHex = isTopRibbon || terrain.sampleSdf(wx, wy + 0.26) <= 0 ? look.capTop : look.capRim;
+      cCapTmp.setHex(capHex);
+      cTmp.lerp(cCapTmp, capT);
+    }
+
     if (sc > 0.02) {
       if (sc < 0.55) {
         cTmp.lerp(cScorchMid, (sc / 0.55) * 0.78);
@@ -1801,7 +2031,9 @@ function buildExtrudedSdfTerrainMesh(
       }
     }
     cTmp.multiplyScalar(shade);
-    return [cTmp.r, cTmp.g, cTmp.b];
+    _cR = cTmp.r;
+    _cG = cTmp.g;
+    _cB = cTmp.b;
   };
 
   const pushVert = (
@@ -1811,106 +2043,133 @@ function buildExtrudedSdfTerrainMesh(
     nx: number,
     ny: number,
     nz: number,
-    rgb: [number, number, number]
+    r: number,
+    g: number,
+    b: number
   ) => {
-    pos.push(x, y, z);
-    nrm.push(nx, ny, nz);
-    col.push(rgb[0], rgb[1], rgb[2]);
-    const rm = evalPbr(x, y);
-    pbr.push(rm[0], rm[1]);
+    ensureTerrainBufCap(vCount + 1);
+    const i3 = vCount * 3;
+    const i2 = vCount * 2;
+    _tPos[i3] = x;
+    _tPos[i3 + 1] = y;
+    _tPos[i3 + 2] = z;
+    _tNrm[i3] = nx;
+    _tNrm[i3 + 1] = ny;
+    _tNrm[i3 + 2] = nz;
+    _tCol[i3] = r;
+    _tCol[i3 + 1] = g;
+    _tCol[i3 + 2] = b;
+    evalPbr(x, y);
+    _tPbr[i2] = _pR;
+    _tPbr[i2 + 1] = _pM;
+    vCount++;
   };
 
   const emitTriFrontBack = (
-    p0: [number, number],
-    p1: [number, number],
-    p2: [number, number],
-    c0: [number, number, number],
-    c1: [number, number, number],
-    c2: [number, number, number]
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    r0: number,
+    g0: number,
+    b0: number,
+    r1: number,
+    g1: number,
+    b1: number,
+    r2: number,
+    g2: number,
+    b2: number
   ) => {
-    const z0 = zHalfAt(p0[0], p0[1]);
-    const z1 = zHalfAt(p1[0], p1[1]);
-    const z2 = zHalfAt(p2[0], p2[1]);
+    const z0 = zHalfAt(x0, y0);
+    const z1 = zHalfAt(x1, y1);
+    const z2 = zHalfAt(x2, y2);
 
-    // 计算真实三维折面法线，使岩石切面棱角在太阳斜光下呈现立体明暗
-    const ux = p1[0] - p0[0],
-      uy = p1[1] - p0[1],
-      uz = z1 - z0;
-    const vx = p2[0] - p0[0],
-      vy = p2[1] - p0[1],
-      vz = z2 - z0;
+    const ux = x1 - x0, uy = y1 - y0, uz = z1 - z0;
+    const vx = x2 - x0, vy = y2 - y0, vz = z2 - z0;
     let nx = uy * vz - uz * vy;
     let ny = uz * vx - ux * vz;
     let nz = ux * vy - uy * vx;
     const nl = Math.hypot(nx, ny, nz) || 1;
-    nx /= nl;
-    ny /= nl;
-    nz /= nl;
+    nx /= nl; ny /= nl; nz /= nl;
 
-    pushVert(p0[0], p0[1], z0, nx, ny, nz, c0);
-    pushVert(p1[0], p1[1], z1, nx, ny, nz, c1);
-    pushVert(p2[0], p2[1], z2, nx, ny, nz, c2);
+    pushVert(x0, y0, z0, nx, ny, nz, r0, g0, b0);
+    pushVert(x1, y1, z1, nx, ny, nz, r1, g1, b1);
+    pushVert(x2, y2, z2, nx, ny, nz, r2, g2, b2);
 
-    const b0: [number, number, number] = [c0[0] * 0.56, c0[1] * 0.56, c0[2] * 0.62];
-    const b1: [number, number, number] = [c1[0] * 0.56, c1[1] * 0.56, c1[2] * 0.62];
-    const b2: [number, number, number] = [c2[0] * 0.56, c2[1] * 0.56, c2[2] * 0.62];
-    pushVert(p0[0], p0[1], -z0, nx, ny, -nz, b0);
-    pushVert(p2[0], p2[1], -z2, nx, ny, -nz, b2);
-    pushVert(p1[0], p1[1], -z1, nx, ny, -nz, b1);
+    pushVert(x0, y0, -z0, nx, ny, -nz, r0 * 0.56, g0 * 0.56, b0 * 0.62);
+    pushVert(x2, y2, -z2, nx, ny, -nz, r2 * 0.56, g2 * 0.56, b2 * 0.62);
+    pushVert(x1, y1, -z1, nx, ny, -nz, r1 * 0.56, g1 * 0.56, b1 * 0.62);
   };
 
-  const emitPolyFB = (pts: Array<[number, number]>) => {
-    const n = pts.length;
+  let _polyN = 0;
+  const resetPoly = () => { _polyN = 0; };
+  const addPolyPt = (px: number, py: number) => {
+    _polyX[_polyN] = px;
+    _polyY[_polyN] = py;
+    _polyN++;
+  };
+  const flushPolyFB = () => {
+    const n = _polyN;
     if (n < 3) return;
-    const fCols = pts.map(([px, py]) => evalColor(px, py, 0.98, false));
+    for (let i = 0; i < n; i++) {
+      evalColor(_polyX[i], _polyY[i], 0.98, false);
+      _polyR[i] = _cR;
+      _polyG[i] = _cG;
+      _polyB[i] = _cB;
+    }
+    const x0 = _polyX[0], y0 = _polyY[0], r0 = _polyR[0], g0 = _polyG[0], b0 = _polyB[0];
     for (let k = 1; k < n - 1; k++) {
-      emitTriFrontBack(pts[0], pts[k], pts[k + 1], fCols[0], fCols[k], fCols[k + 1]);
+      emitTriFrontBack(
+        x0, y0, _polyX[k], _polyY[k], _polyX[k + 1], _polyY[k + 1],
+        r0, g0, b0, _polyR[k], _polyG[k], _polyB[k], _polyR[k + 1], _polyG[k + 1], _polyB[k + 1],
+      );
     }
   };
 
-  const emitSideQuad = (a: [number, number], b: [number, number]) => {
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
+  const emitSideQuad = (ax: number, ay: number, bx: number, by: number) => {
+    const dx = bx - ax;
+    const dy = by - ay;
     const len = Math.hypot(dx, dy);
     if (len < 1e-6) return;
-    const fnx = dy / len;
-    const fny = -dx / len;
+    const fnxN = dy / len;
+    const fnyN = -dx / len;
 
-    const scA = sampleScorch(a[0], a[1]);
-    const scB = sampleScorch(b[0], b[1]);
-    let nxA = fnx,
-      nyA = fny,
-      nxB = fnx,
-      nyB = fny;
-    if (scA > 0.12) {
-      const gn = terrain.normalWorld(a[0], a[1]);
-      nxA = gn.nx;
-      nyA = gn.ny;
-    }
-    if (scB > 0.12) {
-      const gn = terrain.normalWorld(b[0], b[1]);
-      nxB = gn.nx;
-      nyB = gn.ny;
-    }
+    // 所有有机曲面边缘均使用平滑 SDF 梯度法线，使圆拱、丘陵、浮岛与圆坑丝滑如软陶微缩模型！
+    const gnA = terrain.normalWorld(ax, ay);
+    const gnB = terrain.normalWorld(bx, by);
+    const nxA = gnA.nx * 0.85 + fnxN * 0.15;
+    const nyA = gnA.ny * 0.85 + fnyN * 0.15;
+    const nxB = gnB.nx * 0.85 + fnxN * 0.15;
+    const nyB = gnB.ny * 0.85 + fnyN * 0.15;
 
-    const zA = zHalfAt(a[0], a[1]);
-    const zB = zHalfAt(b[0], b[1]);
+    const zA = zHalfAt(ax, ay);
+    const zB = zHalfAt(bx, by);
 
-    const isTop = fny > 0.65;
+    const isTop = fnyN > 0.55;
     const shA = nyA < -0.2 ? 0.62 : 0.92 + 0.18 * nyA;
     const shB = nyB < -0.2 ? 0.62 : 0.92 + 0.18 * nyB;
-    const cAF = evalColor(a[0], a[1], shA, isTop);
-    const cBF = evalColor(b[0], b[1], shB, isTop);
-    const cAB: [number, number, number] = [cAF[0] * 0.68, cAF[1] * 0.68, cAF[2] * 0.72];
-    const cBB: [number, number, number] = [cBF[0] * 0.68, cBF[1] * 0.68, cBF[2] * 0.72];
+    evalColor(ax, ay, shA, isTop);
+    const aFR = _cR, aFG = _cG, aFB = _cB;
+    evalColor(bx, by, shB, isTop);
+    const bFR = _cR, bFG = _cG, bFB = _cB;
+    const aBR = aFR * 0.68, aBG = aFG * 0.68, aBB = aFB * 0.72;
+    const bBR = bFR * 0.68, bBG = bFG * 0.68, bBB = bFB * 0.72;
 
-    pushVert(a[0], a[1], zA, nxA, nyA, 0, cAF);
-    pushVert(a[0], a[1], -zA, nxA, nyA, 0, cAB);
-    pushVert(b[0], b[1], -zB, nxB, nyB, 0, cBB);
+    // 前缘轻微斜向法线收边（+0.24 nz 柔化 90° 硬角，让草檐和悬崖顶缘反射出电影高光带！）
+    const nlA = Math.hypot(nxA, nyA, 0.24) || 1;
+    const nlB = Math.hypot(nxB, nyB, 0.24) || 1;
+    const fnxA = nxA / nlA, fnyA = nyA / nlA, fnzA = 0.24 / nlA;
+    const fnxB = nxB / nlB, fnyB = nyB / nlB, fnzB = 0.24 / nlB;
 
-    pushVert(a[0], a[1], zA, nxA, nyA, 0, cAF);
-    pushVert(b[0], b[1], -zB, nxB, nyB, 0, cBB);
-    pushVert(b[0], b[1], zB, nxB, nyB, 0, cBF);
+    pushVert(ax, ay, zA, fnxA, fnyA, fnzA, aFR, aFG, aFB);
+    pushVert(ax, ay, -zA, nxA, nyA, -0.18, aBR, aBG, aBB);
+    pushVert(bx, by, -zB, nxB, nyB, -0.18, bBR, bBG, bBB);
+
+    pushVert(ax, ay, zA, fnxA, fnyA, fnzA, aFR, aFG, aFB);
+    pushVert(bx, by, -zB, nxB, nyB, -0.18, bBR, bBG, bBB);
+    pushVert(bx, by, zB, fnxB, fnyB, fnzB, bFR, bFG, bFB);
   };
 
   const interp = (va: number, vb: number): number => {
@@ -1920,57 +2179,53 @@ function buildExtrudedSdfTerrainMesh(
     return t < 0.005 ? 0.005 : t > 0.995 ? 0.995 : t;
   };
 
-  // 在同一 0.84m (6格) Low-Poly 折面晶格内部做水平贪心合并，既保留立体折面棱角又大幅减少面数
   const mergeKey = (ix: number, iy: number): number => {
-    const r0 = iy * FNX + ix;
-    const r1 = r0 + FNX;
-    if (
-      scorch[r0] > 0.01 ||
-      scorch[r0 + 1] > 0.01 ||
-      scorch[r1] > 0.01 ||
-      scorch[r1 + 1] > 0.01
-    ) {
+    const r0 = iy * fnx + ix;
+    const r1 = r0 + fnx;
+    if (scorch[r0] > 0.01 || scorch[r0 + 1] > 0.01 || scorch[r1] > 0.01 || scorch[r1 + 1] > 0.01) {
       return -1;
     }
     const m = fmat[r0] || 2;
-    if (m !== (fmat[r0 + 1] || 2) || m !== (fmat[r1] || 2) || m !== (fmat[r1 + 1] || 2)) {
+    if (m === 1 || m === 4 || m !== (fmat[r0 + 1] || 2) || m !== (fmat[r1] || 2) || m !== (fmat[r1 + 1] || 2)) {
       return -1;
     }
-    const wx0 = -HALF_W + ix * FSTEP;
-    const wx1 = -HALF_W + (ix + 1) * FSTEP;
-    const wy = (iy + 0.5) * FSTEP;
+    const r2 = Math.min(fny - 1, iy + 2) * fnx + ix;
+    if (fmat[r2] === 1 || fmat[r2 + 1] === 1) {
+      return -1;
+    }
+    const wx0 = -halfW + ix * fstep;
+    const wx1 = -halfW + (ix + 1) * fstep;
+    const wy = (iy + 0.5) * fstep;
     const rowIdx = Math.floor(wy / 1.05);
     const shift = rowIdx & 1 ? 1.05 : 0;
-    const col0 = Math.floor((wx0 + HALF_W + shift) / 2.1);
-    const col1 = Math.floor((wx1 + HALF_W + shift) / 2.1);
-    if (col0 !== col1) {
-      return -1;
-    }
+    const col0 = Math.floor((wx0 + halfW + shift) / 2.1);
+    const col1 = Math.floor((wx1 + halfW + shift) / 2.1);
+    if (col0 !== col1) return -1;
     const facetBucket = col0 * 1000;
     if (m === 1) {
       const topLip = terrain.sampleSdf(wx0, wy + 0.24) <= 0 ? 1 : 0;
       return 900000 + topLip;
     }
     if (m === 2 && look.pillarAccent) {
-      const p0 = ((wx0 + HALF_W) % 8.4) < 1.4 ? 1 : 0;
-      const p1 = ((wx1 + HALF_W) % 8.4) < 1.4 ? 1 : 0;
+      const p0 = ((wx0 + halfW) % 8.4) < 1.4 ? 1 : 0;
+      const p1 = ((wx1 + halfW) % 8.4) < 1.4 ? 1 : 0;
       if (p0 !== p1) return -1;
       return facetBucket + 20 + p0;
     }
-    if (m === 3 && look.magmaVein && wy >= 2.1 && wy <= 2.9) {
+    if (m === 3 && look.magmaVein && wy >= 2.1 && wy <= 2.95) {
       return -1;
     }
     return facetBucket + m * 100;
   };
 
   for (let iy = 0; iy < CH; iy++) {
-    const y0 = iy * FSTEP;
-    const y1 = (iy + 1) * FSTEP;
+    const y0 = iy * fstep;
+    const y1 = (iy + 1) * fstep;
     let ix = 0;
 
     while (ix < CW) {
-      const r0 = iy * FNX + ix;
-      const r1 = r0 + FNX;
+      const r0 = iy * fnx + ix;
+      const r1 = r0 + fnx;
       const v0 = sdf[r0];
       const v1 = sdf[r0 + 1];
       const v2 = sdf[r1 + 1];
@@ -1992,8 +2247,8 @@ function buildExtrudedSdfTerrainMesh(
         if (mk >= 0) {
           let end = ix;
           while (end + 1 < CW) {
-            const nr0 = iy * FNX + (end + 1);
-            const nr1 = nr0 + FNX;
+            const nr0 = iy * fnx + (end + 1);
+            const nr1 = nr0 + fnx;
             if (
               sdf[nr0] > 0 &&
               sdf[nr0 + 1] > 0 &&
@@ -2006,118 +2261,80 @@ function buildExtrudedSdfTerrainMesh(
               break;
             }
           }
-          const rx0 = -HALF_W + ix * FSTEP;
-          const rx1 = -HALF_W + (end + 1) * FSTEP;
+          const rx0 = -halfW + ix * fstep;
+          const rx1 = -halfW + (end + 1) * fstep;
           const midX = (rx0 + rx1) * 0.5;
           const midY = (y0 + y1) * 0.5;
-          const fc = evalColor(midX, midY, 0.98, false);
-          emitTriFrontBack([rx0, y0], [rx1, y0], [rx1, y1], fc, fc, fc);
-          emitTriFrontBack([rx0, y0], [rx1, y1], [rx0, y1], fc, fc, fc);
+          evalColor(midX, midY, 0.98, false);
+          const fr = _cR, fg = _cG, fb = _cB;
+          emitTriFrontBack(rx0, y0, rx1, y0, rx1, y1, fr, fg, fb, fr, fg, fb, fr, fg, fb);
+          emitTriFrontBack(rx0, y0, rx1, y1, rx0, y1, fr, fg, fb, fr, fg, fb, fr, fg, fb);
           ix = end + 1;
           continue;
         }
 
-        const x0 = -HALF_W + ix * FSTEP;
-        const x1 = -HALF_W + (ix + 1) * FSTEP;
-        emitPolyFB([
-          [x0, y0],
-          [x1, y0],
-          [x1, y1],
-          [x0, y1],
-        ]);
+        const x0 = -halfW + ix * fstep;
+        const x1 = -halfW + (ix + 1) * fstep;
+        resetPoly();
+        addPolyPt(x0, y0); addPolyPt(x1, y0); addPolyPt(x1, y1); addPolyPt(x0, y1);
+        flushPolyFB();
         ix++;
         continue;
       }
 
-      const x0 = -HALF_W + ix * FSTEP;
-      const x1 = -HALF_W + (ix + 1) * FSTEP;
-      const c0: [number, number] = [x0, y0];
-      const c1: [number, number] = [x1, y0];
-      const c2: [number, number] = [x1, y1];
-      const c3: [number, number] = [x0, y1];
+      const x0 = -halfW + ix * fstep;
+      const x1 = -halfW + (ix + 1) * fstep;
+      const e0x = x0 + fstep * interp(v0, v1);
+      const e1y = y0 + fstep * interp(v1, v2);
+      const e2x = x0 + fstep * interp(v3, v2);
+      const e3y = y0 + fstep * interp(v0, v3);
 
-      const e0: [number, number] = [x0 + FSTEP * interp(v0, v1), y0];
-      const e1: [number, number] = [x1, y0 + FSTEP * interp(v1, v2)];
-      const e2: [number, number] = [x0 + FSTEP * interp(v3, v2), y1];
-      const e3: [number, number] = [x0, y0 + FSTEP * interp(v0, v3)];
-
+      resetPoly();
       switch (mask) {
-        case 1:
-          emitPolyFB([c0, e0, e3]);
-          emitSideQuad(e0, e3);
-          break;
-        case 2:
-          emitPolyFB([c1, e1, e0]);
-          emitSideQuad(e1, e0);
-          break;
-        case 3:
-          emitPolyFB([c0, c1, e1, e3]);
-          emitSideQuad(e1, e3);
-          break;
-        case 4:
-          emitPolyFB([c2, e2, e1]);
-          emitSideQuad(e2, e1);
-          break;
+        case 1: addPolyPt(x0, y0); addPolyPt(e0x, y0); addPolyPt(x0, e3y); flushPolyFB(); emitSideQuad(e0x, y0, x0, e3y); break;
+        case 2: addPolyPt(x1, y0); addPolyPt(x1, e1y); addPolyPt(e0x, y0); flushPolyFB(); emitSideQuad(x1, e1y, e0x, y0); break;
+        case 3: addPolyPt(x0, y0); addPolyPt(x1, y0); addPolyPt(x1, e1y); addPolyPt(x0, e3y); flushPolyFB(); emitSideQuad(x1, e1y, x0, e3y); break;
+        case 4: addPolyPt(x1, y1); addPolyPt(e2x, y1); addPolyPt(x1, e1y); flushPolyFB(); emitSideQuad(e2x, y1, x1, e1y); break;
         case 5: {
           const vc = 0.25 * (v0 + v1 + v2 + v3);
           if (vc > 0) {
-            emitPolyFB([c0, e0, e1, c2, e2, e3]);
-            emitSideQuad(e0, e1);
-            emitSideQuad(e2, e3);
+            addPolyPt(x0, y0); addPolyPt(e0x, y0); addPolyPt(x1, e1y); addPolyPt(x1, y1); addPolyPt(e2x, y1); addPolyPt(x0, e3y);
+            flushPolyFB();
+            emitSideQuad(e0x, y0, x1, e1y);
+            emitSideQuad(e2x, y1, x0, e3y);
           } else {
-            emitPolyFB([c0, e0, e3]);
-            emitSideQuad(e0, e3);
-            emitPolyFB([c2, e2, e1]);
-            emitSideQuad(e2, e1);
+            addPolyPt(x0, y0); addPolyPt(e0x, y0); addPolyPt(x0, e3y); flushPolyFB();
+            emitSideQuad(e0x, y0, x0, e3y);
+            resetPoly();
+            addPolyPt(x1, y1); addPolyPt(e2x, y1); addPolyPt(x1, e1y); flushPolyFB();
+            emitSideQuad(e2x, y1, x1, e1y);
           }
           break;
         }
-        case 6:
-          emitPolyFB([c1, c2, e2, e0]);
-          emitSideQuad(e2, e0);
-          break;
-        case 7:
-          emitPolyFB([c0, c1, c2, e2, e3]);
-          emitSideQuad(e2, e3);
-          break;
-        case 8:
-          emitPolyFB([c3, e3, e2]);
-          emitSideQuad(e3, e2);
-          break;
-        case 9:
-          emitPolyFB([c0, e0, e2, c3]);
-          emitSideQuad(e0, e2);
-          break;
+        case 6: addPolyPt(x1, y0); addPolyPt(x1, y1); addPolyPt(e2x, y1); addPolyPt(e0x, y0); flushPolyFB(); emitSideQuad(e2x, y1, e0x, y0); break;
+        case 7: addPolyPt(x0, y0); addPolyPt(x1, y0); addPolyPt(x1, y1); addPolyPt(e2x, y1); addPolyPt(x0, e3y); flushPolyFB(); emitSideQuad(e2x, y1, x0, e3y); break;
+        case 8: addPolyPt(x0, y1); addPolyPt(x0, e3y); addPolyPt(e2x, y1); flushPolyFB(); emitSideQuad(x0, e3y, e2x, y1); break;
+        case 9: addPolyPt(x0, y0); addPolyPt(e0x, y0); addPolyPt(e2x, y1); addPolyPt(x0, y1); flushPolyFB(); emitSideQuad(e0x, y0, e2x, y1); break;
         case 10: {
           const vc = 0.25 * (v0 + v1 + v2 + v3);
           if (vc > 0) {
-            emitPolyFB([c1, e1, e2, c3, e3, e0]);
-            emitSideQuad(e1, e2);
-            emitSideQuad(e3, e0);
+            addPolyPt(x1, y0); addPolyPt(x1, e1y); addPolyPt(e2x, y1); addPolyPt(x0, y1); addPolyPt(x0, e3y); addPolyPt(e0x, y0);
+            flushPolyFB();
+            emitSideQuad(x1, e1y, e2x, y1);
+            emitSideQuad(x0, e3y, e0x, y0);
           } else {
-            emitPolyFB([c1, e1, e0]);
-            emitSideQuad(e1, e0);
-            emitPolyFB([c3, e3, e2]);
-            emitSideQuad(e3, e2);
+            addPolyPt(x1, y0); addPolyPt(x1, e1y); addPolyPt(e0x, y0); flushPolyFB();
+            emitSideQuad(x1, e1y, e0x, y0);
+            resetPoly();
+            addPolyPt(x0, y1); addPolyPt(x0, e3y); addPolyPt(e2x, y1); flushPolyFB();
+            emitSideQuad(x0, e3y, e2x, y1);
           }
           break;
         }
-        case 11:
-          emitPolyFB([c0, c1, e1, e2, c3]);
-          emitSideQuad(e1, e2);
-          break;
-        case 12:
-          emitPolyFB([e3, e1, c2, c3]);
-          emitSideQuad(e3, e1);
-          break;
-        case 13:
-          emitPolyFB([c0, e0, e1, c2, c3]);
-          emitSideQuad(e0, e1);
-          break;
-        case 14:
-          emitPolyFB([e0, c1, c2, c3, e3]);
-          emitSideQuad(e3, e0);
-          break;
+        case 11: addPolyPt(x0, y0); addPolyPt(x1, y0); addPolyPt(x1, e1y); addPolyPt(e2x, y1); addPolyPt(x0, y1); flushPolyFB(); emitSideQuad(x1, e1y, e2x, y1); break;
+        case 12: addPolyPt(x0, e3y); addPolyPt(x1, e1y); addPolyPt(x1, y1); addPolyPt(x0, y1); flushPolyFB(); emitSideQuad(x0, e3y, x1, e1y); break;
+        case 13: addPolyPt(x0, y0); addPolyPt(e0x, y0); addPolyPt(x1, e1y); addPolyPt(x1, y1); addPolyPt(x0, y1); flushPolyFB(); emitSideQuad(e0x, y0, x1, e1y); break;
+        case 14: addPolyPt(e0x, y0); addPolyPt(x1, y0); addPolyPt(x1, y1); addPolyPt(x0, y1); addPolyPt(x0, e3y); flushPolyFB(); emitSideQuad(x0, e3y, e0x, y0); break;
       }
 
       ix++;
@@ -2125,10 +2342,10 @@ function buildExtrudedSdfTerrainMesh(
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.setAttribute('aPbr', new THREE.Float32BufferAttribute(pbr, 2));
+  geo.setAttribute('position', new THREE.BufferAttribute(_tPos.slice(0, vCount * 3), 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(_tNrm.slice(0, vCount * 3), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(_tCol.slice(0, vCount * 3), 3));
+  geo.setAttribute('aPbr', new THREE.BufferAttribute(_tPbr.slice(0, vCount * 2), 2));
   geo.computeBoundingSphere();
 
   const mesh = new THREE.Mesh(geo, mat);
@@ -2138,30 +2355,34 @@ function buildExtrudedSdfTerrainMesh(
   return mesh;
 }
 
-// ================================================================ 5. Low-Poly 折面波浪高光海洋材质
+// ================================================================ 5. 三态电影级液面着色器（清透碧海 / 翻涌玄武岩熔岩海 / 极地碎冰海）
 
-function createLowPolyOceanMesh(look: BiomeLook, waterY: number): {
+function createOceanMesh(look: BiomeLook, waterY: number): {
   mesh: THREE.Mesh;
   uniforms: {
     uTime: { value: number };
+    uLiquidMode: { value: number };
     uShallow: { value: THREE.Color };
     uDeep: { value: THREE.Color };
     uSpec: { value: THREE.Color };
     uSkyHorizon: { value: THREE.Color };
     uFogCol: { value: THREE.Color };
     uFogDen: { value: number };
+    tNoise: { value: THREE.Texture };
   };
 } {
-  const geo = new THREE.PlaneGeometry(280, 120, 96, 40);
+  const geo = new THREE.PlaneGeometry(360, 140, PERF.spec.oceanSegX, PERF.spec.oceanSegY);
   geo.rotateX(-Math.PI / 2);
   const uniforms = {
     uTime: { value: 0 },
+    uLiquidMode: { value: look.liquidMode },
     uShallow: { value: new THREE.Color(look.waterShallow) },
     uDeep: { value: new THREE.Color(look.waterDeep) },
     uSpec: { value: new THREE.Color(look.waterSpec) },
     uSkyHorizon: { value: new THREE.Color(look.skyHorizon) },
     uFogCol: { value: new THREE.Color(look.fog) },
     uFogDen: { value: look.fogDensity },
+    tNoise: { value: getSharedMicroNoiseTex() },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -2169,13 +2390,15 @@ function createLowPolyOceanMesh(look: BiomeLook, waterY: number): {
     depthWrite: false,
     vertexShader: `
       uniform float uTime;
+      uniform float uLiquidMode;
       varying vec3 vWPos;
       varying float vWave;
       void main() {
         vec3 p = position;
-        float w1 = sin(p.x * 0.34 + uTime * 1.6 + p.z * 0.18) * 0.13;
-        float w2 = cos(p.x * 0.19 - uTime * 1.15 + p.z * 0.40) * 0.10;
-        float w3 = sin((p.x + p.z) * 0.58 + uTime * 2.2) * 0.045;
+        float speed = uLiquidMode > 0.5 && uLiquidMode < 1.5 ? 0.55 : 1.0;
+        float w1 = sin(p.x * 0.34 + uTime * 1.5 * speed + p.z * 0.18) * 0.12;
+        float w2 = cos(p.x * 0.19 - uTime * 1.1 * speed + p.z * 0.40) * 0.09;
+        float w3 = sin((p.x + p.z) * 0.58 + uTime * 2.1 * speed) * 0.04;
         float mask = smoothstep(0.4, 4.5, abs(p.z));
         p.y += (w1 + w2 + w3) * (0.25 + 0.75 * mask);
         vWave = w1 + w2;
@@ -2187,48 +2410,81 @@ function createLowPolyOceanMesh(look: BiomeLook, waterY: number): {
     fragmentShader: `
       precision highp float;
       uniform float uTime;
+      uniform float uLiquidMode;
       uniform vec3 uShallow, uDeep, uSpec, uSkyHorizon, uFogCol;
       uniform float uFogDen;
+      uniform sampler2D tNoise;
       varying vec3 vWPos;
       varying float vWave;
       void main() {
-        // 连续解析微波法线：呈现《逃离鸭科夫》般清透丝滑的次世代 PBR 水面反射与波光粼粼感
-        float nx1 = cos(vWPos.x * 0.42 + uTime * 1.7 + vWPos.z * 0.22) * 0.085;
-        float nx2 = sin(vWPos.x * 1.35 - uTime * 2.6 + vWPos.z * 0.95) * 0.038;
-        float nz1 = -sin(vWPos.z * 0.48 - uTime * 1.3 + vWPos.x * 0.21) * 0.085;
-        float nz2 = cos(vWPos.z * 1.55 + uTime * 2.9 - vWPos.x * 1.1) * 0.036;
-        vec3 n = normalize(vec3(-(nx1 + nx2), 1.0, -(nz1 + nz2)));
+        float distZ = clamp((-vWPos.z + 2.0) / 56.0, 0.0, 1.0);
+        vec3 col;
+        float alpha = 0.90;
 
-        float distZ = clamp((-vWPos.z + 2.0) / 52.0, 0.0, 1.0);
-        vec3 base = mix(uShallow, uDeep, smoothstep(0.0, 0.86, distZ));
+        if (uLiquidMode > 0.5 && uLiquidMode < 1.5) {
+          // 赤火熔渊专属：流动龟裂冷却玄武岩壳 + 炽金翻涌熔岩流脉（彻底告别单调纯平橙色！）
+          vec2 uv1 = vWPos.xz * 0.045 + vec2(uTime * 0.018, -uTime * 0.012);
+          vec2 uv2 = vWPos.xz * 0.085 + vec2(-uTime * 0.014, uTime * 0.020);
+          float n1 = texture2D(tNoise, uv1).r;
+          float n2 = texture2D(tNoise, uv2).g;
+          float crust = smoothstep(0.46, 0.68, n1 * 0.62 + n2 * 0.38);
+          float v0 = clamp(1.0 - abs((n1 * 0.55 + n2 * 0.45) * 2.0 - 1.0), 0.0, 1.0);
+          float v2 = v0 * v0;
+          float vein = v2 * v2;
+          float pulse = 0.86 + 0.14 * sin(uTime * 2.4 + vWPos.x * 0.4 + n1 * 6.0);
+          vec3 crustCol = mix(vec3(0.16, 0.05, 0.08), vec3(0.32, 0.09, 0.10), n2);
+          vec3 lavaCol = mix(vec3(0.88, 0.22, 0.05), vec3(1.18, 0.58, 0.14), vein) * pulse;
+          col = mix(lavaCol, crustCol, crust * (0.64 + 0.20 * distZ));
+          col += uSpec * (vein * vein) * 0.42 * (1.0 - distZ * 0.5);
+          alpha = 0.97;
+        } else {
+          // 清透碧海 / 绿洲泉 / 极地冰海
+          float nx1 = cos(vWPos.x * 0.42 + uTime * 1.65 + vWPos.z * 0.22) * 0.085;
+          float nx2 = sin(vWPos.x * 1.35 - uTime * 2.55 + vWPos.z * 0.95) * 0.038;
+          float nz1 = -sin(vWPos.z * 0.48 - uTime * 1.25 + vWPos.x * 0.21) * 0.085;
+          float nz2 = cos(vWPos.z * 1.55 + uTime * 2.85 - vWPos.x * 1.1) * 0.036;
+          vec3 n = normalize(vec3(-(nx1 + nx2), 1.0, -(nz1 + nz2)));
 
-        vec3 lightDir = normalize(vec3(-0.36, 0.78, 0.51));
-        vec3 viewDir = normalize(cameraPosition - vWPos);
-        float ndv = clamp(dot(n, viewDir), 0.0, 1.0);
-        // 菲涅尔天光反射（远海平滑映出暖亮天际线）
-        float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.2);
+          vec3 base = mix(uShallow, uDeep, smoothstep(0.0, 0.86, distZ));
 
-        vec3 halfV = normalize(lightDir + viewDir);
-        float ndh = clamp(dot(n, halfV), 0.0, 1.0);
-        float specTight = pow(ndh, 140.0) * 1.65;
-        float specBroad = pow(ndh, 22.0) * 0.28;
-        // 浪尖次表面透光翡翠感
-        float sss = clamp(vWave * 2.8 + 0.25, 0.0, 1.0) * (1.0 - distZ * 0.65) * 0.18;
+          // 极地冰海专属：海面缓慢飘浮的晶莹碎冰流光斑
+          if (uLiquidMode > 1.5) {
+            vec2 iUv = vWPos.xz * 0.055 + vec2(uTime * 0.008, 0.0);
+            float iceN = texture2D(tNoise, iUv).r * 0.65 + texture2D(tNoise, iUv * 2.1).g * 0.35;
+            float slush = smoothstep(0.66, 0.78, iceN) * (1.0 - distZ * 0.35);
+            base = mix(base, vec3(0.80, 0.95, 1.0), slush * 0.52);
+          }
 
-        vec3 col = mix(base + uShallow * sss, uSkyHorizon * 0.94, fresnel * 0.32);
-        col += uSpec * (specTight + specBroad);
+          vec3 lightDir = vec3(-0.360, 0.780, 0.511);
+          vec3 viewDir = normalize(cameraPosition - vWPos);
+          float ndv = clamp(dot(n, viewDir), 0.0, 1.0);
+          float f1 = 1.0 - ndv;
+          float f2 = f1 * f1;
+          float fresnel = 0.04 + 0.96 * (f2 * f2);
+
+          vec3 halfV = normalize(lightDir + viewDir);
+          float ndh = clamp(dot(n, halfV), 0.0, 1.0);
+          float h2 = ndh * ndh; float h4 = h2 * h2; float h8 = h4 * h4;
+          float h16 = h8 * h8; float h32 = h16 * h16; float h64 = h32 * h32;
+          float specTight = (h64 * h64) * 1.65;
+          float specBroad = (h16 * h4) * 0.28;
+          float sss = clamp(vWave * 2.8 + 0.25, 0.0, 1.0) * (1.0 - distZ * 0.65) * 0.18;
+
+          col = mix(base + uShallow * sss, uSkyHorizon * 0.94, fresnel * 0.34);
+          col += uSpec * (specTight + specBroad);
+        }
 
         float camDist = length(cameraPosition - vWPos);
         float fogF = 1.0 - exp(-uFogDen * uFogDen * camDist * camDist * 0.55);
         col = mix(col, uFogCol, clamp(fogF, 0.0, 0.85));
 
-        gl_FragColor = vec4(col, 0.9);
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   });
 
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(0, waterY, -24);
+  mesh.position.set(0, waterY, -28);
   mesh.renderOrder = 4;
   mesh.frustumCulled = false;
   return { mesh, uniforms };
@@ -2243,26 +2499,19 @@ export function buildArenaView(sim: Sim): ArenaView {
 
   const initLook = resolveBiomeLook(sim.terrain.biome);
 
-  // 1. 灯光组：《逃离鸭科夫》级高反差暖阳主投影光 + 克制天光漫射 + 微侧补光 + 立体逆光轮廓
+  // 1. 灯光组：4:1 侧顶雕刻暖阳投影 + 克制天光半球光 + 立体逆光勾边
   const hemi = new THREE.HemisphereLight(initLook.hemiSky, initLook.hemiGround, 0.68);
   root.add(hemi);
 
   const sun = new THREE.DirectionalLight(initLook.sunColor, initLook.sunIntensity * 1.12);
   sun.castShadow = true;
-  let isPhone = false;
-  try {
-    const n = globalThis.navigator as Navigator | undefined;
-    isPhone = !!n && (n.maxTouchPoints ?? 0) > 0 && !(globalThis.matchMedia?.('(any-pointer: fine)').matches ?? true);
-  } catch {
-    isPhone = false;
-  }
-  const mapSz = isPhone ? 1024 : 2048;
+  const mapSz = PERF.spec.shadowMapSize;
   sun.shadow.mapSize.set(mapSz, mapSz);
-  Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 18, bottom: -16, near: 1, far: 95 });
+  Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 18, bottom: -16, near: 1, far: 105 });
   sun.shadow.bias = -0.00035;
   sun.shadow.normalBias = 0.012;
-  sun.shadow.radius = 3.2;
-  sun.position.set(-18, 24, 14);
+  sun.shadow.radius = PERF.spec.shadowSoft ? 3.2 : 1.5;
+  sun.position.set(-18, 26, 14);
   root.add(sun);
   root.add(sun.target);
 
@@ -2274,11 +2523,11 @@ export function buildArenaView(sim: Sim): ArenaView {
   rimBack.position.set(12, 18, -18);
   root.add(rimBack);
 
-  // 2. 大气渐变天穹背景
+  // 2. 大气渐变 + 动态极光天穹背景
   const skyBg = buildSkyBackdrop(initLook);
   root.add(skyBg.mesh);
 
-  // 3. 地形切面与岛面可摧毁生态景物容器
+  // 3. 地形切面、凹陷洞窟背墙与岛面可摧毁软陶生态容器
   const terrainGroup = new THREE.Group();
   terrainGroup.name = 'terrain_slab';
   root.add(terrainGroup);
@@ -2287,24 +2536,24 @@ export function buildArenaView(sim: Sim): ArenaView {
   decorGroup.name = 'island_decor';
   root.add(decorGroup);
 
-  // 4. 多层动态远景容器
+  // 4. 多层动态软陶远景容器
   const vistaHolder = new THREE.Group();
   vistaHolder.name = 'vista';
   root.add(vistaHolder);
   let vistaRig: VistaRig | null = null;
   let decorSpots: DecorSpot[] = [];
 
-  // 5. Low-Poly 折面波浪大海 + 前断面透明水体立面 + 深海衬底 + 贴岸浪花
-  const ocean = createLowPolyOceanMesh(initLook, sim.waterY);
+  // 5. 三态电影级大海 / 熔岩海 / 冰海 + 前断面透明水幕 + 深海衬底 + 贴岸柔滑白浪花
+  const ocean = createOceanMesh(initLook, sim.waterY);
   const water = ocean.mesh;
   root.add(water);
 
-  const cutGeo = new THREE.PlaneGeometry(240, 24);
-  cutGeo.translate(0, -12, 0);
+  const cutGeo = new THREE.PlaneGeometry(340, 26);
+  cutGeo.translate(0, -13, 0);
   const cutMat = new THREE.MeshBasicMaterial({
     color: initLook.waterCut,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.26,
     depthWrite: false,
   });
   const waterCut = new THREE.Mesh(cutGeo, cutMat);
@@ -2312,42 +2561,74 @@ export function buildArenaView(sim: Sim): ArenaView {
   waterCut.renderOrder = 5;
   root.add(waterCut);
 
-  const deepGeo = new THREE.PlaneGeometry(280, 140);
+  const deepGeo = new THREE.PlaneGeometry(360, 150);
   deepGeo.rotateX(-Math.PI / 2);
   const deepMat = new THREE.MeshBasicMaterial({ color: initLook.waterDeep });
   const deepFloor = new THREE.Mesh(deepGeo, deepMat);
-  deepFloor.position.set(0, -5.5, -24);
+  deepFloor.position.set(0, -5.8, -28);
   root.add(deepFloor);
 
-  // 贴岸柔滑白浪花泡泡带（宽瓣重叠 + 无暗边，呈现丝滑拍岸浪沫！）
-  const MAX_FOAM = 640;
-  const foamUnitGeo = new THREE.CylinderGeometry(CELL * 0.76, CELL * 0.82, 0.045, 8);
-  const foamMat = new THREE.MeshBasicMaterial({
-    color: initLook.foam,
+  // 贴岸柔滑白浪花泡泡带（6 边平片 CircleGeometry + GPU 顶点脉动：比 8 边圆柱省 81% 面数 + 0 每帧 CPU 循环与 49KB 矩阵上传！）
+  const MAX_FOAM = 768;
+  const foamUnitGeo = new THREE.CircleGeometry(CELL * 0.80, 6);
+  foamUnitGeo.rotateX(-Math.PI / 2);
+  const foamPhases = new Float32Array(MAX_FOAM);
+  const foamPhaseAttr = new THREE.InstancedBufferAttribute(foamPhases, 1);
+  foamUnitGeo.setAttribute('aPhase', foamPhaseAttr);
+  const foamUniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new THREE.Color(initLook.foam) },
+  };
+  const foamMat = new THREE.ShaderMaterial({
+    uniforms: foamUniforms,
     transparent: true,
-    opacity: 0.74,
     depthWrite: false,
-    toneMapped: false,
+    vertexShader: `
+      attribute float aPhase;
+      uniform float uTime;
+      void main() {
+        float pulse = 0.86 + 0.18 * sin(uTime * 2.8 + aPhase);
+        vec3 p = vec3(position.x * pulse, position.y, position.z * pulse);
+        vec4 mv = vec4(p, 1.0);
+        #ifdef USE_INSTANCING
+          mv = instanceMatrix * mv;
+        #endif
+        gl_Position = projectionMatrix * modelViewMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      precision mediump float;
+      uniform vec3 uColor;
+      void main() {
+        gl_FragColor = vec4(uColor, 0.72);
+      }
+    `,
   });
   const foamMesh = new THREE.InstancedMesh(foamUnitGeo, foamMat, MAX_FOAM);
   foamMesh.count = 0;
+  foamMesh.position.y = sim.waterY + 0.03;
   foamMesh.renderOrder = 6;
   foamMesh.frustumCulled = false;
   root.add(foamMesh);
 
-  let foamCoords: Array<[number, number, number]> = [];
   let lastFoamWaterRow = -999;
 
-  // 6. 四大玩法实物道具容器
+  // 6. 四大玩法实物道具容器（优先使用 Blender 5.2 精雕软陶道具 + 48 射线 BVH AO！）
   const propsGroup = new THREE.Group();
   propsGroup.name = 'arena_props';
   root.add(propsGroup);
 
-  const barrelGeo = makeBarrelGeo();
-  const mineBaseGeo = makeMineBaseGeo();
-  const mineLampGeo = new THREE.SphereGeometry(0.062, 7, 5);
-  const healBoxGeo = makeCrateBoxGeo('heal');
-  const ammoBoxGeo = makeCrateBoxGeo('ammo');
+  const ownGeos: THREE.BufferGeometry[] = [];
+  const barrelPart = getDuckovModel('prop:arena_barrel')?.solid;
+  const minePart = getDuckovModel('prop:arena_mine')?.solid;
+  const healPart = getDuckovModel('prop:arena_crate_heal')?.solid;
+  const ammoPart = getDuckovModel('prop:arena_crate_ammo')?.solid;
+
+  const barrelGeo = barrelPart ? barrelPart.geo : (() => { const g = makeFallbackBarrelGeo(); ownGeos.push(g); return g; })();
+  const mineBaseGeo = minePart ? minePart.geo : (() => { const g = makeFallbackMineGeo(); ownGeos.push(g); return g; })();
+  const healBoxGeo = healPart ? healPart.geo : (() => { const g = makeFallbackCrateGeo('heal'); ownGeos.push(g); return g; })();
+  const ammoBoxGeo = ammoPart ? ammoPart.geo : (() => { const g = makeFallbackCrateGeo('ammo'); ownGeos.push(g); return g; })();
+  const mineLampGeo = new THREE.SphereGeometry(0.058, 8, 6);
   const healChuteGeo = makeChuteGeo('heal');
   const ammoChuteGeo = makeChuteGeo('ammo');
   const graveGeo0 = makeGraveGeo(0, 'classic');
@@ -2355,16 +2636,19 @@ export function buildArenaView(sim: Sim): ArenaView {
   const graveGeoFish = makeGraveGeo(0, 'salted_fish');
   const graveGeoToilet = makeGraveGeo(0, 'gold_toilet');
   const graveGeoCrown = makeGraveGeo(0, 'crown_duck');
+  ownGeos.push(mineLampGeo, healChuteGeo, ammoChuteGeo, graveGeo0, graveGeo1, graveGeoFish, graveGeoToilet, graveGeoCrown);
 
-  const MAX_PROPS = 16;
-  const barrelInst = new THREE.InstancedMesh(barrelGeo, getLowPolyMat(), MAX_PROPS);
+  const MAX_PROPS = 24;
+  const barrelMat = barrelPart ? getSoftPropMat() : getLowPolyMat();
+  const barrelInst = new THREE.InstancedMesh(barrelGeo, barrelMat, MAX_PROPS);
   barrelInst.count = 0;
   barrelInst.castShadow = true;
   barrelInst.receiveShadow = true;
   barrelInst.frustumCulled = false;
   propsGroup.add(barrelInst);
 
-  const mineBaseInst = new THREE.InstancedMesh(mineBaseGeo, getLowPolyMat(), MAX_PROPS);
+  const mineMat = minePart ? getSoftPropMat() : getLowPolyMat();
+  const mineBaseInst = new THREE.InstancedMesh(mineBaseGeo, mineMat, MAX_PROPS);
   mineBaseInst.count = 0;
   mineBaseInst.castShadow = false;
   mineBaseInst.receiveShadow = true;
@@ -2381,13 +2665,13 @@ export function buildArenaView(sim: Sim): ArenaView {
   const cratePool = new Map<number, { grp: THREE.Group; chute: THREE.Mesh; kind: 'heal' | 'ammo' }>();
   const graveList: Array<{ grp: THREE.Group; spawnT: number }> = [];
 
-  const MAX_SHADOWS = 28;
+  const MAX_SHADOWS = 32;
   const shadowGeo = new THREE.PlaneGeometry(1, 1);
   shadowGeo.rotateX(-Math.PI / 2);
   const shadowMat = new THREE.MeshBasicMaterial({
     map: getContactShadowTex(),
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.80,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -2399,29 +2683,32 @@ export function buildArenaView(sim: Sim): ArenaView {
   propsGroup.add(contactShadowInst);
 
   let curBiome: BiomeId | null = null;
+  let curMapId: string | null = null;
   let curSeed = -999999;
   let curLookId: RenderLookId | null = null;
   let lastTerrainRef: Terrain | null = null;
   let lastTerrainVersion = -1;
   let shownWaterY = sim.waterY;
 
-  // 升级微缩粘土/砂岩程序化地形 PBR 材质（世界空间岩层微肌理 + 水下动态焦散折射 + 浪花湿润光泽岸线 + 桥洞纵深压暗，0 额外 Draw Call！）
+  // 6 主题世界空间微材质地形着色器（复用 perf.ts 128×128 无缝预烘焙微肌理贴图，零额外 DC，ALU 降 80%！）
   const terrainUniforms = {
     uTime: { value: 0 },
     uWaterY: { value: sim.waterY },
-    uIsMagma: { value: sim.terrain.biome === 'magma' ? 1 : 0 },
+    uBiomeIdx: { value: initLook.biomeIndex },
+    tMicro: { value: getSharedMicroNoiseTex() },
   };
   const terrainSlabMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
     roughness: 0.78,
     metalness: 0.02,
-    envMapIntensity: 0.45,
+    envMapIntensity: 0.46,
   });
   terrainSlabMat.onBeforeCompile = sh => {
     sh.uniforms.uTime = terrainUniforms.uTime;
     sh.uniforms.uWaterY = terrainUniforms.uWaterY;
-    sh.uniforms.uIsMagma = terrainUniforms.uIsMagma;
+    sh.uniforms.uBiomeIdx = terrainUniforms.uBiomeIdx;
+    sh.uniforms.tMicro = terrainUniforms.tMicro;
     sh.vertexShader =
       'varying vec3 vTWPos;\nvarying vec3 vTWNrm;\n' +
       sh.vertexShader
@@ -2434,29 +2721,15 @@ export function buildArenaView(sim: Sim): ArenaView {
           '#include <begin_vertex>\n vTWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
         );
     sh.fragmentShader =
-      'varying vec3 vTWPos;\nvarying vec3 vTWNrm;\nuniform float uTime;\nuniform float uWaterY;\nuniform float uIsMagma;\n' +
+      'varying vec3 vTWPos;\nvarying vec3 vTWNrm;\nuniform float uTime;\nuniform float uWaterY;\nuniform float uBiomeIdx;\nuniform sampler2D tMicro;\n' +
       `
-float terrHash(vec3 p) {
-  p = fract(p * 0.3183099 + 0.1);
-  p *= 17.0;
-  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-float terrNoise(vec3 x) {
-  vec3 i = floor(x);
-  vec3 f = fract(x);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(mix(terrHash(i + vec3(0,0,0)), terrHash(i + vec3(1,0,0)), f.x),
-        mix(terrHash(i + vec3(0,1,0)), terrHash(i + vec3(1,1,0)), f.x), f.y),
-    mix(mix(terrHash(i + vec3(0,0,1)), terrHash(i + vec3(1,0,1)), f.x),
-        mix(terrHash(i + vec3(0,1,1)), terrHash(i + vec3(1,1,1)), f.x), f.y), f.z);
-}
-// 动态水下阳光焦散网纹（双层反相波形干涉，呈清透海底晃动亮丝！）
-float waterCaustic(vec2 p, float t) {
-  float a = sin(p.x * 2.1 + t * 1.45 + sin(p.y * 1.8 - t * 1.1)) * cos(p.y * 2.3 - t * 1.25 + cos(p.x * 1.6 + t * 0.9));
-  float b = sin(p.x * 3.4 - t * 1.85 + p.y * 2.2) * cos(p.y * 3.1 + t * 1.65 - p.x * 1.7);
-  float ridge = 1.0 - abs(a * 0.6 + b * 0.4);
-  return pow(clamp(ridge, 0.0, 1.0), 5.5);
+// 细腻纤细的水下双频阳光焦散网纹（快速连乘替代 pow()，告别粗糙斑马条！）
+float waterCausticFine(vec2 p, float t) {
+  float a = sin(p.x * 2.9 + t * 1.45 + sin(p.y * 2.5 - t * 1.15)) * cos(p.y * 3.1 - t * 1.25 + cos(p.x * 2.2 + t * 0.95));
+  float b = sin(p.x * 4.7 - t * 1.9 + p.y * 3.0) * cos(p.y * 4.3 + t * 1.65 - p.x * 2.4);
+  float ridge = clamp(1.0 - abs(a * 0.58 + b * 0.42), 0.0, 1.0);
+  float r2 = ridge * ridge;
+  return r2 * r2 * r2 * ridge;
 }
 ` +
       sh.fragmentShader
@@ -2464,79 +2737,122 @@ float waterCaustic(vec2 p, float t) {
           '#include <color_fragment>',
           `#include <color_fragment>
           vec3 wn = normalize(vTWNrm);
-          // 1) 世界空间两级砂岩/粘土颗粒与微层理纹理（告别平涂单色方块墙！）
-          float strata = sin(vTWPos.y * 5.2 + terrNoise(vTWPos * 0.85) * 2.2) * 0.5 + 0.5;
-          float fineGrain = terrNoise(vTWPos * 4.6) * 0.65 + terrNoise(vTWPos * 12.0) * 0.35;
+          vec4 micA = texture2D(tMicro, vTWPos.xy * 0.14);
+          vec4 micB = texture2D(tMicro, vTWPos.xy * 0.42 + vec2(vTWPos.z * 0.18, 0.0));
           float topMask = smoothstep(0.55, 0.85, wn.y);
           float sideMask = 1.0 - topMask;
-          float cliffVar = mix(0.89, 1.10, strata * 0.52 + fineGrain * 0.48);
-          float turfVar = mix(0.92, 1.12, terrNoise(vec3(vTWPos.x * 1.4, 0.0, vTWPos.z * 1.4)) * 0.6 + fineGrain * 0.4);
+          float isMagma = step(1.5, uBiomeIdx) * step(uBiomeIdx, 2.5);
+          float isRust = step(0.5, uBiomeIdx) * step(uBiomeIdx, 1.5);
+          float isGlacier = step(2.5, uBiomeIdx) * step(uBiomeIdx, 3.5);
+          float isDesert = step(3.5, uBiomeIdx) * step(uBiomeIdx, 4.5);
+          float isSakura = step(4.5, uBiomeIdx);
+
+          // 1) 6 主题专属世界空间岩层/砖砌/铆钉/冰层/风蚀纹
+          float strata = sin(vTWPos.y * (isDesert > 0.5 ? 6.8 : 4.8) + micA.r * (isDesert > 0.5 ? 3.2 : 2.1)) * 0.5 + 0.5;
+          float fineGrain = micA.g * 0.55 + micB.g * 0.45;
+          float cliffVar = mix(0.90, 1.10, strata * 0.48 + fineGrain * 0.52);
+          float turfVar = mix(0.93, 1.11, micA.r * 0.55 + micB.g * 0.45);
+
+          // 锈铁废坞：工业钢板接缝线
+          if (isRust > 0.5) {
+            float sx = smoothstep(0.94, 0.99, abs(fract(vTWPos.x * 0.36) * 2.0 - 1.0));
+            float sy = smoothstep(0.94, 0.99, abs(fract(vTWPos.y * 0.52) * 2.0 - 1.0));
+            cliffVar *= 1.0 - max(sx, sy) * 0.16;
+          }
+          // 樱谷浮岛 / 金沙遗迹：古石砌砖交错缝
+          if (isSakura > 0.5 || isDesert > 0.5) {
+            float rowB = floor(vTWPos.y * 0.92);
+            float bx = fract(vTWPos.x * 0.44 + mod(rowB, 2.0) * 0.5);
+            float by = fract(vTWPos.y * 0.92);
+            float mortar = max(smoothstep(0.92, 0.98, abs(bx * 2.0 - 1.0)), smoothstep(0.90, 0.98, abs(by * 2.0 - 1.0)));
+            cliffVar *= 1.0 - mortar * (isSakura > 0.5 ? 0.18 : 0.10);
+          }
+          // 极光冰峡：透亮蓝冰斜切折射纹理
+          if (isGlacier > 0.5) {
+            float iceBand = sin((vTWPos.x * 0.8 + vTWPos.y * 1.4) + micA.r * 2.4) * 0.5 + 0.5;
+            cliffVar = mix(0.92, 1.14, iceBand * 0.65 + fineGrain * 0.35);
+          }
+
           diffuseColor.rgb *= mix(cliffVar, turfVar, topMask);
 
-          // 2) 桥洞/断层后壁与底面自然景深暗角（拉出厚实的 2.5D 微缩沙盘切面立体感！）
-          float backShadow = smoothstep(0.65, -0.85, vTWPos.z);
-          float underFace = smoothstep(0.15, -0.75, wn.y);
-          float depthDark = clamp(backShadow * 0.24 * sideMask + underFace * 0.34, 0.0, 0.52);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.46, 0.54, 0.72), depthDark);
+          // 樱谷顶草散落柔和落樱点缀
+          if (isSakura > 0.5 && topMask > 0.45) {
+            float petal = smoothstep(0.76, 0.86, micB.r) * topMask;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.78, 0.88), petal * 0.46);
+          }
 
-          // 3) 湿润拍岸带压暗（水线以上 0.45m 真实浸湿岩石质感）+ 水下礁壁柔蓝吸收
+          // 2) 2.5D 厚度与悬崖底面柔和景深暗角
+          float backShadow = smoothstep(0.65, -0.88, vTWPos.z);
+          float underFace = smoothstep(0.15, -0.75, wn.y);
+          float depthDark = clamp(backShadow * 0.25 * sideMask + underFace * 0.32, 0.0, 0.52);
+          vec3 shCool = isMagma > 0.5 ? vec3(0.42, 0.24, 0.30) : vec3(0.46, 0.55, 0.74);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * shCool, depthDark);
+
+          // 3) 湿润拍岸带 + 水下清透色吸收
           float hAbove = vTWPos.y - uWaterY;
-          float wetBand = (1.0 - smoothstep(0.0, 0.48, hAbove)) * step(-0.25, hAbove);
-          diffuseColor.rgb *= mix(1.0, 0.74, wetBand * (1.0 - uIsMagma * 0.65));
+          float wetBand = (1.0 - smoothstep(0.0, 0.45, hAbove)) * step(-0.25, hAbove);
+          diffuseColor.rgb *= mix(1.0, 0.76, wetBand * (1.0 - isMagma * 0.65));
           if (hAbove < 0.0) {
-            float subDepth = clamp(-hAbove / 3.2, 0.0, 1.0);
-            vec3 subTint = uIsMagma > 0.5 ? vec3(0.95, 0.32, 0.10) : vec3(0.12, 0.56, 0.74);
-            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + subTint * 0.28, subDepth * 0.62);
+            float subDepth = clamp(-hAbove / 3.4, 0.0, 1.0);
+            vec3 subTint = isMagma > 0.5 ? vec3(0.95, 0.32, 0.10) : vec3(0.12, 0.58, 0.76);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.56 + subTint * 0.28, subDepth * 0.62);
           }
           `,
         )
         .replace(
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
-          float n0 = terrNoise(vTWPos * 3.4);
-          float nx = terrNoise(vTWPos * 3.4 + vec3(0.08, 0.0, 0.0)) - n0;
-          float ny = terrNoise(vTWPos * 3.4 + vec3(0.0, 0.08, 0.0)) - n0;
-          float reliefAmt = (1.0 - smoothstep(0.55, 0.85, normalize(vTWNrm).y)) * 0.52 + 0.14;
-          normal = normalize(normal + vec3(nx, ny, 0.0) * reliefAmt);`,
+          vec2 gradN = (micB.ba - 0.5) * 2.0;
+          float reliefAmt = (1.0 - smoothstep(0.55, 0.85, normalize(vTWNrm).y)) * 0.34 + 0.10;
+          normal = normalize(normal + vec3(gradN.x, gradN.y, 0.0) * reliefAmt);`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-          float rNoise = (terrNoise(vTWPos * 6.5) - 0.5) * 0.16;
-          float rWet = 1.0 - smoothstep(-0.1, 0.46, vTWPos.y - uWaterY);
-          roughnessFactor = mix(clamp(roughnessFactor + rNoise, 0.55, 0.96), 0.18, rWet * (1.0 - uIsMagma * 0.7));`,
+          float rNoise = (micB.g - 0.5) * 0.14;
+          float rWet = 1.0 - smoothstep(-0.1, 0.44, vTWPos.y - uWaterY);
+          float isM = step(1.5, uBiomeIdx) * step(uBiomeIdx, 2.5);
+          float isG = step(2.5, uBiomeIdx) * step(uBiomeIdx, 3.5);
+          float baseR = clamp(roughnessFactor + rNoise, isG > 0.5 ? 0.22 : 0.48, 0.96);
+          roughnessFactor = mix(baseR, 0.18, rWet * (1.0 - isM * 0.7));`,
         )
         .replace(
           '#include <opaque_fragment>',
           `{
-            // 4) 动态水下阳光焦散网纹 + 海面向上折射水波反光（让沿岸湿岩壁与水下礁石波光粼粼！）
             float hAboveC = vTWPos.y - uWaterY;
-            if (uIsMagma < 0.5) {
-              if (hAboveC < 2.2) {
-                float caust = waterCaustic(vTWPos.xy + vec2(vTWPos.z * 0.7, 0.0), uTime);
-                // 水下直射焦散
-                float subMask = smoothstep(0.15, -0.18, hAboveC) * exp(max(hAboveC, -4.5) * 0.48);
-                // 水面上方 0..2.1m 沿岸波浪反射水光（真实阳光经海面折到礁壁上的摇曳青金光纹！）
-                float bounceMask = smoothstep(-0.05, 0.16, hAboveC) * exp(-max(0.0, hAboveC) * 1.15);
-                outgoingLight += vec3(0.36, 0.96, 1.0) * caust * (subMask * 0.92 + bounceMask * 0.34);
+            float isMC = step(1.5, uBiomeIdx) * step(uBiomeIdx, 2.5);
+            if (isMC < 0.5) {
+              if (hAboveC < 1.8) {
+                float caust = waterCausticFine(vTWPos.xy + vec2(vTWPos.z * 0.65, 0.0), uTime);
+                float subMask = smoothstep(0.10, -0.22, hAboveC) * exp(max(hAboveC, -4.0) * 0.52);
+                float bounceMask = smoothstep(-0.04, 0.16, hAboveC) * exp(-max(0.0, hAboveC) * 1.45);
+                outgoingLight += vec3(0.42, 0.95, 1.0) * caust * (subMask * 0.62 + bounceMask * 0.24);
               }
             } else {
-              // 火山熔岩海向沿岸低矮玄武岩墙投射温暖摇曳的岩浆底光！
-              float lavaGlow = exp(-max(0.0, hAboveC + 0.2) * 0.66) * (0.78 + 0.22 * sin(uTime * 3.1 + vTWPos.x * 1.4));
+              float lavaGlow = exp(-max(0.0, hAboveC + 0.2) * 0.64) * (0.78 + 0.22 * sin(uTime * 3.1 + vTWPos.x * 1.4));
               float downBoost = clamp(-normalize(vTWNrm).y * 0.5 + 0.65, 0.2, 1.0);
-              outgoingLight += vec3(1.22, 0.36, 0.08) * lavaGlow * downBoost * 0.42;
+              outgoingLight += vec3(1.25, 0.38, 0.08) * lavaGlow * downBoost * 0.46;
             }
           }
           #include <opaque_fragment>`,
         );
   };
-  terrainSlabMat.customProgramCacheKey = () => 'worm_diorama_terrain_v2';
+  terrainSlabMat.customProgramCacheKey = () => 'worm_diorama_terrain_v3';
 
   function applyBiomeTheme(terrain: Terrain, force = false) {
     applyBiomePbrEnv(scene, terrain.biome);
     const activeLookId = RENDER_LOOK.id;
-    if (!force && curBiome === terrain.biome && curSeed === terrain.seed && curLookId === activeLookId) return;
+    if (
+      !force &&
+      curBiome === terrain.biome &&
+      curMapId === terrain.mapId &&
+      curSeed === terrain.seed &&
+      curLookId === activeLookId
+    ) {
+      return;
+    }
     curBiome = terrain.biome;
+    curMapId = terrain.mapId;
     curSeed = terrain.seed;
     curLookId = activeLookId;
     const look = resolveBiomeLook(terrain.biome);
@@ -2556,6 +2872,7 @@ float waterCaustic(vec2 p, float t) {
     setRim(look.rimColor, 0.34);
 
     skyBg.setLook(look);
+    ocean.uniforms.uLiquidMode.value = look.liquidMode;
     ocean.uniforms.uShallow.value.setHex(look.waterShallow);
     ocean.uniforms.uDeep.value.setHex(look.waterDeep);
     ocean.uniforms.uSpec.value.setHex(look.waterSpec);
@@ -2563,17 +2880,24 @@ float waterCaustic(vec2 p, float t) {
     ocean.uniforms.uFogCol.value.setHex(look.fog);
     ocean.uniforms.uFogDen.value = look.fogDensity;
 
-    cutMat.color.setHex(look.waterCut);
-    deepMat.color.setHex(look.waterDeep);
-    foamMat.color.setHex(look.foam);
+    terrainUniforms.uBiomeIdx.value = look.biomeIndex;
+    if (look.tuftBot !== undefined && look.tuftTop !== undefined) {
+      GRASS_UNIFORMS.uBotCol.value.setHex(look.tuftBot);
+      GRASS_UNIFORMS.uTopCol.value.setHex(look.tuftTop);
+    }
 
-    // 重建多层动态远景
+    cutMat.color.setHex(look.waterCut);
+    cutMat.opacity = look.liquidMode === 1 ? 0.52 : 0.26;
+    deepMat.color.setHex(look.waterDeep);
+    foamUniforms.uColor.value.setHex(look.foam);
+
+    // 重建多层动态软陶远景
     if (vistaRig) {
       vistaHolder.remove(vistaRig.group);
       vistaRig.dispose();
       vistaRig = null;
     }
-    vistaRig = buildRichVista(terrain.seed, terrain.biome, sim.waterY);
+    vistaRig = buildRichVista(terrain, sim.waterY);
     vistaHolder.add(vistaRig.group);
 
     // 初始化当前岛礁的地表生态锚点
@@ -2585,35 +2909,80 @@ float waterCaustic(vec2 p, float t) {
     rebuildTerrain(curSim.terrain);
   }
 
-  function rebuildFoamBand(terrain: Terrain, waterY: number) {
-    const wy = Math.max(0, Math.min(GH - 1, Math.floor(waterY / CELL)));
-    lastFoamWaterRow = wy;
-    foamCoords = [];
-    const solidAt = (gx: number, gy: number) => gx >= 0 && gx < GW && gy >= 0 && gy < GH && terrain.at(gx, gy) > 0;
+  function applyQuality() {
+    const sz = PERF.spec.shadowMapSize;
+    if (sun.shadow.mapSize.x !== sz) {
+      sun.shadow.mapSize.set(sz, sz);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
+    sun.shadow.radius = PERF.spec.shadowSoft ? 3.2 : 1.5;
+    const curParams = (water.geometry as THREE.PlaneGeometry).parameters;
+    if (curParams && (curParams.widthSegments !== PERF.spec.oceanSegX || curParams.heightSegments !== PERF.spec.oceanSegY)) {
+      const nextGeo = new THREE.PlaneGeometry(360, 140, PERF.spec.oceanSegX, PERF.spec.oceanSegY);
+      nextGeo.rotateX(-Math.PI / 2);
+      water.geometry.dispose();
+      water.geometry = nextGeo;
+    }
+    if (lastTerrainRef) {
+      while (decorGroup.children.length > 0) {
+        const old = decorGroup.children[0];
+        decorGroup.remove(old);
+        old.traverse(o => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh && !m.userData.sharedGeo) m.geometry.dispose();
+          if (m.isMesh && m.userData.ownMat && m.material) {
+            (m.material as THREE.Material).dispose();
+          }
+        });
+      }
+      buildIslandDecorMeshes(lastTerrainRef, decorSpots, decorGroup);
+    }
+  }
 
-    for (let gx = 0; gx < GW; gx++) {
+  const _foamM4 = new THREE.Matrix4();
+  function rebuildFoamBand(terrain: Terrain, waterY: number) {
+    const { gw, gh, halfW } = terrain;
+    const wy = Math.max(0, Math.min(gh - 1, Math.floor(waterY / CELL)));
+    lastFoamWaterRow = wy;
+    let count = 0;
+    const solidAt = (gx: number, gy: number) => gx >= 0 && gx < gw && gy >= 0 && gy < gh && terrain.at(gx, gy) > 0;
+    const pushFoam = (fx: number, fz: number, ph: number) => {
+      if (count >= MAX_FOAM) return;
+      _foamM4.makeTranslation(fx, 0, fz);
+      foamMesh.setMatrixAt(count, _foamM4);
+      foamPhases[count] = ph;
+      count++;
+    };
+
+    for (let gx = 0; gx < gw; gx++) {
       const hitWater = solidAt(gx, wy) || (wy > 0 && solidAt(gx, wy - 1));
       if (!hitWater) continue;
-      const wx = -HALF_W + (gx + 0.5) * CELL;
-      if (foamCoords.length < MAX_FOAM) foamCoords.push([wx, 0.96, gx * 0.37]);
-      if (foamCoords.length < MAX_FOAM) foamCoords.push([wx, -0.96, gx * 0.37 + 1.5]);
+      const wx = -halfW + (gx + 0.5) * CELL;
+      pushFoam(wx, 0.96, gx * 0.37);
+      pushFoam(wx, -0.96, gx * 0.37 + 1.5);
 
       const leftAir = !solidAt(gx - 1, wy) && !(wy > 0 && solidAt(gx - 1, wy - 1));
       const rightAir = !solidAt(gx + 1, wy) && !(wy > 0 && solidAt(gx + 1, wy - 1));
       if (leftAir && gx > 0) {
-        const lx = -HALF_W + (gx - 0.5) * CELL;
+        const lx = -halfW + (gx - 0.5) * CELL;
         for (let vz = -2; vz <= 2; vz++) {
-          if (foamCoords.length < MAX_FOAM) foamCoords.push([lx, vz * CELL, gx * 0.5 + vz]);
+          pushFoam(lx, vz * CELL, gx * 0.5 + vz);
         }
       }
-      if (rightAir && gx < GW - 1) {
-        const rx = -HALF_W + (gx + 1.5) * CELL;
+      if (rightAir && gx < gw - 1) {
+        const rx = -halfW + (gx + 1.5) * CELL;
         for (let vz = -2; vz <= 2; vz++) {
-          if (foamCoords.length < MAX_FOAM) foamCoords.push([rx, vz * CELL, gx * 0.5 + vz]);
+          pushFoam(rx, vz * CELL, gx * 0.5 + vz);
         }
       }
     }
-    foamMesh.count = foamCoords.length;
+    foamMesh.count = count;
+    foamMesh.visible = count > 0;
+    if (count > 0) {
+      foamMesh.instanceMatrix.needsUpdate = true;
+      foamPhaseAttr.needsUpdate = true;
+    }
   }
 
   function rebuildTerrain(terrain: Terrain) {
@@ -2628,6 +2997,9 @@ float waterCaustic(vec2 p, float t) {
         old.traverse(o => {
           const m = o as THREE.Mesh;
           if (m.isMesh && !m.userData.sharedGeo) m.geometry.dispose();
+          if (m.isMesh && m.userData.ownMat && m.material) {
+            (m.material as THREE.Material).dispose();
+          }
         });
       }
     }
@@ -2636,9 +3008,10 @@ float waterCaustic(vec2 p, float t) {
     const mesh = buildExtrudedSdfTerrainMesh(terrain, look, terrainSlabMat);
     terrainGroup.add(mesh);
 
-    // 同步重建存活的岛面 3D 植被/栏杆/晶簇（被炸空地基的自动崩毁移除）
-    buildIslandDecorMeshes(terrain, decorSpots, decorGroup);
+    const bwMesh = buildBackwallMesh(terrain, look, terrainSlabMat);
+    if (bwMesh) terrainGroup.add(bwMesh);
 
+    buildIslandDecorMeshes(terrain, decorSpots, decorGroup);
     rebuildFoamBand(terrain, shownWaterY);
   }
 
@@ -2656,15 +3029,15 @@ float waterCaustic(vec2 p, float t) {
       rebuildTerrain(curSim.terrain);
     }
 
-    // 天穹跟随镜头平滑视差，确保无论远近景都满屏包裹
-    skyBg.mesh.position.set(camX * 0.88, 15 + (camY - 10) * 0.65, -92);
+    skyBg.uniforms.uTime.value = time;
+    skyBg.mesh.position.set(camX * 0.88, 16 + (camY - 10) * 0.65, -96);
 
-    // 1. 太阳投影框跟随相机视野
+    // 1. 太阳投影框跟随相机视野（适配大小与宽幅/高耸地图）
     const sCam = sun.shadow.camera as THREE.OrthographicCamera;
     const isWide = camera.position.z > 34;
-    const wantHX = isWide ? 30 : 16;
-    const wantHY = isWide ? 18 : 12;
-    if (sCam.right !== wantHX || sCam.top !== wantHY) {
+    const wantHX = isWide ? Math.min(38, curSim.terrain.halfW + 4) : 16;
+    const wantHY = isWide ? Math.min(24, curSim.terrain.worldH * 0.65) : 12;
+    if (Math.abs(sCam.right - wantHX) > 0.5 || Math.abs(sCam.top - wantHY) > 0.5) {
       sCam.left = -wantHX;
       sCam.right = wantHX;
       sCam.top = wantHY;
@@ -2674,15 +3047,16 @@ float waterCaustic(vec2 p, float t) {
     const step = ((sCam.right - sCam.left) / sun.shadow.mapSize.x) * 2;
     const sx = Math.round(camX / step) * step;
     const sy = Math.round(camY / step) * step;
-    sun.position.set(sx - 13, sy + 23, 21);
+    sun.position.set(sx - 13, sy + 24, 21);
     sun.target.position.set(sx, sy, 0);
     sun.target.updateMatrixWorld();
 
-    // 2. 动态远景：随风云层、风车/涡轮/探照灯旋转、帆船拖船起伏、海鸥扇翅盘旋、火山余烬浮动
+    // 2. 动态远景：随风奶油云、风车/涡轮/探照灯旋转、帆船拖船起伏、海鸥扇翅盘旋、热气球/浮石缓飘
     if (vistaRig) {
       const windSpd = 0.55 + curSim.wind * 0.85;
-      const cx = (((time * windSpd) % 130) + 130) % 130;
-      vistaRig.clouds.position.x = cx - 65;
+      const wrapW = vistaRig.cloudWrapW;
+      const cx = (((time * windSpd) % wrapW) + wrapW) % wrapW;
+      vistaRig.clouds.position.x = cx - wrapW * 0.5;
 
       for (const r of vistaRig.rotors) {
         const wMul = r.windDriven ? (Math.abs(curSim.wind) < 0.12 ? 0.35 : curSim.wind * 2.1) : 1;
@@ -2713,39 +3087,30 @@ float waterCaustic(vec2 p, float t) {
       }
 
       for (const fl of vistaRig.floaters) {
-        fl.obj.position.y = fl.baseY + Math.sin(time * 1.3 + fl.ph) * 0.65;
-        fl.obj.rotation.y = time * 0.45 + fl.ph;
+        fl.obj.position.x = fl.baseX + Math.sin(time * 0.22 + fl.ph) * fl.ampX;
+        fl.obj.position.y = fl.baseY + Math.sin(time * 1.05 + fl.ph) * fl.ampY;
+        if (fl.spinY) fl.obj.rotation.y = time * fl.spinY + fl.ph;
       }
     }
 
-    // 3. Low-Poly 折面海面升降、水下动态焦散/草丛风动 Uniforms 与贴岸白浪花脉动
+    // 3. 液面升降、6 主题微材质/草丛风动 Uniforms 与贴岸浪花脉动
     shownWaterY += (curSim.waterY - shownWaterY) * 0.18;
     ocean.uniforms.uTime.value = time;
     terrainUniforms.uTime.value = time;
     terrainUniforms.uWaterY.value = shownWaterY;
-    terrainUniforms.uIsMagma.value = curSim.terrain.biome === 'magma' ? 1 : 0;
     GRASS_UNIFORMS.uTime.value = time;
     GRASS_UNIFORMS.uWind.value = curSim.wind;
     water.position.y = shownWaterY;
     waterCut.position.y = shownWaterY;
 
-    const curWaterRow = Math.max(0, Math.min(GH - 1, Math.floor(shownWaterY / CELL)));
+    const curWaterRow = Math.max(0, Math.min(curSim.terrain.gh - 1, Math.floor(shownWaterY / CELL)));
     if (curWaterRow !== lastFoamWaterRow) {
       rebuildFoamBand(curSim.terrain, shownWaterY);
     }
-    for (let i = 0; i < foamCoords.length; i++) {
-      const [fx, fz, ph] = foamCoords[i];
-      const pulse = 0.86 + 0.18 * Math.sin(time * 2.8 + ph);
-      _pos.set(fx, shownWaterY + 0.03, fz);
-      _scl.set(pulse, 1, pulse);
-      _m4.compose(_pos, _quat, _scl);
-      foamMesh.setMatrixAt(i, _m4);
-    }
-    if (foamCoords.length > 0) {
-      foamMesh.instanceMatrix.needsUpdate = true;
-    }
+    foamMesh.position.y = shownWaterY + 0.03;
+    foamUniforms.uTime.value = time;
 
-    // 4. 同步警示油桶
+    // 4. 同步软陶警示油桶
     let bCount = 0;
     _scl.set(1, 1, 1);
     for (const b of curSim.barrels) {
@@ -2762,7 +3127,7 @@ float waterCaustic(vec2 p, float t) {
     if (bCount > 0) barrelInst.instanceMatrix.needsUpdate = true;
     _quat.identity();
 
-    // 5. 同步感应地雷
+    // 5. 同步软陶感应地雷
     let mCount = 0;
     _scl.set(1, 1, 1);
     for (const m of curSim.mines) {
@@ -2787,7 +3152,7 @@ float waterCaustic(vec2 p, float t) {
       _m4.compose(_pos, _quat, _scl);
       mineBaseInst.setMatrixAt(mCount, _m4);
 
-      _pos.set(m.x, m.y + hop + 0.22, 0.04);
+      _pos.set(m.x, m.y + hop + 0.21, 0.04);
       _m4.compose(_pos, _quat, _scl);
       mineLampInst.setMatrixAt(mCount, _m4);
       mineLampInst.setColorAt(mCount, _col);
@@ -2803,7 +3168,7 @@ float waterCaustic(vec2 p, float t) {
       if (mineLampInst.instanceColor) mineLampInst.instanceColor.needsUpdate = true;
     }
 
-    // 6. 同步补给箱 + 低多边形拱顶降落伞
+    // 6. 同步软陶补给箱 + 拱顶降落伞
     const seenCrates = new Set<number>();
     for (const c of curSim.crates) {
       seenCrates.add(c.id);
@@ -2811,7 +3176,11 @@ float waterCaustic(vec2 p, float t) {
       if (!entry || entry.kind !== c.kind) {
         if (entry) propsGroup.remove(entry.grp);
         const grp = new THREE.Group();
-        const box = new THREE.Mesh(c.kind === 'heal' ? healBoxGeo : ammoBoxGeo, getLowPolyMat());
+        const isSoft = c.kind === 'heal' ? !!healPart : !!ammoPart;
+        const box = new THREE.Mesh(
+          c.kind === 'heal' ? healBoxGeo : ammoBoxGeo,
+          isSoft ? getSoftPropMat() : getLowPolyMat(),
+        );
         box.castShadow = true;
         box.receiveShadow = true;
         const chute = new THREE.Mesh(c.kind === 'heal' ? healChuteGeo : ammoChuteGeo, getLowPolyMat());
@@ -2834,7 +3203,7 @@ float waterCaustic(vec2 p, float t) {
       }
     }
 
-    // 7. 同步阵亡钢盔石碑
+    // 7. 同步阵亡石碑
     if (curSim.graves.length < graveList.length) {
       for (const g of graveList) propsGroup.remove(g.grp);
       graveList.length = 0;
@@ -2870,7 +3239,7 @@ float waterCaustic(vec2 p, float t) {
       item.grp.scale.set(1, Math.max(0.05, pop), 1);
     }
 
-    // 8. 同步全场角色与油桶的贴地软接触 AO 阴影（单 InstancedMesh = 1 Draw Call，物理落地质感倍增！）
+    // 8. 同步贴地软接触 AO 阴影（单 InstancedMesh = 1 DC）
     let shCount = 0;
     _quat.identity();
     for (const w of curSim.worms) {
@@ -2897,9 +3266,7 @@ float waterCaustic(vec2 p, float t) {
     }
     contactShadowInst.count = shCount;
     contactShadowInst.visible = shCount > 0;
-    if (shCount > 0) {
-      contactShadowInst.instanceMatrix.needsUpdate = true;
-    }
+    if (shCount > 0) contactShadowInst.instanceMatrix.needsUpdate = true;
   }
 
   function dispose() {
@@ -2912,6 +3279,9 @@ float waterCaustic(vec2 p, float t) {
       grp.traverse(o => {
         const m = o as THREE.Mesh;
         if (m.isMesh && !m.userData.sharedGeo) m.geometry.dispose();
+        if (m.isMesh && m.userData.ownMat && m.material) {
+          (m.material as THREE.Material).dispose();
+        }
       });
     }
     terrainSlabMat.dispose();
@@ -2925,19 +3295,8 @@ float waterCaustic(vec2 p, float t) {
     deepMat.dispose();
     foamUnitGeo.dispose();
     foamMat.dispose();
-    barrelGeo.dispose();
-    mineBaseGeo.dispose();
-    mineLampGeo.dispose();
     mineLampMat.dispose();
-    healBoxGeo.dispose();
-    ammoBoxGeo.dispose();
-    healChuteGeo.dispose();
-    ammoChuteGeo.dispose();
-    graveGeo0.dispose();
-    graveGeo1.dispose();
-    graveGeoFish.dispose();
-    graveGeoToilet.dispose();
-    graveGeoCrown.dispose();
+    for (const g of ownGeos) g.dispose();
     shadowGeo.dispose();
     shadowMat.dispose();
     cratePool.clear();
@@ -2950,6 +3309,7 @@ float waterCaustic(vec2 p, float t) {
     water,
     rebuildTerrain,
     refreshLook,
+    applyQuality,
     sync,
     dispose,
   };

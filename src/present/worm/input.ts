@@ -63,6 +63,7 @@ export class WormInput {
   cycleMovePressed = false;
   cycleRulePressed = false;
   endTurnPressed = false;
+  recenterPressed = false;
   restartPressed = false;
   escapePressed = false;
   galleryPressed = false;
@@ -82,10 +83,12 @@ export class WormInput {
     moveStyle: false,
     playRule: false,
     endTurn: false,
+    recenter: false,
     restart: false,
     escape: false,
     gallery: false,
     look: false,
+    weaponStep: 0,
     weapon: null as WeaponId | null,
     cardSlot: null as number | null,
   };
@@ -137,6 +140,12 @@ export class WormInput {
         this.keyPulses.playRule = true;
       } else if (k === 'r') {
         this.keyPulses.endTurn = true;
+      } else if (k === 'h' || k === 'home') {
+        this.keyPulses.recenter = true;
+      } else if (raw === '[') {
+        this.keyPulses.weaponStep = -1;
+      } else if (raw === ']') {
+        this.keyPulses.weaponStep = 1;
       } else if (k === ' ') {
         this.keyPulses.restart = true;
       } else if (raw >= '1' && raw <= '9') {
@@ -339,9 +348,10 @@ export class WormInput {
     this.cycleMovePressed = this.keyPulses.moveStyle;
     this.cycleRulePressed = this.keyPulses.playRule;
     this.endTurnPressed = this.keyPulses.endTurn;
+    this.recenterPressed = this.keyPulses.recenter;
     this.pickedWeapon = this.keyPulses.weapon;
     this.pickedCardSlot = this.keyPulses.cardSlot;
-    this.weaponStep = padStep;
+    this.weaponStep = padStep || this.keyPulses.weaponStep;
     this.restartPressed = this.keyPulses.restart || padRestart;
     this.escapePressed = this.keyPulses.escape;
     this.galleryPressed = this.keyPulses.gallery;
@@ -357,10 +367,12 @@ export class WormInput {
     this.keyPulses.moveStyle = false;
     this.keyPulses.playRule = false;
     this.keyPulses.endTurn = false;
+    this.keyPulses.recenter = false;
     this.keyPulses.restart = false;
     this.keyPulses.escape = false;
     this.keyPulses.gallery = false;
     this.keyPulses.look = false;
+    this.keyPulses.weaponStep = 0;
     this.keyPulses.weapon = null;
     this.keyPulses.cardSlot = null;
   }

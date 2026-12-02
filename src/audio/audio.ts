@@ -1,6 +1,7 @@
 // Audio: Web Audio graph + WeChat Mini-Game WebAudio adapter + Procedural Arcade Brawl BGM Synthesizer.
 // Samples are bundled inline (mp3 -> base64) and decoded on first unlock; works seamlessly in Browser & WeChat Mini-Game.
 import { setCueHandler, type Cue } from './cues';
+import { DEVICE } from '../present/look/perf';
 
 const files = import.meta.glob('../assets/audio/*.mp3', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
 const byName: Record<string, string> = {};
@@ -339,7 +340,8 @@ class AudioEngine {
     this.hero.gain.value = this.sfxEnabled ? 0.85 : 0;
     this.hero.connect(this.duck);
 
-    if (typeof ctx.createConvolver === 'function') {
+    // 移动端跳过 ConvolverNode 实时卷积混响（省音频线程 CPU 占用且街机直通音效更干脆）
+    if (!DEVICE.isMobile && typeof ctx.createConvolver === 'function') {
       try {
         this.conv = ctx.createConvolver();
         this.send = ctx.createGain();
@@ -383,10 +385,17 @@ class AudioEngine {
       hd[i] = (Math.random() * 2 - 1) * Math.exp((-i / hatSamples) * 5.5);
     }
 
-    await Promise.all(
-      Object.entries(byName)
-        .filter(([n]) => !n.startsWith('bgm_'))
-        .map(async ([n, url]) => {
+    // 立即就绪并启动街机 BGM；音效样本分批错峰解码（每批 4 个并让出主线程），避免手机首次点击卡顿 400ms+
+    this.ready = true;
+    if (this.bgmTheme !== 'none') {
+      this.ensureBgmScheduler();
+    }
+    const entries = Object.entries(byName).filter(([n]) => !n.startsWith('bgm_'));
+    const batchSize = DEVICE.isMobile ? 4 : 12;
+    const decodeBatch = async (start: number) => {
+      const slice = entries.slice(start, start + batchSize);
+      await Promise.all(
+        slice.map(async ([n, url]) => {
           try {
             let ab: ArrayBuffer;
             if (!url.startsWith('data:')) {
@@ -399,11 +408,14 @@ class AudioEngine {
             /* skip broken sample */
           }
         }),
-    );
-    this.ready = true;
-    if (this.bgmTheme !== 'none') {
-      this.ensureBgmScheduler();
-    }
+      );
+      if (start + batchSize < entries.length) {
+        setTimeout(() => {
+          void decodeBatch(start + batchSize);
+        }, DEVICE.isMobile ? 16 : 0);
+      }
+    };
+    void decodeBatch(0);
   }
 
   /** Switch procedural Supercell-style arcade BGM ('lobby' | 'battle' | 'boss' | 'none') */

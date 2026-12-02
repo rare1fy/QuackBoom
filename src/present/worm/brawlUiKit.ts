@@ -10,6 +10,7 @@ import { HERO_IDS, HERO_SPECS, type HeroId } from '../../core/worm/campaign';
 import type { WeaponId } from '../../core/worm/data';
 import { makeCanvas, type Platform } from '../../platform/index';
 import { GL } from '../engine/world';
+import { PERF } from '../look/perf';
 import { BODY_FONT } from '../ui3d/bodyFont';
 import type { UiLayer } from '../ui3d/layer';
 import {
@@ -45,29 +46,44 @@ export interface UiViewport {
   safeT: number;
 }
 
-/** 自动读取微信小游戏刘海安全区与右上胶囊位置，或在超宽全面屏下预留安全内边距 */
+let _vpCacheW = -1;
+let _vpCacheH = -1;
+let _vpCache: UiViewport | null = null;
+let _wxSafeCache: { safeL: number; safeR: number; safeT: number; winW: number } | null = null;
+
+/** 自动读取微信小游戏刘海安全区与右上胶囊位置，或在超宽全面屏下预留安全内边距（按窗口尺寸缓存，消除每帧阻塞 IPC） */
 export function makeUiViewport(w: number, h: number): UiViewport {
-  const sw = Math.max(320, w);
-  const sh = Math.max(240, h);
+  const sw = Math.max(320, Math.round(w));
+  const sh = Math.max(240, Math.round(h));
+  if (_vpCache && _vpCacheW === sw && _vpCacheH === sh) {
+    return _vpCache;
+  }
   let safeL = 0;
   let safeR = 0;
   let safeT = 0;
   try {
     const wxApi = (globalThis as any).wx;
     if (wxApi && typeof wxApi.getSystemInfoSync === 'function') {
-      const sys = wxApi.getSystemInfoSync();
-      if (sys?.safeArea && sys?.windowWidth) {
-        safeL = Math.max(0, Math.min(64, sys.safeArea.left || 0));
-        safeR = Math.max(0, Math.min(96, (sys.windowWidth || sw) - (sys.safeArea.right || sw)));
-        safeT = Math.max(0, Math.min(36, sys.safeArea.top || 0));
-      }
-      if (typeof wxApi.getMenuButtonBoundingClientRect === 'function') {
-        const menu = wxApi.getMenuButtonBoundingClientRect();
-        if (menu && menu.left > 0 && sys?.windowWidth) {
-          const capsuleW = Math.max(0, sys.windowWidth - menu.left + 8);
-          safeR = Math.max(safeR, Math.min(116, capsuleW));
+      if (!_wxSafeCache || _wxSafeCache.winW !== sw) {
+        let sL = 0, sR = 0, sT = 0;
+        const sys = wxApi.getSystemInfoSync();
+        if (sys?.safeArea && sys?.windowWidth) {
+          sL = Math.max(0, Math.min(64, sys.safeArea.left || 0));
+          sR = Math.max(0, Math.min(96, (sys.windowWidth || sw) - (sys.safeArea.right || sw)));
+          sT = Math.max(0, Math.min(36, sys.safeArea.top || 0));
         }
+        if (typeof wxApi.getMenuButtonBoundingClientRect === 'function') {
+          const menu = wxApi.getMenuButtonBoundingClientRect();
+          if (menu && menu.left > 0 && sys?.windowWidth) {
+            const capsuleW = Math.max(0, sys.windowWidth - menu.left + 8);
+            sR = Math.max(sR, Math.min(116, capsuleW));
+          }
+        }
+        _wxSafeCache = { safeL: sL, safeR: sR, safeT: sT, winW: sw };
       }
+      safeL = _wxSafeCache.safeL;
+      safeR = _wxSafeCache.safeR;
+      safeT = _wxSafeCache.safeT;
     } else if (sw / sh > 1.98) {
       // 20:9 / 21:9 全面屏刘海安全内缩
       safeL = Math.round(sw * 0.022);
@@ -79,7 +95,9 @@ export function makeUiViewport(w: number, h: number): UiViewport {
   const availW = Math.max(280, sw - safeL - safeR);
   const availH = Math.max(220, sh - safeT);
   const u = Math.min(availW / DESIGN_W, availH / DESIGN_H);
-  return {
+  _vpCacheW = sw;
+  _vpCacheH = sh;
+  _vpCache = {
     w: sw,
     h: sh,
     u,
@@ -89,6 +107,7 @@ export function makeUiViewport(w: number, h: number): UiViewport {
     safeR,
     safeT,
   };
+  return _vpCache;
 }
 
 export function mapDesignRect(
@@ -120,6 +139,11 @@ export const WEAPON_ICON_MAP: Record<WeaponId, BrawlIconId> = {
   bat: 'w_bat',
   firepunch: 'w_bat',
   blowtorch: 'w_jetpack',
+  drill: 'w_jetpack',
+  girder: 'w_bat',
+  rope: 'w_bat',
+  parachute: 'w_jetpack',
+  teleport: 'w_airstrike',
   airstrike: 'w_airstrike',
   jetpack: 'w_jetpack',
 };
@@ -131,6 +155,11 @@ const CUSTOM_VECTOR_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>([
   'petrol',
   'firepunch',
   'blowtorch',
+  'drill',
+  'girder',
+  'rope',
+  'parachute',
+  'teleport',
 ]);
 
 /** 统一绘制 14 把武器图标：原 8 武走高精体素图集，新增 6 武走粗描边 Supercell 定制矢量图标（0 Emoji） */
@@ -397,6 +426,155 @@ export function drawWeaponIcon(
     ctx.lineTo(18, -11);
     ctx.closePath();
     ctx.fill();
+  } else if (wid === 'drill') {
+    // 气锤钻地机：T 型黑铁握把 + 警示黄高压气缸 + 银钢向下锥钻
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.6;
+    ctx.fillStyle = '#ff4436';
+    ctx.beginPath();
+    ctx.roundRect(-34, -36, 68, 12, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    const dg = ctx.createLinearGradient(-16, -24, 16, 10);
+    dg.addColorStop(0, '#ffe848');
+    dg.addColorStop(1, '#e69808');
+    ctx.fillStyle = dg;
+    ctx.beginPath();
+    ctx.roundRect(-16, -24, 32, 34, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#2d3544';
+    ctx.fillRect(-16, -9, 32, 7);
+
+    ctx.fillStyle = '#a8bed8';
+    ctx.beginPath();
+    ctx.moveTo(-10, 10);
+    ctx.lineTo(10, 10);
+    ctx.lineTo(0, 42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (wid === 'girder') {
+    // 工程钢梁：斜角蓝钢工字梁 + 黄黑警示铆钉
+    ctx.rotate(-0.46);
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.5;
+    const gg = ctx.createLinearGradient(0, -18, 0, 18);
+    gg.addColorStop(0, '#96b4d6');
+    gg.addColorStop(0.5, '#5a7899');
+    gg.addColorStop(1, '#324864');
+    ctx.fillStyle = gg;
+    ctx.beginPath();
+    ctx.roundRect(-42, -16, 84, 32, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffe040';
+    for (const rx of [-26, 0, 26]) {
+      ctx.beginPath();
+      ctx.roundRect(rx - 6, -12, 12, 24, 3);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (wid === 'rope') {
+    // 忍者钩绳：明黄盘绳 + 精钢三爪飞虎抓钩
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 7.5;
+    ctx.beginPath();
+    ctx.moveTo(-34, 34);
+    ctx.quadraticCurveTo(-18, 4, 14, -14);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffdf5c';
+    ctx.lineWidth = 3.8;
+    ctx.stroke();
+
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.4;
+    ctx.fillStyle = '#b4c8de';
+    ctx.beginPath();
+    ctx.moveTo(28, -32);
+    ctx.lineTo(36, -6);
+    ctx.lineTo(22, -14);
+    ctx.lineTo(10, -2);
+    ctx.lineTo(14, -18);
+    ctx.lineTo(0, -22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffe052';
+    ctx.beginPath();
+    ctx.arc(16, -16, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (wid === 'parachute') {
+    // 顺风降落伞：红白相间大弧篷 + 收束伞绳 + 吊扣
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 3.6;
+    for (const cx2 of [-28, -10, 10, 28]) {
+      ctx.beginPath();
+      ctx.moveTo(cx2, -4);
+      ctx.lineTo(0, 32);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 4.6;
+    ctx.fillStyle = '#f8f6ee';
+    ctx.beginPath();
+    ctx.arc(0, -4, 36, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f03a30';
+    ctx.beginPath();
+    ctx.moveTo(0, -40);
+    ctx.arc(0, -4, 36, -Math.PI * 0.68, -Math.PI * 0.32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffe04a';
+    ctx.beginPath();
+    ctx.roundRect(-9, 26, 18, 12, 4);
+    ctx.fill();
+    ctx.stroke();
+  } else if (wid === 'teleport') {
+    // 空间传送器：青光量子跃迁漩涡 + 传送遥控核
+    const halo = ctx.createRadialGradient(0, 0, 5, 0, 0, 42);
+    halo.addColorStop(0, 'rgba(110, 252, 255, 0.92)');
+    halo.addColorStop(0.6, 'rgba(42, 168, 255, 0.45)');
+    halo.addColorStop(1, 'rgba(20, 80, 220, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, 42, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 5.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#62f5ff';
+    ctx.lineWidth = 3.4;
+    ctx.stroke();
+
+    ctx.strokeStyle = BS_INK;
+    ctx.lineWidth = 4.2;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -34);
+    ctx.lineTo(10, -8);
+    ctx.lineTo(34, 0);
+    ctx.lineTo(10, 8);
+    ctx.lineTo(0, 34);
+    ctx.lineTo(-10, 8);
+    ctx.lineTo(-34, 0);
+    ctx.lineTo(-10, -8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
 
   ctx.restore();
@@ -1885,13 +2063,19 @@ export class BrawlQuad {
     const m = mapDesignRect(vp, dx, dy, dw, dh, ax, ay);
     const rw = Math.max(8, Math.round(m.w));
     const rh = Math.max(8, Math.round(m.h));
-    const dpr = Math.max(1, Math.min(2, L.dpr || 1));
-    const fullKey = `D${dw}x${dh}->${rw}x${rh}@${dpr.toFixed(2)}|a${assetVer}|f${BODY_FONT.version}|${stateKey}`;
+    const dpr = Math.max(1, Math.min(PERF.spec.uiMaxDpr, L.dpr || 1));
+    let cw = Math.max(8, Math.ceil(rw * dpr));
+    let ch = Math.max(8, Math.ceil(rh * dpr));
+    const maxSide = PERF.spec.uiMaxCanvasSide;
+    if (cw > maxSide || ch > maxSide) {
+      const k = maxSide / Math.max(cw, ch);
+      cw = Math.max(8, Math.round(cw * k));
+      ch = Math.max(8, Math.round(ch * k));
+    }
+    const fullKey = `D${dw}x${dh}->${cw}x${ch}|a${assetVer}|f${BODY_FONT.version}|${stateKey}`;
 
     if (fullKey !== this.cacheKey) {
       this.cacheKey = fullKey;
-      const cw = Math.max(8, Math.ceil(rw * dpr));
-      const ch = Math.max(8, Math.ceil(rh * dpr));
       this.renderToReusableCanvas(cw, ch, dw, dh, drawFn);
     }
 
@@ -1939,13 +2123,19 @@ export class BrawlQuad {
   ): void {
     const rw = Math.max(8, Math.round(w));
     const rh = Math.max(8, Math.round(h));
-    const dpr = Math.max(1, Math.min(2, L.dpr || 1));
-    const fullKey = `${rw}x${rh}@${dpr.toFixed(2)}|a${assetVer}|f${BODY_FONT.version}|${stateKey}`;
+    const dpr = Math.max(1, Math.min(PERF.spec.uiMaxDpr, L.dpr || 1));
+    let cw = Math.max(8, Math.ceil(rw * dpr));
+    let ch = Math.max(8, Math.ceil(rh * dpr));
+    const maxSide = PERF.spec.uiMaxCanvasSide;
+    if (cw > maxSide || ch > maxSide) {
+      const k = maxSide / Math.max(cw, ch);
+      cw = Math.max(8, Math.round(cw * k));
+      ch = Math.max(8, Math.round(ch * k));
+    }
+    const fullKey = `${cw}x${ch}|a${assetVer}|f${BODY_FONT.version}|${stateKey}`;
 
     if (fullKey !== this.cacheKey) {
       this.cacheKey = fullKey;
-      const cw = Math.max(8, Math.ceil(rw * dpr));
-      const ch = Math.max(8, Math.ceil(rh * dpr));
       this.renderToReusableCanvas(cw, ch, rw, rh, drawFn);
     }
 

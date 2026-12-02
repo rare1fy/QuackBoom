@@ -40,8 +40,10 @@ import {
   type GraveId,
 } from '../../core/worm/cosmetics';
 import { MUTATOR_IDS, type MutatorId } from '../../core/worm/data';
+import { getMapDims, getMapSpec } from '../../core/worm/maps';
 import { BIOME_NAME, MUTATOR_TEXT } from '../../core/worm/names';
 import { ACTOR_ROUND, cycleActorRoundMode, cycleRenderLook, getActorRoundLabel, RENDER_LOOK } from '../look/pbr';
+import { PERF } from '../look/perf';
 import type { UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import {
@@ -899,7 +901,10 @@ export class WormLobby {
   }
 
   private stepBossStage(save: SaveData, dir: -1 | 1): void {
-    const idx = Math.max(0, BOSS_STAGE_IDS.indexOf(save.selectedBossStage as 3 | 6 | 10));
+    const idx = Math.max(
+      0,
+      BOSS_STAGE_IDS.indexOf(save.selectedBossStage as (typeof BOSS_STAGE_IDS)[number]),
+    );
     const next = BOSS_STAGE_IDS[(idx + dir + BOSS_STAGE_IDS.length) % BOSS_STAGE_IDS.length];
     this.actions.onSelectBossStage?.(next);
   }
@@ -1616,9 +1621,10 @@ export class WormLobby {
 
     const pPress = this.playSp.step(0, dt);
     const pulse = 1 + Math.sin(time * 4.2) * 0.012;
-    const sweepCycle = (time * 0.42) % 1;
+    // 移动端/低端档暂停大按钮逐帧扫光重绘（省下每帧 1.3MB CanvasTexture 重画上传，保留 GPU 丝滑呼吸缩放与顶部高光！）
+    const sweepCycle = PERF.tier === 'ultra' ? (time * 0.42) % 1 : 1;
     const sweepPhase = sweepCycle < 0.36 ? sweepCycle / 0.36 : 0;
-    const sweepBucket = Math.round(sweepPhase * 18);
+    const sweepBucket = PERF.tier === 'ultra' ? Math.round(sweepPhase * 8) : 0;
 
     this.qPlayBig.place(
       L,
@@ -2502,11 +2508,21 @@ export class WormLobby {
                 maxWidth: 320,
               },
             );
-            drawBrawlText(ctx, stLocked ? `先通关第 ${st.id - 1} 关即可解锁` : st.sub, 252, artY + artH - 30, {
-              size: 18,
-              color: '#e6f2ff',
-              maxWidth: 382,
-            });
+            const stMap = getMapSpec(st.mapId);
+            const stDim = getMapDims(st.mapId);
+            drawBrawlText(
+              ctx,
+              stLocked
+                ? `先通关第 ${st.id - 1} 关即可解锁`
+                : `${stMap.name}(${stDim.sizeLabel}) · ${st.sub}`,
+              252,
+              artY + artH - 30,
+              {
+                size: 18,
+                color: '#e6f2ff',
+                maxWidth: 382,
+              },
+            );
 
             drawBrawlIcon(ctx, 'star', 56, footY + 20, 40);
             const firstBonus = (save.stageStars[st.id] ?? 0) === 0 ? st.firstClearBonus : 0;
@@ -2666,10 +2682,19 @@ export class WormLobby {
               color: '#ffe94a',
               strokeW: 7.5,
             });
-            drawBrawlText(ctx, `战场：${BIOME_NAME[bst.biome]} · 重装首领坐镇`, 252, artY + artH - 28, {
-              size: 18,
-              color: '#ffe4dc',
-            });
+            const bMap = getMapSpec(bst.mapId);
+            const bDim = getMapDims(bst.mapId);
+            drawBrawlText(
+              ctx,
+              `战场：${bMap.name} (${bDim.sizeLabel} · ${BIOME_NAME[bst.biome]})`,
+              252,
+              artY + artH - 28,
+              {
+                size: 18,
+                color: '#ffe4dc',
+                maxWidth: 376,
+              },
+            );
             drawBrawlIcon(ctx, 'star_chest', 64, footY + 20, 40);
             drawBrawlText(ctx, `4人小队齐上 · 首通赠爆裂宝箱!`, 266, footY + 20, {
               size: 22,
@@ -2700,8 +2725,9 @@ export class WormLobby {
     }
 
     const goPress = this.evGoSp.step(0, dt);
-    const sweepCycle = (time * 0.4) % 1;
+    const sweepCycle = PERF.tier === 'ultra' ? (time * 0.4) % 1 : 1;
     const sweepPhase = sweepCycle < 0.36 ? sweepCycle / 0.36 : 0;
+    const sweepBucketEv = PERF.tier === 'ultra' ? Math.round(sweepPhase * 8) : 0;
     const goTxt =
       save.eventMode === 'campaign' && stLocked
         ? `出击当前最高 (第${save.unlockedStage}关)!`
@@ -2715,7 +2741,7 @@ export class WormLobby {
       166,
       1,
       1,
-      `evGoB2v4|${goTxt}|${Math.round(sweepPhase * 16)}`,
+      `evGoB2v4|${goTxt}|${sweepBucketEv}`,
       ctx => {
         drawSkewPanel(ctx, 18, 10, 598, 134, {
           skew: -0.20,
@@ -3392,8 +3418,9 @@ export class WormLobby {
 
       const clPress = this.chestClaimSp.step(0, dt);
       const agPress = this.chestAgainSp.step(0, dt);
-      const sweepCycle = (time * 0.45) % 1;
+      const sweepCycle = PERF.tier === 'ultra' ? (time * 0.45) % 1 : 1;
       const sweepPhase = sweepCycle < 0.36 ? sweepCycle / 0.36 : 0;
+      const sweepBucketCh = PERF.tier === 'ultra' ? Math.round(sweepPhase * 8) : 0;
 
       this.qChestClaimBtn.place(
         L,
@@ -3404,7 +3431,7 @@ export class WormLobby {
         142,
         0.5,
         1,
-        `chClaimB4v22|${Math.round(sweepPhase * 16)}`,
+        `chClaimB4v22|${sweepBucketCh}`,
         ctx => {
           drawSkewPanel(ctx, 12, 10, 396, 108, {
             skew: -0.16,

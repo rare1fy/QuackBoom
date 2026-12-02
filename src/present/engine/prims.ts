@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { scene, camera, canvasTex, V3, C, R, TAU, WHITE } from './world';
 import { lerp, ease } from './clock';
+import { PERF } from '../look/perf';
 
 // ---- rings (shockwaves): additive bands, optionally camera-facing
 const RING_VS = `varying vec2 vUv; void main(){ vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
@@ -47,34 +48,52 @@ export function decalFx(pos: THREE.Vector3, o: { life?: number; alpha?: number; 
   d.m.position.set(pos.x, (o.y ?? pos.y) + 0.012, pos.z); d.m.scale.setScalar(o.radius ?? 1.5); d.m.rotation.z = R(0, TAU); d.m.visible = true;
 }
 
-// ---- light pulses: a few pooled point lights spells and hits flash the scene with
+// ---- light pulses: 手机仅保留 1 盏常驻闪光点光源，桌面保留 3 盏（直接决定 PBR Shader 点光源循环次数与编译速度）
 interface Pulse { l: THREE.PointLight; t: number; life: number; busy: boolean; peak: number }
 const pulses: Pulse[] = [];
-function initPulses() { for (let i = 0; i < 3; i++) { const l = new THREE.PointLight(0xffffff, 0, 9, 2); scene.add(l); pulses.push({ l, t: 0, life: 0, busy: false, peak: 0 }); } }
+function initPulses() {
+  const n = Math.max(1, PERF.spec.maxPointLights);
+  for (let i = 0; i < n; i++) {
+    const l = new THREE.PointLight(0xffffff, 0, 9, 2);
+    scene.add(l);
+    pulses.push({ l, t: 0, life: 0, busy: false, peak: 0 });
+  }
+}
 export function lightPulse(pos: THREE.Vector3, color: THREE.ColorRepresentation, intensity = 30, life = 0.35, dist = 9) {
+  if (pulses.length === 0) return;
   const p = pulses.find(x => !x.busy) || pulses.reduce((a, b) => (a.t / a.life > b.t / b.life ? a : b));
   p.busy = true; p.t = 0; p.life = life; p.peak = intensity; p.l.color.set(color); p.l.distance = dist; p.l.position.copy(pos);
 }
 
 // ---- debris: instanced lit cubes with gravity, bounce, spin, shrink-out (chips, shatter deaths)
-const MAXD = 900;
+const MAXD = 520;
 let debrisMesh: THREE.InstancedMesh;
 interface Deb { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3; s: number; col: THREE.Color; age: number; life: number; glow: number }
 const debris: Deb[] = [];
+let debrisWasEmpty = true;
 export const floor = { at: (_x: number, _z: number) => 0 };
 function initDebris() {
   debrisMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0 }), MAXD);
   debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); debrisMesh.setColorAt(0, WHITE); debrisMesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
-  debrisMesh.count = 0; debrisMesh.frustumCulled = false; debrisMesh.castShadow = true; scene.add(debrisMesh);
+  debrisMesh.count = 0; debrisMesh.visible = false; debrisMesh.frustumCulled = false; debrisMesh.castShadow = PERF.spec.debrisShadow; scene.add(debrisMesh);
 }
 export function addDebris(pos: THREE.Vector3, vel: THREE.Vector3, size: number, color: THREE.ColorRepresentation, life = R(1.2, 2.0), spin = 1, glow = 0) {
-  if (debris.length >= MAXD) debris.shift();
+  const cap = PERF.tier === 'smooth' ? 160 : PERF.tier === 'balanced' ? 280 : MAXD;
+  if (debris.length >= cap) debris.shift();
   const d: Deb = { p: pos.clone(), v: vel.clone(), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(R(0, 3), R(0, 3), R(0, 3))), w: V3(R(-1, 1), R(-1, 1), R(-1, 1)).normalize().multiplyScalar(R(4, 12) * spin), s: size, col: C(color), age: 0, life, glow };
   debris.push(d); return d;
 }
 const _m4 = new THREE.Matrix4(), _p = V3(), _q = new THREE.Quaternion(), _s = V3(), _c = new THREE.Color();
 export const debrisHooks = { bounce: (_v: number) => {} };
 function updateDebris(dt: number) {
+  if (debris.length === 0) {
+    if (!debrisWasEmpty) {
+      debrisMesh.count = 0;
+      debrisMesh.visible = false;
+      debrisWasEmpty = true;
+    }
+    return;
+  }
   for (let i = debris.length - 1; i >= 0; i--) {
     const d = debris[i]; d.age += dt;
     if (d.age >= d.life || d.p.y < -20) { debris.splice(i, 1); continue; }
@@ -83,13 +102,28 @@ function updateDebris(dt: number) {
     if (d.p.y < f && d.p.y > f - 1.2) { d.p.y = f; if (d.v.y < 0) { if (d.v.y < -5 && Math.random() < 0.3) debrisHooks.bounce(Math.min(1, -d.v.y / 14)); d.v.y *= -0.3; d.v.x *= 0.65; d.v.z *= 0.65; d.w.multiplyScalar(0.55); } }
     const a = d.w.length(); if (a > 1e-4) { _p.copy(d.w).divideScalar(a); _q.setFromAxisAngle(_p, a * dt); d.q.premultiply(_q); }
   }
-  for (let i = 0; i < debris.length; i++) {
+  const n = debris.length;
+  debrisMesh.count = n;
+  debrisMesh.visible = n > 0;
+  if (n === 0) {
+    debrisWasEmpty = true;
+    return;
+  }
+  debrisWasEmpty = false;
+  for (let i = 0; i < n; i++) {
     const d = debris[i], k = d.age > d.life - 0.35 ? Math.max(0.001, (d.life - d.age) / 0.35) : 1;
     _s.setScalar(d.s * k); _m4.compose(d.p, d.q, _s); debrisMesh.setMatrixAt(i, _m4);
     _c.copy(d.col); if (d.glow > 0) { const g = d.glow * Math.max(0, 1 - d.age * 2.5); _c.r += g; _c.g += g * 0.8; _c.b += g * 0.5; }
     debrisMesh.setColorAt(i, _c);
   }
-  debrisMesh.count = debris.length; debrisMesh.instanceMatrix.needsUpdate = true; debrisMesh.instanceColor!.needsUpdate = true;
+  debrisMesh.instanceMatrix.clearUpdateRanges();
+  debrisMesh.instanceMatrix.addUpdateRange(0, n * 16);
+  debrisMesh.instanceMatrix.needsUpdate = true;
+  if (debrisMesh.instanceColor) {
+    debrisMesh.instanceColor.clearUpdateRanges();
+    debrisMesh.instanceColor.addUpdateRange(0, n * 3);
+    debrisMesh.instanceColor.needsUpdate = true;
+  }
 }
 
 export function initPrims() { initRings(); initDecals(); initPulses(); initDebris(); }

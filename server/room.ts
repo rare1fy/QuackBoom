@@ -16,6 +16,13 @@ import {
   type MutatorId,
   type PlayRule,
 } from '../src/core/worm/data';
+import {
+  MAP_IDS,
+  getMapSpec,
+  isMapId,
+  pickMapForSeed,
+  type MapId,
+} from '../src/core/worm/maps';
 import { Rng } from '../src/core/worm/rng';
 import { Sim, emptyIntent, type TurnIntent, type WormEv } from '../src/core/worm/sim';
 import {
@@ -96,6 +103,9 @@ export function mergeTurnIntent(
     selectWeapon: inc.selectWeapon ?? prev.selectWeapon,
     cycleOption: !!(prev.cycleOption || inc.cycleOption),
     targetX: inc.targetX ?? prev.targetX,
+    targetY: inc.targetY ?? prev.targetY,
+    girderAngleIdx: inc.girderAngleIdx ?? prev.girderAngleIdx,
+    girderLong: inc.girderLong ?? prev.girderLong,
     toggleJet: !!(prev.toggleJet || inc.toggleJet),
     aimDirect: inc.aimDirect ?? prev.aimDirect,
     slingAim: inc.slingAim ?? prev.slingAim,
@@ -340,11 +350,18 @@ export class GameRoom {
 
     const isHost = playerId === this.hostId;
     if (isHost && msg.config) {
-      if (
+      if (msg.config.mapId === 'random') {
+        this.config.mapId = 'random';
+        this.config.biome = 'random';
+      } else if (isMapId(msg.config.mapId)) {
+        this.config.mapId = msg.config.mapId;
+        this.config.biome = getMapSpec(msg.config.mapId).biome;
+      } else if (
         msg.config.biome === 'random' ||
         (msg.config.biome && BIOME_IDS.includes(msg.config.biome))
       ) {
         this.config.biome = msg.config.biome;
+        if (msg.config.biome === 'random') this.config.mapId = 'random';
       }
       if (
         msg.config.rule === 'classic' ||
@@ -402,10 +419,19 @@ export class GameRoom {
 
     const seed = forcedSeed ?? (100 + Math.floor(Math.random() * 900000));
     const rng = new Rng(seed ^ 0x3c6ef372);
-    const biome: BiomeId =
-      this.config.biome === 'random'
-        ? BIOME_IDS[rng.int(0, BIOME_IDS.length - 1)]
-        : this.config.biome;
+    let mapId: MapId;
+    let biome: BiomeId;
+    if (isMapId(this.config.mapId)) {
+      mapId = this.config.mapId;
+      biome = getMapSpec(mapId).biome;
+    } else if (this.config.biome !== 'random' && BIOME_IDS.includes(this.config.biome)) {
+      biome = this.config.biome;
+      mapId = pickMapForSeed(seed, biome);
+    } else {
+      mapId = MAP_IDS[rng.int(0, MAP_IDS.length - 1)];
+      biome = getMapSpec(mapId).biome;
+    }
+    const microVariant = true;
     const playRule: PlayRule = this.config.rule === 'wego' ? 'wego' : 'classic';
     const mutators: MutatorId[] =
       this.config.rule === 'brawl'
@@ -426,7 +452,9 @@ export class GameRoom {
       moveStyle: 'walk',
       playRule,
       mutators,
+      mapId,
       biome,
+      microVariant,
       squad: safeSq0,
       squad1: safeSq1,
       turnSecOverride: this.config.turnSec,
@@ -456,6 +484,8 @@ export class GameRoom {
       isQuickMatch: this.isQuickMatch,
       seed,
       biome,
+      mapId,
+      microVariant,
       playRule,
       mutators,
       fair: this.config.fair,
@@ -650,11 +680,25 @@ export class GameRoom {
           }
         }
         if (ev.type === 'boom') {
-          this.carveLog.push({ x: ev.x, y: ev.y, r: ev.radius });
+          this.carveLog.push({ op: 'carve', x: ev.x, y: ev.y, r: ev.radius });
           // 网络包剥离冗余碎块数组（客户端通过本地确定性 carve 重建完全一致的碎石粒子）
           allEvs.push({ ...ev, chips: [] });
         } else if (ev.type === 'drill') {
-          this.carveLog.push({ x: ev.x, y: ev.y, r: WEAPONS.blowtorch.radius });
+          this.carveLog.push({ op: 'carve', x: ev.x, y: ev.y, r: WEAPONS.blowtorch.radius });
+          allEvs.push(ev);
+        } else if (ev.type === 'pneumatic') {
+          this.carveLog.push({ op: 'carve', x: ev.x, y: ev.y, r: WEAPONS.drill.radius });
+          allEvs.push(ev);
+        } else if (ev.type === 'girder') {
+          this.carveLog.push({
+            op: 'girder',
+            x: ev.x,
+            y: ev.y,
+            r: 0,
+            angle: ev.angle,
+            halfLen: ev.halfLen,
+            halfThick: ev.halfThick,
+          });
           allEvs.push(ev);
         } else if (ev.type === 'firepunch') {
           const facing = ev.dx >= 0 ? 1 : -1;
@@ -662,6 +706,7 @@ export class GameRoom {
           const by = ev.y - 0.8;
           for (let k = 0; k < 3; k++) {
             this.carveLog.push({
+              op: 'carve',
               x: bx + facing * (0.28 + k * 0.18),
               y: by + 0.75 + k * 0.72,
               r: 0.78,

@@ -7,6 +7,7 @@ import { initParticles } from './present/engine/particles';
 import { initPrims } from './present/engine/prims';
 import { FX } from './present/engine/clock';
 import { PX, PXU, readPixelFlag, installPixelKeys, setPixel } from './present/look/pixel';
+import { DEVICE, PERF, setQualityTier, type QualityTier } from './present/look/perf';
 import { fontsReady } from './present/ui3d/bodyFont';
 import { duckovModelsReady } from './present/worm/duckovModels';
 import { WormShow } from './present/worm/show';
@@ -40,6 +41,16 @@ dh.add({
     logic: Math.round(gfx.stats.logic * 100) / 100,
     render: Math.round(gfx.stats.render * 100) / 100,
     px: PX.on ? PX.size : 0,
+    tier: PERF.tier,
+    drs: Math.round(PERF.drsScale * 100) / 100,
+  }),
+  quality: (tier?: QualityTier) => (tier ? setQualityTier(tier) : PERF.tier),
+  perfInfo: () => ({
+    tier: PERF.tier,
+    label: PERF.spec.label,
+    drs: Math.round(PERF.drsScale * 100) / 100,
+    device: DEVICE,
+    spec: PERF.spec,
   }),
   gfx: () => gfx,
   px: (on = true, size?: number) => setPixel(on, size),

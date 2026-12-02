@@ -9,15 +9,19 @@ import type {
   PlayRule,
   WeaponId,
 } from '../worm/data';
+import type { MapId } from '../worm/maps';
 import type { Phase, ProjKind, TurnIntent, WormEv } from '../worm/sim';
 
 export const PROTOCOL_VER = 1;
 
 export type OnlineRoomRule = 'classic' | 'brawl' | 'wego';
 export type OnlineBiomeChoice = 'random' | BiomeId;
+export type OnlineMapChoice = 'random' | MapId;
 
 export interface RoomConfig {
   biome: OnlineBiomeChoice;
+  /** 可选指定 12 张手工精品地图之一（'random' 表示在 12 图轮换池中随机抽选） */
+  mapId?: OnlineMapChoice;
   rule: OnlineRoomRule;
   fair: boolean;
   turnSec: 15 | 25 | 35;
@@ -26,6 +30,7 @@ export interface RoomConfig {
 export function defaultRoomConfig(): RoomConfig {
   return {
     biome: 'random',
+    mapId: 'random',
     rule: 'classic',
     fair: true,
     turnSec: 25,
@@ -65,6 +70,8 @@ export interface MatchStartPayload {
   myTeam: 0 | 1;
   seed: number;
   biome: BiomeId;
+  mapId?: MapId;
+  microVariant?: boolean;
   playRule: PlayRule;
   mutators: MutatorId[];
   fair: boolean;
@@ -75,9 +82,13 @@ export interface MatchStartPayload {
 }
 
 export interface CarveEntry {
+  op?: 'carve' | 'girder';
   x: number;
   y: number;
   r: number;
+  angle?: number;
+  halfLen?: number;
+  halfThick?: number;
 }
 
 export interface WormSnap {
@@ -110,6 +121,9 @@ export interface WormSnap {
   heroId?: HeroId;
   skid?: boolean;
   drilling?: boolean;
+  pneumatic?: boolean;
+  parachute?: boolean;
+  rope?: { ax: number; ay: number; len: number; active: boolean };
   pendingDeath?: boolean;
   turnDmg?: number;
 }
@@ -133,6 +147,8 @@ export interface BarrelSnap {
   id: number;
   x: number;
   y: number;
+  vx?: number;
+  vy?: number;
   hp: number;
   alive: boolean;
 }
@@ -186,6 +202,9 @@ export interface SimSnapshot {
   grenadeFuse: number;
   strikeDir: 1 | -1;
   targetX: number;
+  targetY?: number;
+  girderAngleIdx?: number;
+  girderLong?: boolean;
   /** 蓄力进度（对非当前行动方自动置 0 防窥屏） */
   charge: number;
   charging: boolean;

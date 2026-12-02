@@ -14,16 +14,11 @@ export const R = (a: number, b: number) => a + Math.random() * (b - a);   // pre
 export const RI = (a: number, b: number) => Math.floor(R(a, b + 1));
 /** the renderer, once gfx.ts has made it (act-34: transitions precompile the new scene's shaders behind the cover) */
 export const GL: { renderer: THREE.WebGLRenderer | null } = { renderer: null };
-/** act-34: three.js builds every lit shader for the exact number of point lights in view, so a new place with a different count
- *  (a lantern more, a campfire less) recompiled every lit material in its first frame — 19 programs, 1.9 s on the title's cut. The
- *  scene now always holds the same number: zero-intensity filler lights make up the difference every frame (counted before render).
- *  More than PAD_N real lights still works, it only costs a recompile. */
-const PAD_N = 18, pads: THREE.PointLight[] = [];
+/** worm-28 性能重构：原先从旧原型遗留的 PAD_N = 18 会把 18 盏 0 亮度假点光源硬编进全游戏每个 PBR 着色器，
+ *  且每帧递归 traverseVisible 整棵场景树，导致手机片元着色器暴慢与首次编译卡顿 5s+。
+ *  现在全场景动态爆炸闪光仅由 prims.ts 的常驻池持有（手机 1 盏 / 桌面 3 盏），零假灯、零每帧场景树遍历！ */
 export function padLights() {
-  let n = 0; scene.traverseVisible(o => { if ((o as THREE.PointLight).isPointLight && !o.userData.pad) n++; });
-  const want = Math.max(0, PAD_N - n);
-  while (pads.length < want) { const l = new THREE.PointLight(0x000000, 0, 0.01, 2); l.userData.pad = true; l.position.set(0, -400, 0); scene.add(l); pads.push(l); }
-  for (let i = 0; i < pads.length; i++) pads[i].visible = i < want;
+  /* 常驻动态光源由 prims.ts 统一管理，无需填充假点光源 */
 }
 /** compile every material the scene now holds, so the first frames after a scene swap do not stall on shader compiles */
 export function precompile() { padLights(); try { GL.renderer?.compile(scene, camera); } catch (e) { console.warn('[precompile]', e); } }

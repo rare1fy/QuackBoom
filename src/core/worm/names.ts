@@ -1,4 +1,4 @@
-// 《嘎嘎乱炸》游戏命名、肥鸭帮 vs 大鹅帮名册、精锐14武说明、十词条与鹅鸭战场喊话
+// 《嘎嘎乱炸》游戏命名、肥鸭帮 vs 大鹅帮名册、19武/道具说明、十词条与鹅鸭战场喊话
 import type { BiomeId, MoveStyle, MutatorId, PlayRule, SpeciesId, WeaponId } from './data';
 
 export const TITLE = '嘎嘎乱炸';
@@ -53,7 +53,7 @@ export const SPECIES_TEXT: Record<SpeciesId, { name: string; desc: string }> = {
 export const MOVE_TEXT: Record<MoveStyle, { name: string; desc: string }> = {
   tap: { name: '全岛点地跑', desc: '点哪跑到哪不限距离，矮坎自动跳，断崖自动刹停' },
   sling: { name: '拉弓弹射跳', desc: '每回合附赠一次拉弓自身飞跃跳上高台' },
-  walk: { name: '摇杆自由步', desc: '传统方向键与双跳踏板操控' },
+  walk: { name: '摇杆自由步', desc: '经典百战天虫纯走位与前跳/后空翻操控' },
 };
 
 export const RULE_TEXT: Record<PlayRule, { name: string; desc: string }> = {
@@ -64,26 +64,34 @@ export const RULE_TEXT: Record<PlayRule, { name: string; desc: string }> = {
 };
 
 export const WEAPON_TEXT: Record<WeaponId, { name: string; short: string; desc: string }> = {
-  bazooka: { name: '迎风火箭筒', short: '强风抛射', desc: '按住蓄力发射重炮，顺逆风偏转弧线精准打击' },
+  bazooka: { name: '迎风火箭筒', short: '强风抛射', desc: '按住单向蓄力发射重炮，顺逆风偏转弧线精准打击' },
   grenade: { name: '跳跳延时雷', short: '零风弹跳', desc: '不受风力影响，沿弹坑弧壁反弹滚底，1~5秒起爆' },
   cluster: { name: '破片菠萝弹', short: '可控五裂', desc: '延时起爆喷出五枚破片，清扫掩体与坑底集群' },
   banana: { name: '散花香蕉弹', short: '疯弹清屏', desc: '超高弹性乱蹦到点分裂五颗疯跳子香蕉，喜剧清场' },
   holy: { name: '圣光金鸭蛋', short: '圣歌核爆', desc: '沉重低滚停稳响起圣歌，轰出巨型圣光大坑' },
-  dynamite: { name: '嗤火大雷管', short: '巨爆快撤', desc: '搁脚底或喷气空投，4.2秒巨爆并给予充裕撤离期' },
+  dynamite: { name: '嗤火大雷管', short: '巨爆快撤', desc: '搁脚底或半空空投，4.5秒巨爆并给予充裕撤离期' },
   sheep: { name: '暴走自爆鸡', short: '自走手爆', desc: '沿地狂奔遇坎跳跃，再按开火键可随时手动引爆' },
   petrol: { name: '汽油燃烧瓶', short: '流火封区', desc: '触地碎裂撒出跳跃火海，顺坡燃烧灼伤并点燃油桶' },
   shotgun: { name: '双响破墙铳', short: '微孔二连', desc: '不受风偏一回合连轰两发，微孔精准点杀与引爆油桶' },
   bat: { name: '送海全垒棒', short: '贴脸抽飞', desc: '贴脸一棒抡圆抽飞死对头，送海神技附带漫画星爆' },
   firepunch: { name: '火焰升龙翅', short: '穿顶挑飞', desc: '炽焰腾空穿薄顶棚，把上方或贴脸恶鹅直接挑飞上天' },
-  blowtorch: { name: '喷火钻地枪', short: '挖洞穿墙', desc: '沿准星角度钻开掩体隧道，钻进掩体或挖穿敌脚下' },
-  airstrike: { name: '呼啸空投雨', short: '天降四弹', desc: '锁定信标呼啸投下四枚航弹，露天目标无处躲藏' },
+  blowtorch: { name: '喷火钻地枪', short: '横向挖洞', desc: '沿准星角度钻开掩体隧道，钻进掩体或挖穿敌脚下' },
+  drill: { name: '垂直气锤钻', short: '向下掘井', desc: '原地垂直向下高速凿出掩体竖井，可随时停钻躲避空袭' },
+  girder: { name: '战术钢梁', short: '搭桥筑墙', desc: '全图选点并旋转6档倾角与长短，焊接实体钢梁搭桥防空' },
+  rope: { name: '忍者钩绳', short: '飞檐荡跃', desc: '发射爪钩钉入上方岩壁荡秋千，上下收放绳长、跳跃弹射飞跃' },
   jetpack: { name: '喷火小背囊', short: '空降投弹', desc: '喷气飞越深海高台，悬空切出雷管手雷即可空降投弹' },
+  parachute: { name: '顺风降落伞', short: '乘风缓降', desc: '高台跃下自动或手动开伞，顺风安全飘落免摔伤且可半空投弹' },
+  teleport: { name: '定点传送', short: '全图瞬移', desc: '点击全岛任意空位瞬间传送落位（使用后立即结束本回合）' },
+  airstrike: { name: '呼啸空投雨', short: '天降四弹', desc: '锁定信标呼啸投下四枚航弹，露天目标无处躲藏' },
 };
 
 export const BIOME_NAME: Record<BiomeId, string> = {
-  meadow: '青苔叠礁',
+  meadow: '阳光翠礁',
   rust: '锈铁废坞',
-  magma: '赤火断崖',
+  magma: '赤火熔渊',
+  glacier: '极光冰峡',
+  desert: '金沙遗迹',
+  sakura: '樱谷浮岛',
 };
 
 export const CALLOUTS: Record<string, string> = {
@@ -98,6 +106,12 @@ export const CALLOUTS: Record<string, string> = {
   megablast: '毁天灭地！巨额暴击！',
   multikill: '一炮双响！连杀清场！',
   airdrop: '空降投弹！快飞走！',
+  rope_hook: '抓钩钉稳！左右荡跃飞身！',
+  girder_built: '钢梁焊成！搭桥筑防！',
+  teleport_go: '定点瞬移 · 奇袭落位！',
+  drill_go: '垂直气锤 · 开凿掩体井！',
+  parachute_open: '降落伞展开 · 顺风飘落！',
+  turn_loss: '操作失误受创 · 回合提前结束！',
   clash: '半空亲嘴 · 双弹殉爆！',
   wego_lock: '弹道上膛 · 同频对轰！',
   swap: '移形换位 · 当场换房！',

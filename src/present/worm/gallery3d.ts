@@ -14,6 +14,7 @@ import {
   RENDER_LOOK,
   type RenderLookPreset,
 } from '../look/pbr';
+import { PERF } from '../look/perf';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import {
@@ -44,6 +45,7 @@ import {
   WALNUT,
 } from './uiKit';
 import { applyShowcaseWeaponPose, buildWormRig, type WormRig } from './wormBody';
+import { CharacterLifeClock, dampExp, updateShowcaseRig } from './charAnim';
 
 export const GALLERY_ORIGIN = new THREE.Vector3(0, 36.0, 0);
 
@@ -214,10 +216,18 @@ const VIEW_PRESETS: Array<{ name: string; yaw: number | null }> = [
 export class WormGallery {
   on = false;
   yaw = 0.56;
+  private lastYaw = 0.56;
+  private yawVelSmooth = 0;
   presetIdx = 0;
 
   readonly worldRoot = new THREE.Group();
-  private items: Array<{ spec: LineupEntry; rig: WormRig; holder: THREE.Group }> = [];
+  private items: Array<{
+    spec: LineupEntry;
+    rig: WormRig;
+    holder: THREE.Group;
+    holdEuler: THREE.Euler;
+    life: CharacterLifeClock;
+  }> = [];
   private stageMeshes: THREE.Object3D[] = [];
   private studioHemi!: THREE.HemisphereLight;
   private studioKey!: THREE.DirectionalLight;
@@ -282,15 +292,27 @@ export class WormGallery {
     }
   }
 
+  applyQuality(): void {
+    if (!this.studioKey) return;
+    const sz = PERF.spec.shadowMapSize;
+    if (this.studioKey.shadow.mapSize.x !== sz) {
+      this.studioKey.shadow.mapSize.set(sz, sz);
+      this.studioKey.shadow.map?.dispose();
+      this.studioKey.shadow.map = null;
+    }
+    this.studioKey.shadow.radius = PERF.spec.shadowSoft ? 3.2 : 1.5;
+  }
+
   private buildWorldStage(): void {
-    // 博物馆级 4:1 侧顶主光 + 2048 细腻柔影 + 冷天光轮廓逆光（彻底立体雕刻 10 只软陶手办！）
+    // 博物馆级 4:1 侧顶主光 + 分档柔影 + 冷天光轮廓逆光（彻底立体雕刻 10 只软陶手办！）
     const gp = getRenderLookPreset().gallery;
     this.studioHemi = new THREE.HemisphereLight(gp.hemiSky, gp.hemiGround, gp.hemiInt);
     this.studioKey = new THREE.DirectionalLight(gp.keyCol, gp.keyInt);
     this.studioKey.position.set(-5.4, 41.6, 2.8);
     this.studioKey.target.position.set(0, 35.6, 0);
     this.studioKey.castShadow = true;
-    this.studioKey.shadow.mapSize.set(2048, 2048);
+    const shadowSz = PERF.spec.shadowMapSize;
+    this.studioKey.shadow.mapSize.set(shadowSz, shadowSz);
     this.studioKey.shadow.camera.near = 0.5;
     this.studioKey.shadow.camera.far = 16;
     this.studioKey.shadow.camera.left = -3.8;
@@ -299,7 +321,7 @@ export class WormGallery {
     this.studioKey.shadow.camera.bottom = -2.8;
     this.studioKey.shadow.bias = -0.00025;
     this.studioKey.shadow.normalBias = 0.006;
-    this.studioKey.shadow.radius = 3.2;
+    this.studioKey.shadow.radius = PERF.spec.shadowSoft ? 3.2 : 1.5;
 
     this.studioRim = new THREE.DirectionalLight(gp.rimCol, gp.rimInt);
     this.studioRim.position.set(4.4, 38.8, -2.6);
@@ -398,12 +420,18 @@ export class WormGallery {
         if (m.name === 'wings' || m.name === 'wingL' || m.name === 'wingR' || m.name === 'neck') m.castShadow = false;
       }
       // 将武器直接绑定到右翅握持挂点并朝前外侧展开：0 悬空脱节、0 遮挡胸口/面孔，同时关闭武器投影省 8 Draw Calls
-      applyShowcaseWeaponPose(rig, spec.weapon, { noShadow: true });
+      const holdEuler = applyShowcaseWeaponPose(rig, spec.weapon, { noShadow: true });
       rig.turnGroup.rotation.y = this.yaw;
       holder.add(rig.root);
       this.worldRoot.add(holder);
 
-      this.items.push({ spec, rig, holder });
+      this.items.push({
+        spec,
+        rig,
+        holder,
+        holdEuler,
+        life: new CharacterLifeClock(rig.charId, 1.3 + this.items.length * 1.97),
+      });
     }
     void BRASS;
     void BRASS_BRIGHT;
@@ -541,12 +569,19 @@ export class WormGallery {
     if (!this.dragging && preset.yaw === null) {
       this.yaw += dt * 0.85;
     }
+    const stepDt = Math.min(0.05, Math.max(0, dt));
+    const rawVel = stepDt > 0.001 ? (this.yaw - this.lastYaw) / stepDt : 0;
+    this.lastYaw = this.yaw;
+    this.yawVelSmooth = dampExp(this.yawVelSmooth, Math.max(-7, Math.min(7, rawVel)), 10, stepDt);
 
     for (let i = 0; i < this.items.length; i++) {
       const it = this.items[i];
-      it.rig.turnGroup.rotation.y = this.yaw;
-      const br = Math.sin(time * 2.4 + i * 0.7) * 0.018;
-      it.rig.turnGroup.scale.set(1 - br * 0.5, 1 + br, 1 - br * 0.5);
+      updateShowcaseRig(it.rig, it.life, stepDt, time, {
+        baseYaw: this.yaw,
+        holdEuler: it.spec.weapon ? it.holdEuler : null,
+        yawVel: this.yawVelSmooth,
+        intensity: 0.78,
+      });
 
       const p = worldToUi(V3(it.spec.x, it.spec.y - 0.16, it.spec.z + 0.35));
       if (p.z < 1 && this.qNameTags[i]) {

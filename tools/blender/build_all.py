@@ -47,6 +47,11 @@ from build_plaza_props import (
     build_prop_by_id,
     pack_prop,
 )
+from build_scene_props import (
+    ALL_SCENE_PROP_IDS,
+    build_scene_prop_by_id,
+    pack_scene_prop,
+)
 
 HERO_PORTRAIT_MAP = {
     "duck_snowball":    ("snowball",   0.47, 1.26),
@@ -134,8 +139,11 @@ def main():
             )
             print(f"[Portrait] Rendered {hero_key} -> {port_p}")
 
-    # ---------------------------------------------------------------- 2. Build & Pack All 14 Weapons + 7 Projectiles
+    # ---------------------------------------------------------------- 2. Build & Pack All 14 Weapons + 5 Unique Projectiles
+    # (`proj:dynamite` & `proj:sheep` alias to `weap:dynamite` & `weap:sheep` in duckovModels.ts, saving 71 KB!)
     for wid in ALL_WEAPON_IDS:
+        if wid in ("proj:dynamite", "proj:sheep"):
+            continue
         reset_scene()
         objs = build_weapon_by_id(wid)
         models_pack[wid] = pack_weapon(objs)
@@ -204,8 +212,49 @@ def main():
         )
         prop_panels.append(panel_p)
 
+    # ---------------------------------------------------------------- 2.6 Build & Pack All 18 Soft-Clay Scene Props & Landmarks
+    scene_prop_panels = []
+    render_scene_sheet = os.environ.get("DKV_SCENE_SHEET", "0") == "1" or not pack_only
+    for spid in ALL_SCENE_PROP_IDS:
+        reset_scene()
+        objs, gz, ao_d = build_scene_prop_by_id(spid)
+        models_pack[spid] = pack_scene_prop(objs, ground_z=gz, ao_dist=ao_d)
+        if not render_scene_sheet:
+            continue
+
+        xs, ys, zs = [], [], []
+        for o in objs:
+            if o.type == 'MESH':
+                for v in o.data.vertices:
+                    wco = o.matrix_world @ v.co
+                    xs.append(wco.x); ys.append(wco.y); zs.append(wco.z)
+        cx = 0.5 * (min(xs) + max(xs))
+        cy = 0.5 * (min(ys) + max(ys))
+        cz = 0.5 * (min(zs) + max(zs))
+        span = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs), 0.5)
+        setup_studio_lights(target=(cx, cy, cz), dist_scale=max(0.8, span * 0.72))
+        safe_name = spid.replace(":", "_")
+        panel_p = os.path.join(ASSETS_OUT, f"_sp_{safe_name}.png")
+        d = span * 1.92
+        render_single_view(
+            (cx + 0.52 * d, cy - 0.94 * d, cz + 0.36 * d),
+            (cx, cy, cz),
+            panel_p,
+            res_x=360,
+            res_y=340,
+            lens=52.0,
+            transparent=False,
+        )
+        scene_prop_panels.append(panel_p)
+
     # ---------------------------------------------------------------- 3. Write Quantized DKV2 Binary Pack (with BVH AO!)
     write_dkv1_pack(models_pack, PACK_OUT)
+
+    if render_scene_sheet and scene_prop_panels:
+        reset_scene()
+        sp_sheet = os.path.join(ASSETS_OUT, "sheet_scene_props.png")
+        stitch_grid_images(scene_prop_panels, cols=6, out_path=sp_sheet)
+        print(f"[Sheet] Saved scene props contact sheet -> {sp_sheet}")
 
     if not pack_only:
         # ---------------------------------------------------------------- 4. Stitch Visual Inspection Contact Sheets

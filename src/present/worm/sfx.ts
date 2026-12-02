@@ -334,6 +334,23 @@ export class WormSfx {
         audio.noise(0.3, { from: 2800, to: 900, gain: 0.2 * f, type: 'bandpass', q: 1.5 });
         audio.tone(180, 0.2, { to: 260, gain: 0.14 * f, type: 'sawtooth' });
         break;
+      case 'drill':
+        audio.noise(0.18, { from: 2200, to: 620, gain: 0.2 * f, type: 'bandpass', q: 1.4 });
+        audio.tone(160, 0.14, { to: 110, gain: 0.16 * f, type: 'square' });
+        break;
+      case 'girder':
+        this.girderPlace(x, y);
+        break;
+      case 'rope':
+        audio.any('ub_dart_throw_', { gain: 0.46 * f, rate: 1.38, pri: 2 });
+        audio.tone(920, 0.08, { to: 1480, gain: 0.14 * f, type: 'triangle' });
+        break;
+      case 'parachute':
+        this.parachute(true, x, y);
+        break;
+      case 'teleport':
+        this.teleport(x, y);
+        break;
       case 'airstrike':
         audio.tone(1020, 0.065, { gain: 0.2, type: 'sine' });
         audio.tone(1380, 0.085, { gain: 0.22, type: 'sine', delay: 0.08 });
@@ -401,6 +418,62 @@ export class WormSfx {
     const f = this.falloff(x, y);
     if (f <= 0.02) return;
     audio.noise(0.22, { from: 4600, to: 1800, gain: 0.14 * f, type: 'bandpass', q: 2.4 });
+  }
+
+  /** 忍者钩绳勾住岩壁金属清脆抓钩音 / 松绳嗖声 */
+  ropeHook(attached: boolean, x: number, y: number): void {
+    const f = this.falloff(x, y);
+    if (f <= 0.02) return;
+    if (attached) {
+      audio.any('ub_parry_', { gain: 0.56 * f, rate: 1.48, pri: 2 });
+      audio.tone(1180, 0.06, { to: 1760, gain: 0.16 * f, type: 'triangle' });
+    } else {
+      audio.noise(0.09, { from: 1600, to: 550, gain: 0.12 * f, type: 'bandpass', q: 1.8 });
+    }
+  }
+
+  /** 工程钢梁铆接重击金属回响 */
+  girderPlace(x: number, y: number): void {
+    const f = this.falloff(x, y);
+    if (f <= 0.02) return;
+    audio.any('ub_parry_', { gain: 0.65 * f, rate: 0.84, pri: 3 });
+    audio.tone(240, 0.18, { to: 135, gain: 0.22 * f, type: 'triangle' });
+    audio.tone(680, 0.14, { to: 520, gain: 0.14 * f, type: 'sine', delay: 0.04 });
+  }
+
+  /** 空间传送器量子跃迁滑音 */
+  teleport(x: number, y: number): void {
+    const f = Math.max(0.5, this.falloff(x, y));
+    audio.tone(420, 0.22, { to: 1680, gain: 0.18 * f, type: 'sine' });
+    audio.tone(840, 0.24, { to: 2140, gain: 0.12 * f, type: 'triangle', delay: 0.06 });
+    audio.noise(0.22, { from: 3200, to: 900, gain: 0.11 * f, type: 'bandpass', q: 2.2 });
+  }
+
+  /** 气锤钻地脉冲哒哒撞击音 */
+  pneumaticTick(x: number, y: number): void {
+    const f = this.falloff(x, y);
+    if (f <= 0.02) return;
+    audio.tone(145, 0.06, { to: 92, gain: 0.16 * f, type: 'square' });
+    audio.noise(0.08, { from: 1900, to: 560, gain: 0.14 * f, type: 'bandpass', q: 1.5 });
+  }
+
+  /** 降落伞砰然撑开风篷音 */
+  parachute(open: boolean, x: number, y: number): void {
+    const f = this.falloff(x, y);
+    if (f <= 0.02) return;
+    if (open) {
+      audio.noise(0.26, { from: 760, to: 240, gain: 0.22 * f, type: 'lowpass' });
+      audio.tone(210, 0.14, { to: 380, gain: 0.14 * f, type: 'sine' });
+    } else {
+      audio.noise(0.11, { from: 1200, to: 420, gain: 0.1 * f, type: 'bandpass', q: 1.6 });
+    }
+  }
+
+  /** 自伤/摔伤导致回合中断的百战天虫经典滑稽失误号角 */
+  turnLoss(): void {
+    if (!this.unlocked) return;
+    audio.tone(440, 0.12, { to: 392, gain: 0.18, type: 'sawtooth' });
+    audio.tone(330, 0.24, { to: 220, gain: 0.2, type: 'sawtooth', delay: 0.13 });
   }
 
   /** 高光时刻（狙杀 / 巨伤 / 连杀）短号角提示 */

@@ -22,6 +22,7 @@ import { makeCanvas } from '../../platform/index';
 import { scene, V3 } from '../engine/world';
 import { fxFlare, fxRing, fxSparks } from '../fx/fx';
 import { getContactShadowTex, getRenderLookPreset, getSharedPbrMat, type RenderLookPreset } from '../look/pbr';
+import { PERF } from '../look/perf';
 import { Spring } from '../ui3d/vox';
 import { getDuckovModel } from './duckovModels';
 import {
@@ -31,6 +32,7 @@ import {
   type BoxSpec,
 } from './uiKit';
 import { applyShowcaseWeaponPose, buildWormRig, type WormRig } from './wormBody';
+import { CharacterLifeClock, dampExp, updateShowcaseRig } from './charAnim';
 
 /** 从 Blender 5.2 DKV2 资源包实例化软陶微缩舞台道具（自带 48 射线 BVH 烘焙 AO + 软陶 PBR 着色，0 额外贴图） */
 function buildDioramaProp(
@@ -274,10 +276,11 @@ export class PlazaStage {
   private boatGroup = new THREE.Group();
   private cloudGroups: Array<{ group: THREE.Group; baseX: number; speed: number }> = [];
   private lawnFoliageMesh!: THREE.InstancedMesh;
-  private lawnFoliageBase: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; sway: number }> = [];
+  private lawnFoliageTotal = 0;
+  private foliageTimeUniform = { value: 0 };
+  private extraShadowProps: THREE.Object3D[] = [];
   private sunMotesMesh!: THREE.InstancedMesh;
   private sunMotesMat!: THREE.ShaderMaterial;
-  private sunMotesBase: Array<{ x: number; y: number; z: number; spd: number; ph: number; sc: number }> = [];
   private _folM4 = new THREE.Matrix4();
   private _folPos = new THREE.Vector3();
   private _folQuat = new THREE.Quaternion();
@@ -294,14 +297,18 @@ export class PlazaStage {
 
   private captainAnchor = new THREE.Group();
   private captainRig: WormRig | null = null;
+  private captainLife: CharacterLifeClock | null = null;
   private captainHoldEuler = new THREE.Euler();
   private captainShadow: THREE.Mesh;
   private shownHeroId: HeroId | null = null;
 
   private squadGroup = new THREE.Group();
   private squadRigs: WormRig[] = [];
+  private squadLives: CharacterLifeClock[] = [];
+  private squadBaseYaws: number[] = [];
   private squadHoldEulers: THREE.Euler[] = [];
   private squadShadows: THREE.Mesh[] = [];
+  private squadCheerT = 0;
   private squadSig = '';
 
   // Supercell 标准 5 档 4 击变形 3D 星徽箱舞台组 + B1 个性装扮阵亡墓碑展示台
@@ -316,7 +323,10 @@ export class PlazaStage {
   private chestSunburst: THREE.Group;
   private rewardHeroAnchor = new THREE.Group();
   private rewardHeroRig: WormRig | null = null;
+  private rewardHeroLife: CharacterLifeClock | null = null;
   private rewardHoldEuler = new THREE.Euler();
+  private rewardSquashSp = new Spring(300, 15);
+  private rewardLanded = false;
 
   private gravePreviewGroup = new THREE.Group();
   private gravePreviewMeshes!: Record<GraveId, THREE.Object3D>;
@@ -324,9 +334,12 @@ export class PlazaStage {
   showGravePreview = false;
 
   heroYaw = 0.24;
+  private lastHeroYaw = 0.24;
+  private yawVelSmooth = 0;
   private jumpY = 0;
   private jumpVy = 0;
   private emoteTimer = 0;
+  private emoteDur = 1.65;
   private activePreviewEmote: EmoteId | null = 'laugh';
   private squashSp = new Spring(320, 16);
 
@@ -360,7 +373,8 @@ export class PlazaStage {
     this.sunLight.position.set(-5.6, 6.2, 2.4);
     this.sunLight.target.position.set(0, 0.30, 0.35);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    const shadowSz = PERF.spec.shadowMapSize;
+    this.sunLight.shadow.mapSize.set(shadowSz, shadowSz);
     this.sunLight.shadow.camera.near = 1.0;
     this.sunLight.shadow.camera.far = 18;
     this.sunLight.shadow.camera.left = -3.4;
@@ -369,7 +383,7 @@ export class PlazaStage {
     this.sunLight.shadow.camera.bottom = -2.2;
     this.sunLight.shadow.bias = -0.00025;
     this.sunLight.shadow.normalBias = 0.006;
-    this.sunLight.shadow.radius = 3.5;
+    this.sunLight.shadow.radius = PERF.spec.shadowSoft ? 3.5 : 1.5;
 
     this.rimLight = new THREE.DirectionalLight(lp.rimCol, lp.rimInt);
     this.rimLight.position.set(4.2, 3.4, -3.4);
@@ -469,6 +483,28 @@ export class PlazaStage {
     }
   }
 
+  /** 按当前画质档位实时更新广场阴影贴图尺寸、装饰投影与草簇密度 */
+  applyQuality(): void {
+    const sz = PERF.spec.shadowMapSize;
+    if (this.sunLight.shadow.mapSize.x !== sz) {
+      this.sunLight.shadow.mapSize.set(sz, sz);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.sunLight.shadow.radius = PERF.spec.shadowSoft ? 3.5 : 1.5;
+    const extraSh = PERF.spec.extraPropShadow;
+    for (const obj of this.extraShadowProps) {
+      obj.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) m.castShadow = extraSh;
+      });
+    }
+    if (this.lawnFoliageMesh) {
+      const cap = PERF.tier === 'ultra' ? 240 : PERF.tier === 'balanced' ? 140 : 80;
+      this.lawnFoliageMesh.count = Math.min(this.lawnFoliageTotal, cap);
+    }
+  }
+
   private buildSkyAndOcean(): void {
     // 1. 大气渐层天穹 + 黄金太阳米氏散射日晕（告别 2D 纯色渐变纸片！）
     this.skyShaderMat = new THREE.ShaderMaterial({
@@ -557,14 +593,22 @@ export class PlazaStage {
           vec3 n = normalize(vec3(nx, 1.0, nz));
 
           vec3 vDir = normalize(cameraPosition - vWorldPos);
-          vec3 sunDir = normalize(vec3(-0.58, 0.42, -0.70));
-          float fresnel = pow(1.0 - max(0.0, dot(n, vDir)), 3.8);
+          vec3 sunDir = vec3(-0.579, 0.420, -0.699);
+          float f1 = 1.0 - max(0.0, dot(n, vDir));
+          float f2 = f1 * f1;
+          float fresnel = f2 * f2;
           waterCol = mix(waterCol, uHorizon * 0.96, clamp(fresnel * 0.34 + smoothstep(0.80, 1.0, vUv.y) * 0.26, 0.0, 0.68));
 
-          // 跃动碎金阳光反射高光带
+          // 跃动碎金阳光反射高光带（快速连乘替代高次 pow()）
           vec3 hVec = normalize(sunDir + vDir);
           float ndh = max(0.0, dot(n, hVec));
-          float glint = pow(ndh, 110.0) * 1.85 + pow(ndh, 24.0) * 0.24;
+          float h2 = ndh * ndh;
+          float h4 = h2 * h2;
+          float h8 = h4 * h4;
+          float h16 = h8 * h8;
+          float h32 = h16 * h16;
+          float h64 = h32 * h32;
+          float glint = (h64 * h32 * h16) * 1.85 + (h16 * h8) * 0.24;
           waterCol += uSpecCol * glint * (1.0 - smoothstep(0.82, 1.0, vUv.y));
 
           // 温柔拍岸双层蕾丝白浪花
@@ -577,7 +621,7 @@ export class PlazaStage {
         }
       `,
     });
-    const seaGeo = new THREE.PlaneGeometry(42, 16.5, 48, 24).rotateX(-Math.PI / 2);
+    const seaGeo = new THREE.PlaneGeometry(42, 16.5, 24, 12).rotateX(-Math.PI / 2);
     const seaMesh = new THREE.Mesh(seaGeo, this.seaShaderMat);
     seaMesh.position.set(0, 0.03, -9.2);
     this.disposables.push(this.seaShaderMat, seaGeo);
@@ -598,8 +642,8 @@ export class PlazaStage {
   }
 
   private buildPuffyClouds(): void {
-    // 升级为受真实阳光与暖天光次表面散射照亮的宫崎骏级奶油棉云（通透蓬松绝不发灰！）
-    const puffGeo = new THREE.IcosahedronGeometry(1, 2);
+    // 升级为受真实阳光与暖天光次表面散射照亮的宫崎骏级奶油棉云（detail=1 省 75% 顶点且柔和蓬松！）
+    const puffGeo = new THREE.IcosahedronGeometry(1, 1);
     const cloudTopMat = new THREE.MeshStandardMaterial({
       color: 0xfffcf5,
       emissive: 0x4b6285,
@@ -642,30 +686,34 @@ export class PlazaStage {
   }
 
   private buildIslandDeck(): void {
+    const extraSh = PERF.spec.extraPropShadow;
     // 1. 两侧队友精雕圆润石灰岩+胡桃木圆台（Blender BVH AO 软陶道具！）
     for (const sx of [-0.90, 0.88]) {
-      const pad = buildDioramaProp('prop:plaza_stone_pad', { castShadow: true, receiveShadow: true });
+      const pad = buildDioramaProp('prop:plaza_stone_pad', { castShadow: extraSh, receiveShadow: true });
       if (pad) {
         pad.position.set(sx, 0.0, -0.74);
         pad.rotation.y = sx < 0 ? 0.35 : -0.45;
         this.outdoorGroup.add(pad);
+        this.extraShadowProps.push(pad);
       }
     }
 
     // 2. 前景海岸圆润鹅卵石礁簇（软陶鹅卵石，告别方块石头）
-    const bldL = buildDioramaProp('prop:plaza_boulders', { castShadow: true, receiveShadow: true });
+    const bldL = buildDioramaProp('prop:plaza_boulders', { castShadow: extraSh, receiveShadow: true });
     if (bldL) {
       bldL.position.set(-1.55, 0.0, 1.72);
       bldL.rotation.y = 0.4;
       bldL.scale.setScalar(0.92);
       this.outdoorGroup.add(bldL);
+      this.extraShadowProps.push(bldL);
     }
-    const bldR = buildDioramaProp('prop:plaza_boulders', { castShadow: true, receiveShadow: true });
+    const bldR = buildDioramaProp('prop:plaza_boulders', { castShadow: extraSh, receiveShadow: true });
     if (bldR) {
       bldR.position.set(1.58, 0.0, 1.54);
       bldR.rotation.y = -1.2;
       bldR.scale.setScalar(1.05);
       this.outdoorGroup.add(bldR);
+      this.extraShadowProps.push(bldR);
     }
 
     // 3. 远景右后方软陶海岛红白圆灯塔（优雅错开绿头猛男与帆船，独立入画！）
@@ -682,9 +730,9 @@ export class PlazaStage {
       this.outdoorGroup.add(lh);
     }
 
-    // 4. 单 Draw Call 铺设 240 簇微缩嫩草簇与小雏菊（升级 MeshStandardMaterial 接收真实阳光投影！）
+    // 4. 单 Draw Call 铺设 240 簇微缩嫩草簇与小雏菊（敞口三棱叶省 75% 面数 + GPU 顶点风摆 0 CPU 循环！）
     const mkBlade = (tx: number, tz: number, rz: number, ry: number, h: number) => {
-      const g = new THREE.BoxGeometry(0.017, h, 0.009).translate(0, h * 0.5, 0);
+      const g = new THREE.ConeGeometry(0.014, h, 3, 1, true).translate(0, h * 0.5, 0);
       g.rotateZ(rz);
       g.rotateY(ry);
       g.translate(tx, 0, tz);
@@ -708,8 +756,26 @@ export class PlazaStage {
     const bladeGeo = new THREE.BufferGeometry();
     bladeGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
     bladeGeo.setAttribute('normal', new THREE.BufferAttribute(nrmArr, 3));
-    this.foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.0 });
     const TOTAL_FOLIAGE = 240;
+    const swayArr = new Float32Array(TOTAL_FOLIAGE);
+    bladeGeo.setAttribute('aSway', new THREE.InstancedBufferAttribute(swayArr, 1));
+    this.foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.0 });
+    this.foliageMat.onBeforeCompile = sh => {
+      sh.uniforms.uTime = this.foliageTimeUniform;
+      sh.vertexShader =
+        'attribute float aSway;\nuniform float uTime;\n' +
+        sh.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vec3 _fOrg = vec3(0.0);
+          #ifdef USE_INSTANCING
+            _fOrg = instanceMatrix[3].xyz;
+          #endif
+          float _fBend = sin(uTime * 2.4 + _fOrg.x * 1.7 + _fOrg.z) * aSway;
+          transformed.x += _fBend * position.y * 1.45;`,
+        );
+    };
+    this.foliageMat.customProgramCacheKey = () => 'plaza_foliage_gpu_sway_v1';
     this.lawnFoliageMesh = new THREE.InstancedMesh(bladeGeo, this.foliageMat, TOTAL_FOLIAGE);
     this.lawnFoliageMesh.receiveShadow = true;
     this.disposables.push(bladeGeo, this.foliageMat);
@@ -730,7 +796,7 @@ export class PlazaStage {
       const sy = isDaisy ? 0.22 : 0.72 + nextRnd() * 0.45;
       const ry = nextRnd() * Math.PI * 2;
       const fy = isDaisy ? 0.016 : 0.012;
-      this.lawnFoliageBase.push({ x: fx, y: fy, z: fz, sx, sy, sz: sx, ry, sway: isDaisy ? 0.02 : 0.065 });
+      swayArr[fIdx] = isDaisy ? 0.02 : 0.065;
       this._folPos.set(fx, fy, fz);
       this._folEuler.set(0, ry, 0);
       this._folQuat.setFromEuler(this._folEuler);
@@ -751,7 +817,9 @@ export class PlazaStage {
       this.lawnFoliageMesh.setColorAt(fIdx, cTmp);
       fIdx++;
     }
-    this.lawnFoliageMesh.count = fIdx;
+    this.lawnFoliageTotal = fIdx;
+    const initCap = PERF.tier === 'ultra' ? 240 : PERF.tier === 'balanced' ? 140 : 80;
+    this.lawnFoliageMesh.count = Math.min(fIdx, initCap);
     this.lawnFoliageMesh.instanceMatrix.needsUpdate = true;
     if (this.lawnFoliageMesh.instanceColor) this.lawnFoliageMesh.instanceColor.needsUpdate = true;
     this.outdoorGroup.add(this.lawnFoliageMesh);
@@ -773,23 +841,26 @@ export class PlazaStage {
   }
 
   private buildPropsWithAngles(): void {
+    const extraSh = PERF.spec.extraPropShadow;
     // 1. 左侧 Blender 精雕弧形热带软陶椰子树（完整将翠绿弯曲羽叶收进左上天空框景！）
-    const palm = buildDioramaProp('prop:plaza_palm', { castShadow: true, receiveShadow: true });
+    const palm = buildDioramaProp('prop:plaza_palm', { castShadow: extraSh, receiveShadow: true });
     if (palm) {
       palm.position.set(-2.55, -0.22, -3.55);
       palm.scale.setScalar(0.70);
       palm.rotation.set(0.05, 0.35, -0.14);
       this.outdoorGroup.add(palm);
       this.palmGroupRef = palm;
+      this.extraShadowProps.push(palm);
     }
 
     // 2. 右侧 Blender 精雕红白条纹圆润帆布露营帐篷 + 木箱 + 战术油桶
-    const tent = buildDioramaProp('prop:plaza_tent', { castShadow: true, receiveShadow: true });
+    const tent = buildDioramaProp('prop:plaza_tent', { castShadow: extraSh, receiveShadow: true });
     if (tent) {
       tent.position.set(1.88, 0.0, -1.08);
       tent.rotation.y = -0.68;
       tent.scale.setScalar(1.02);
       this.outdoorGroup.add(tent);
+      this.extraShadowProps.push(tent);
     }
   }
 
@@ -873,9 +944,26 @@ export class PlazaStage {
   }
 
   private buildSunbeamMotes(): void {
-    // 单 Draw Call 40 粒菲涅尔柔焦光晕丁达尔阳光金尘 / 机库冷青浮尘（中心暖亮边缘羽化，绝无生硬白圆点！）
+    // 单 Draw Call 40 粒 GPU 顶点漂浮丁达尔阳光金尘 / 机库冷青浮尘（0 每帧 CPU 循环 + 0 矩阵上传！）
     const COUNT = 40;
-    const geo = new THREE.IcosahedronGeometry(0.036, 1);
+    const geo = new THREE.IcosahedronGeometry(0.036, 0);
+    const baseArr = new Float32Array(COUNT * 4);
+    const animArr = new Float32Array(COUNT * 2);
+    let seed = 0x243f6a88;
+    const rnd = () => {
+      seed = (Math.imul(seed ^ (seed >>> 15), 0x85ebca6b) + 0xc2b2ae35) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < COUNT; i++) {
+      baseArr[i * 4] = (rnd() - 0.56) * 5.2;
+      baseArr[i * 4 + 1] = 0.32 + rnd() * 2.15;
+      baseArr[i * 4 + 2] = -2.4 + rnd() * 3.8;
+      baseArr[i * 4 + 3] = 0.52 + rnd() * 1.05;
+      animArr[i * 2] = 0.22 + rnd() * 0.42;
+      animArr[i * 2 + 1] = rnd() * Math.PI * 2;
+    }
+    geo.setAttribute('aMoteBase', new THREE.InstancedBufferAttribute(baseArr, 4));
+    geo.setAttribute('aMoteAnim', new THREE.InstancedBufferAttribute(animArr, 2));
     this.sunMotesMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -883,33 +971,42 @@ export class PlazaStage {
       uniforms: {
         uCol: { value: new THREE.Color(0xffe49c) },
         uOpacity: { value: 0.56 },
+        uTime: { value: 0 },
+        uIsHangar: { value: 0 },
       },
       vertexShader: `
+        attribute vec4 aMoteBase;
+        attribute vec2 aMoteAnim;
+        uniform float uTime;
+        uniform float uIsHangar;
         varying vec3 vNrm;
         varying vec3 vView;
         void main() {
-          vec4 mv = vec4(position, 1.0);
-          vec3 objN = normal;
-          #ifdef USE_INSTANCING
-            mv = instanceMatrix * mv;
-            objN = mat3(instanceMatrix) * objN;
-          #endif
-          mv = modelViewMatrix * mv;
-          vNrm = normalize(normalMatrix * objN);
+          float spd = aMoteAnim.x;
+          float ph = aMoteAnim.y;
+          float t = uTime * spd + ph;
+          float mx = mix(aMoteBase.x + sin(t * 0.7) * 0.26, aMoteBase.x * 0.42 + sin(t * 0.9) * 0.14, uIsHangar);
+          float my = 0.28 + mod(aMoteBase.y + uTime * 0.08 * spd, 2.15);
+          float mz = mix(aMoteBase.z + cos(t * 0.65) * 0.18, 0.52 + (aMoteBase.z + 0.5) * 0.28, uIsHangar);
+          float pulse = aMoteBase.w * (0.55 + 0.45 * sin(uTime * 2.2 + ph * 2.0));
+          vec3 p = position * pulse + vec3(mx, my, mz);
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          vNrm = normalize(normalMatrix * normal);
           vView = normalize(-mv.xyz);
           gl_Position = projectionMatrix * mv;
         }
       `,
       fragmentShader: `
-        precision highp float;
+        precision mediump float;
         uniform vec3 uCol;
         uniform float uOpacity;
         varying vec3 vNrm;
         varying vec3 vView;
         void main() {
           float ndv = clamp(dot(normalize(vNrm), normalize(vView)), 0.0, 1.0);
-          float softOrb = pow(ndv, 2.8);
-          float core = pow(ndv, 7.0) * 0.65;
+          float n2 = ndv * ndv;
+          float softOrb = n2 * ndv;
+          float core = (n2 * n2 * softOrb) * 0.65;
           gl_FragColor = vec4(uCol * (1.25 + core), softOrb * uOpacity);
         }
       `,
@@ -917,21 +1014,9 @@ export class PlazaStage {
     this.sunMotesMesh = new THREE.InstancedMesh(geo, this.sunMotesMat, COUNT);
     this.sunMotesMesh.frustumCulled = false;
     this.sunMotesMesh.renderOrder = 8;
-    let seed = 0x243f6a88;
-    const rnd = () => {
-      seed = (Math.imul(seed ^ (seed >>> 15), 0x85ebca6b) + 0xc2b2ae35) >>> 0;
-      return seed / 4294967296;
-    };
-    for (let i = 0; i < COUNT; i++) {
-      this.sunMotesBase.push({
-        x: (rnd() - 0.56) * 5.2,
-        y: 0.32 + rnd() * 2.15,
-        z: -2.4 + rnd() * 3.8,
-        spd: 0.22 + rnd() * 0.42,
-        ph: rnd() * Math.PI * 2,
-        sc: 0.52 + rnd() * 1.05,
-      });
-    }
+    const idMat = new THREE.Matrix4();
+    for (let i = 0; i < COUNT; i++) this.sunMotesMesh.setMatrixAt(i, idMat);
+    this.sunMotesMesh.instanceMatrix.needsUpdate = true;
     this.disposables.push(geo, this.sunMotesMat);
     this.root.add(this.sunMotesMesh);
   }
@@ -1130,6 +1215,7 @@ export class PlazaStage {
   syncRoster(save: SaveData, previewHeroId?: HeroId): void {
     const targetHero = previewHeroId ?? save.captainId;
     if (this.shownHeroId !== targetHero) {
+      const hadPrev = this.shownHeroId !== null;
       this.shownHeroId = targetHero;
       this.captainRig?.dispose();
       const sp = HERO_SPECS[targetHero];
@@ -1139,11 +1225,19 @@ export class PlazaStage {
         slot: sp.slot,
         weapon: sp.favWeapon,
       });
+      this.captainLife = new CharacterLifeClock(this.captainRig.charId, 0.37);
       this.captainHoldEuler = applyShowcaseWeaponPose(this.captainRig, sp.favWeapon);
       this.captainAnchor.add(this.captainRig.root);
       const baseSc = 0.96 * sp.bodyScale;
       this.captainAnchor.scale.setScalar(baseSc);
-      this.squashSp.kick(3.5);
+      if (hadPrev) {
+        // 切换英雄时优雅跃降落台缓冲亮相！
+        this.jumpY = 0.38;
+        this.jumpVy = -1.6;
+        this.squashSp.kick(3.4);
+      } else {
+        this.squashSp.kick(3.2);
+      }
     }
 
     const unlockedOthers = HERO_IDS.filter(id => id !== targetHero && save.heroes[id]?.unlocked).slice(0, 2);
@@ -1152,6 +1246,8 @@ export class PlazaStage {
       this.squadSig = sig;
       for (const r of this.squadRigs) r.dispose();
       this.squadRigs = [];
+      this.squadLives = [];
+      this.squadBaseYaws = [];
       this.squadHoldEulers = [];
       for (const sm of this.squadShadows) sm.removeFromParent();
       this.squadShadows = [];
@@ -1176,6 +1272,8 @@ export class PlazaStage {
         rig.root.scale.setScalar(0.72 * sp.bodyScale);
         this.squadGroup.add(rig.root);
         this.squadRigs.push(rig);
+        this.squadLives.push(new CharacterLifeClock(rig.charId, 4.1 + i * 2.7));
+        this.squadBaseYaws.push(syaw);
 
         const sh = this.captainShadow.clone();
         sh.position.set(sx, sy + 0.005, sz);
@@ -1200,11 +1298,14 @@ export class PlazaStage {
 
   triggerHeroEmote(emoteId: EmoteId = 'laugh'): void {
     this.activePreviewEmote = emoteId;
-    if (this.jumpY <= 0.05 && emoteId !== 'sweat' && emoteId !== 'yawn') {
-      this.jumpVy = emoteId === 'bye' ? 4.6 : 3.8;
+    if (this.jumpY <= 0.05 && emoteId !== 'sweat' && emoteId !== 'yawn' && emoteId !== 'salute') {
+      this.jumpVy = emoteId === 'bye' ? 4.5 : 3.6;
     }
-    this.emoteTimer = 1.45;
-    this.squashSp.kick(4.2);
+    this.emoteDur = 1.65;
+    this.emoteTimer = this.emoteDur;
+    this.squadCheerT = 1.05;
+    this.captainLife?.cancelFidget();
+    this.squashSp.kick(emoteId === 'sweat' ? -3.0 : 4.2);
     const p = V3(0, PLAZA_Y + 0.26, 0.52);
     fxRing(p, 0x1cf2ff, 1.32, { billboard: false, life: 0.35, width: 0.2, bright: 2.1 });
     fxSparks(V3(0, PLAZA_Y + 1.1, 0.62), 0xffdf6b, 12, 3.8, { life: 0.35, hot: true });
@@ -1299,9 +1400,12 @@ export class PlazaStage {
       slot: sp.slot,
       weapon: sp.favWeapon,
     });
+    this.rewardHeroLife = new CharacterLifeClock(this.rewardHeroRig.charId, 7.77);
     this.rewardHoldEuler = applyShowcaseWeaponPose(this.rewardHeroRig, sp.favWeapon);
     this.rewardHeroAnchor.add(this.rewardHeroRig.root);
     this.rewardPopT = 0.01;
+    this.rewardLanded = false;
+    this.rewardSquashSp.kick(3.8);
     return 'opened';
   }
 
@@ -1343,16 +1447,7 @@ export class PlazaStage {
         f.rotation.z = (f.userData.baseRz as number) + Math.sin(time * 1.9 + i * 0.7) * 0.055;
       }
       if (this.lawnFoliageMesh) {
-        for (let i = 0; i < this.lawnFoliageBase.length; i++) {
-          const b = this.lawnFoliageBase[i];
-          this._folPos.set(b.x, b.y, b.z);
-          this._folEuler.set(0, b.ry, Math.sin(time * 2.4 + b.x * 1.7 + b.z) * b.sway);
-          this._folQuat.setFromEuler(this._folEuler);
-          this._folScl.set(b.sx, b.sy, b.sz);
-          this._folM4.compose(this._folPos, this._folQuat, this._folScl);
-          this.lawnFoliageMesh.setMatrixAt(i, this._folM4);
-        }
-        this.lawnFoliageMesh.instanceMatrix.needsUpdate = true;
+        this.foliageTimeUniform.value = time;
       }
       this.bannerCloth.rotation.z = Math.sin(time * 2.6) * 0.06;
       this.bannerCloth.rotation.x = Math.cos(time * 2.1) * 0.05;
@@ -1380,26 +1475,14 @@ export class PlazaStage {
       this.hangarFloor.visible = false;
     }
 
-    // 同步丁达尔阳光金尘（A1 广场）与摄影棚冷青聚光浮尘（B1 机库）
+    // 同步丁达尔阳光金尘（A1 广场）与摄影棚冷青聚光浮尘（B1 机库，100% GPU 顶点动画！）
     if (this.sunMotesMesh) {
       this.sunMotesMesh.visible = !showChest;
       if (this.sunMotesMesh.visible) {
         (this.sunMotesMat.uniforms.uCol.value as THREE.Color).setHex(isHangar ? 0x6ce4ff : 0xffe49c);
         this.sunMotesMat.uniforms.uOpacity.value = isHangar ? 0.22 : 0.26;
-        this._folQuat.identity();
-        for (let i = 0; i < this.sunMotesBase.length; i++) {
-          const m = this.sunMotesBase[i];
-          const t = time * m.spd + m.ph;
-          const mx = isHangar ? m.x * 0.42 + Math.sin(t * 0.9) * 0.14 : m.x + Math.sin(t * 0.7) * 0.26;
-          const my = 0.28 + ((((m.y + time * 0.08 * m.spd) % 2.15) + 2.15) % 2.15);
-          const mz = isHangar ? 0.52 + (m.z + 0.5) * 0.28 : m.z + Math.cos(t * 0.65) * 0.18;
-          const pulse = m.sc * (0.55 + 0.45 * Math.sin(time * 2.2 + m.ph * 2.0));
-          this._folPos.set(mx, my, mz);
-          this._folScl.setScalar(pulse);
-          this._folM4.compose(this._folPos, this._folQuat, this._folScl);
-          this.sunMotesMesh.setMatrixAt(i, this._folM4);
-        }
-        this.sunMotesMesh.instanceMatrix.needsUpdate = true;
+        this.sunMotesMat.uniforms.uTime.value = time;
+        this.sunMotesMat.uniforms.uIsHangar.value = isHangar ? 1 : 0;
       }
     }
 
@@ -1442,147 +1525,89 @@ export class PlazaStage {
       this.chestLidAngle += (targetLid - this.chestLidAngle) * Math.min(1, stepDt * 14);
       this.chestLidPivot.rotation.x = this.chestLidAngle;
 
-      // 奖励英雄从宝箱口向上抛物线跃出，稳稳落在宝箱正前方 C 位展示台（z = +0.58，绝不穿插箱体！）
-      if (this.chestOpened && this.rewardHeroRig) {
-        this.rewardPopT = Math.min(1, this.rewardPopT + stepDt * 2.6);
+      // 奖励英雄从宝箱口向上旋转抛物线跃出，落地重压弹起后持续欢呼挥翅与眯眼大笑！
+      if (this.chestOpened && this.rewardHeroRig && this.rewardHeroLife) {
+        this.rewardPopT = Math.min(1, this.rewardPopT + stepDt * 2.4);
         const k = this.rewardPopT;
-        const arcY = Math.sin(k * Math.PI) * 0.72;
-        const landY = 0.08 + (1 - k) * 0.48 + arcY + (k >= 1 ? Math.sin(time * 3.8) * 0.03 : 0);
+        if (k >= 1 && !this.rewardLanded) {
+          this.rewardLanded = true;
+          this.rewardSquashSp.kick(-4.6);
+        }
+        const arcY = Math.sin(k * Math.PI) * 0.78;
+        const landY = 0.08 + (1 - k) * 0.48 + arcY;
         const landZ = k * 0.62;
         const sc = 0.25 + 0.72 * (1 - Math.pow(1 - k, 3));
         this.rewardHeroAnchor.position.set(0, landY, landZ);
         this.rewardHeroAnchor.scale.setScalar(sc);
-        this.rewardHeroRig.turnGroup.rotation.y = 0.28 + Math.sin(time * 2.2) * 0.48;
-        const rB = this.rewardHeroRig.bones;
-        if (rB.wingL && rB.wingR) {
-          rB.wingL.rotation.set(-0.24 + Math.sin(time * 16) * 0.18, 0, 0.48 + Math.sin(time * 16) * 0.28);
-          rB.wingR.rotation.set(
-            this.rewardHoldEuler.x + Math.sin(time * 12) * 0.08,
-            this.rewardHoldEuler.y,
-            this.rewardHoldEuler.z - Math.abs(Math.sin(time * 12)) * 0.12,
-          );
-        }
-        if (rB.jaw) {
-          rB.jaw.rotation.x = 0.24 + Math.abs(Math.sin(time * 8)) * 0.14;
-        }
+
+        const spinOut = (1 - Math.pow(1 - k, 3)) * Math.PI * 2;
+        const rSq = this.rewardSquashSp.step(0, stepDt);
+        updateShowcaseRig(this.rewardHeroRig, this.rewardHeroLife, stepDt, time, {
+          baseYaw: 0.24 + (k < 1 ? spinOut : Math.sin(time * 2.2) * 0.36),
+          holdEuler: this.rewardHoldEuler,
+          jumpY: k < 1 ? arcY : 0,
+          squash: rSq,
+          cheerAmt: k >= 1 ? 1.0 : 0.4,
+          intensity: 1.0,
+        });
       }
       return;
     }
 
-    if (this.captainRig) {
+    // 追踪转盘拖拽角速度，赋予主角真实惯性侧倾与头部滞后跟随！
+    const rawYawVel = stepDt > 0.001 ? (this.heroYaw - this.lastHeroYaw) / stepDt : 0;
+    this.lastHeroYaw = this.heroYaw;
+    this.yawVelSmooth = dampExp(this.yawVelSmooth, Math.max(-8, Math.min(8, rawYawVel)), 10, stepDt);
+    this.squadCheerT = Math.max(0, this.squadCheerT - stepDt);
+
+    if (this.captainRig && this.captainLife) {
       if (this.jumpY > 0 || this.jumpVy !== 0) {
         this.jumpVy -= 15.5 * stepDt;
         this.jumpY += this.jumpVy * stepDt;
         if (this.jumpY <= 0) {
           this.jumpY = 0;
           this.jumpVy = 0;
-          this.squashSp.kick(-3.2);
+          this.squashSp.kick(-3.4);
+          this.captainLife.triggerBlink();
         }
       }
       this.emoteTimer = Math.max(0, this.emoteTimer - stepDt);
 
-      const sq = this.squashSp.step(0, stepDt) * 0.04;
-      const br = Math.sin(time * 2.8) * 0.024;
+      const sq = this.squashSp.step(0, stepDt);
       const sp = HERO_SPECS[this.shownHeroId ?? 'snowball'];
       const modeMul = isHangar ? 1.04 : 1.0;
       const baseSc = 0.96 * sp.bodyScale * modeMul;
       this.captainAnchor.position.set(0, 0.245 + this.jumpY, 0.52);
-      this.captainAnchor.scale.set(
-        baseSc * (1 - sq * 0.5 - br * 0.4),
-        baseSc * (1 + sq + br),
-        baseSc * (1 - sq * 0.5 - br * 0.4),
-      );
+      this.captainAnchor.scale.setScalar(baseSc);
       this.captainShadow.scale.setScalar(Math.max(0.45, 1 - this.jumpY * 0.38));
 
       const em = this.emoteTimer > 0 ? this.activePreviewEmote : null;
-      const yawExtra =
-        em === 'taunt'
-          ? Math.PI * 0.72 + Math.sin(time * 22) * 0.35
-          : em === 'dizzy'
-            ? Math.sin(time * 9) * 0.42
-            : 0;
-      this.captainRig.turnGroup.rotation.y = this.heroYaw + Math.sin(time * 1.1) * 0.04 + yawExtra;
-      this.captainRig.turnGroup.rotation.z =
-        em === 'question'
-          ? 0.26
-          : em === 'sweat'
-            ? Math.sin(time * 42) * 0.1
-            : em === 'dizzy'
-              ? Math.cos(time * 11) * 0.18
-              : 0;
-      const B = this.captainRig.bones;
-      const tightHead = !B.neck;
-      if (B.head) {
-        if (em === 'question') {
-          B.head.rotation.set(0.03, tightHead ? 0.06 : 0.10, tightHead ? 0.08 : 0.12);
-        } else if (em === 'laugh') {
-          B.head.rotation.set((tightHead ? -0.07 : -0.14) + Math.sin(time * 20) * (tightHead ? 0.04 : 0.09), 0, 0);
-        } else if (em === 'sweat') {
-          B.head.rotation.set(tightHead ? 0.05 : 0.10, Math.sin(time * 36) * (tightHead ? 0.05 : 0.10), 0);
-        } else {
-          B.head.rotation.set(Math.sin(time * 1.8) * (tightHead ? 0.025 : 0.04), Math.cos(time * 1.2) * (tightHead ? 0.045 : 0.07), 0);
-        }
-      }
-      if (B.neck) {
-        B.neck.rotation.set(Math.sin(time * 2.1) * 0.06, 0, 0);
-      }
-      if (B.wingL && B.wingR) {
-        const h = this.captainHoldEuler;
-        const airborne = this.jumpY > 0.02;
-        if (airborne) {
-          const fl = Math.sin(time * 30);
-          B.wingL.rotation.set(-0.22 + fl * 0.14, 0, 0.58 + fl * 0.34);
-          B.wingR.rotation.set(h.x - 0.10 + fl * 0.08, h.y, h.z - 0.18 - fl * 0.12);
-        } else if (em === 'laugh' || em === 'bye') {
-          const fl = Math.sin(time * 28);
-          B.wingL.rotation.set(-0.42 + fl * 0.25, 0, 0.62 + fl * 0.36);
-          B.wingR.rotation.set(h.x - 0.08 + fl * 0.09, h.y, h.z - 0.10 - Math.abs(fl) * 0.10);
-        } else if (em === 'sweat') {
-          const fl = Math.sin(time * 36);
-          B.wingL.rotation.set(-0.78 + fl * 0.14, 0, 0.52 + fl * 0.12);
-          B.wingR.rotation.set(h.x - 0.14 + fl * 0.08, h.y, h.z - 0.08);
-        } else if (em === 'salute') {
-          B.wingL.rotation.set(-0.88, 0, 0.64);
-          B.wingR.rotation.set(h.x, h.y, h.z);
-        } else if (em === 'taunt') {
-          const fl = Math.sin(time * 22);
-          B.wingL.rotation.set(0.15 + fl * 0.22, 0, 0.44 + Math.abs(fl) * 0.24);
-          B.wingR.rotation.set(h.x + fl * 0.08, h.y, h.z - 0.08);
-        } else {
-          // 柔和待机呼吸：右翅保持稳固托枪微晃，左翅自然随呼吸轻摆（0 缩放、0 脱节！）
-          B.wingL.rotation.set(Math.sin(time * 2.4) * 0.05, 0, 0.06 + Math.sin(time * 2.8) * 0.04);
-          B.wingR.rotation.set(h.x + Math.sin(time * 2.4) * 0.04, h.y, h.z + Math.cos(time * 2.2) * 0.03);
-        }
-      } else if (B.wings) {
-        B.wings.scale.set(1, 1, 1);
-        B.wings.rotation.x = Math.sin(time * 2.8) * 0.06;
-      }
-      if (B.jaw) {
-        B.jaw.rotation.x =
-          em === 'yawn'
-            ? 0.44
-            : em === 'laugh' || em === 'sweat'
-              ? 0.24 + Math.abs(Math.sin(time * 22)) * 0.18
-              : em
-                ? 0.18
-                : 0;
-      }
+      const emProg = em ? 1 - this.emoteTimer / Math.max(0.1, this.emoteDur) : 0;
+      updateShowcaseRig(this.captainRig, this.captainLife, stepDt, time, {
+        baseYaw: this.heroYaw,
+        holdEuler: this.captainHoldEuler,
+        jumpY: this.jumpY,
+        squash: sq,
+        yawVel: this.yawVelSmooth,
+        emote: em,
+        emoteProgress: emProg,
+        intensity: 1.0,
+      });
     }
 
     for (let i = 0; i < this.squadRigs.length; i++) {
       const r = this.squadRigs[i];
-      const b = Math.sin(time * 3.1 + i * 1.4) * 0.025;
-      r.turnGroup.scale.set(1 - b * 0.4, 1 + b, 1 - b * 0.4);
-      if (r.bones.head) {
-        r.bones.head.rotation.y = Math.sin(time * 1.6 + i) * (r.bones.neck ? 0.12 : 0.06);
-      }
-      if (r.bones.wingL && r.bones.wingR) {
-        const sh = this.squadHoldEulers[i];
-        r.bones.wingL.rotation.set(Math.sin(time * 2.2 + i) * 0.04, 0, 0.06 + Math.sin(time * 2.6 + i) * 0.04);
-        if (sh) {
-          r.bones.wingR.rotation.set(sh.x + Math.sin(time * 2.2 + i) * 0.035, sh.y, sh.z + Math.cos(time * 2.0 + i) * 0.025);
-        }
-      }
+      const life = this.squadLives[i];
+      if (!life) continue;
+      // 左侧队友略向右看队长、右侧队友略向左看队长；队长触发嘲讽时队友一起蹦跶起哄！
+      const lookCenter = i === 0 ? -0.14 : 0.14;
+      updateShowcaseRig(r, life, stepDt, time, {
+        baseYaw: this.squadBaseYaws[i] ?? (i === 0 ? 0.38 : -0.38),
+        holdEuler: this.squadHoldEulers[i] ?? null,
+        cheerAmt: this.squadCheerT > 0 ? Math.min(1, this.squadCheerT * 1.4) : 0,
+        lookAtYaw: this.squadCheerT > 0 ? lookCenter * 2.0 : lookCenter,
+        intensity: 0.88,
+      });
     }
   }
 

@@ -7,7 +7,13 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { VoxChar } from '../look/voxkit';
 import { glow } from '../look/toon';
-import { createActorPbrMat, createSmoothActorPbrMat, getSharedPbrMat, type ActorPbrMaterial } from '../look/pbr';
+import {
+  createActorPbrMat,
+  createSmoothActorDepthMat,
+  createSmoothActorPbrMat,
+  getSharedPbrMat,
+  type ActorPbrMaterial,
+} from '../look/pbr';
 import type { Bone } from '../actors/rig';
 import type { BirdKind, SpeciesId, WeaponId } from '../../core/worm/data';
 import { buildWeaponMesh } from './weapons3d';
@@ -302,7 +308,35 @@ function appendBoxesIntoVoxGeo(
   baseGeo.computeBoundingSphere();
 }
 
+export interface ElasticRigPose {
+  /** 脊柱与头颈联动角（弧度）：x>0 点头前倾, y>0 左转, z>0 向左歪头 */
+  spineX?: number;
+  spineY?: number;
+  spineZ?: number;
+  /** 颈部额外伸缩/探出偏移（米）：z>0 大鹅伸脖前探, y>0 挺胸拔高, y<0 缩脖抱头 */
+  neckShiftX?: number;
+  neckShiftY?: number;
+  neckShiftZ?: number;
+  /** 左脚蹼 (+X): [pitchX, liftY, strideZ, rollZ] */
+  footL?: [number, number, number, number];
+  /** 右脚蹼 (-X): [pitchX, liftY, strideZ, rollZ] */
+  footR?: [number, number, number, number];
+  /** 翘尾摆动: [yawWag, pitchBob] */
+  tailYaw?: number;
+  tailPitch?: number;
+  /** 眼睛微表情: blink(0..1), moodSquint(-1怒..+1开心笑), scale(0.7..1.35), lookX(-1..1), lookY(-1..1) */
+  blink?: number;
+  eyeMood?: number;
+  eyeScale?: number;
+  eyeLookX?: number;
+  eyeLookY?: number;
+  /** 受击平滑闪白强度 (0..1) */
+  flash?: number;
+}
+
 export interface WormRig {
+  charId: string;
+  isDuckov: boolean;
   species: SpeciesId;
   bird: BirdKind;
   veggieCurved: boolean;
@@ -318,6 +352,7 @@ export interface WormRig {
   pupilL: THREE.Group;
   pupilR: THREE.Group;
   syncFace(): void;
+  applyElasticPose(pose: ElasticRigPose): void;
   jetpackGroup: THREE.Group;
   jetFlameL: THREE.Mesh;
   jetFlameR: THREE.Mesh;
@@ -353,6 +388,11 @@ export const WEAPON_BATTLE_SPEC: Record<WeaponId, WeaponBattleSpec> = {
   airstrike: { scale: 0.72, fwd: 0.02, up:  0.01, outZ:  0.05, wingPitchScale: 0.24 },
   sheep:     { scale: 0.70, fwd: 0.04, up:  0.02, outZ:  0.04, wingPitchScale: 0.24 },
   jetpack:   { scale: 0.84, fwd: 0.00, up:  0.00, outZ:  0.00, wingPitchScale: 0.00 },
+  drill:     { scale: 0.68, fwd: 0.02, up: -0.04, outZ:  0.03, wingPitchScale: 0.22 },
+  girder:    { scale: 0.66, fwd: 0.02, up:  0.02, outZ:  0.04, wingPitchScale: 0.26 },
+  rope:      { scale: 0.68, fwd: 0.02, up:  0.01, outZ:  0.03, wingPitchScale: 0.68 },
+  parachute: { scale: 0.72, fwd: 0.01, up:  0.02, outZ:  0.04, wingPitchScale: 0.22 },
+  teleport:  { scale: 0.72, fwd: 0.02, up:  0.01, outZ:  0.05, wingPitchScale: 0.24 },
 };
 
 interface ShowcaseWeaponPoseSpec {
@@ -377,6 +417,11 @@ const SHOWCASE_WEAPON_POSE: Record<WeaponId, ShowcaseWeaponPoseSpec> = {
   airstrike: { wingEuler: [-0.92, 0, -0.38], weaponBellyEuler: [0, -0.28, 0.10], gripOffset: [-0.010, -0.012, 0.022], scale: 0.68 },
   sheep:     { wingEuler: [-0.88, 0, -0.36], weaponBellyEuler: [0, -1.76, 0.08], gripOffset: [-0.014, -0.014, 0.026], scale: 0.66 },
   jetpack:   { wingEuler: [ 0.00, 0,  0.00], weaponBellyEuler: [0,  0.00, 0.00], gripOffset: [ 0.000,  0.000, 0.000], scale: 0.84 },
+  drill:     { wingEuler: [-0.84, 0, -0.36], weaponBellyEuler: [0, -1.80, -0.30], gripOffset: [-0.010, -0.012, 0.018], scale: 0.66 },
+  girder:    { wingEuler: [-0.84, 0, -0.38], weaponBellyEuler: [0, -1.82, 0.24], gripOffset: [-0.010, -0.010, 0.018], scale: 0.64 },
+  rope:      { wingEuler: [-0.88, 0, -0.38], weaponBellyEuler: [0, -1.78, 0.36], gripOffset: [-0.010, -0.010, 0.018], scale: 0.66 },
+  parachute: { wingEuler: [-0.86, 0, -0.36], weaponBellyEuler: [0, -1.72, 0.14], gripOffset: [-0.010, -0.012, 0.020], scale: 0.68 },
+  teleport:  { wingEuler: [-0.92, 0, -0.38], weaponBellyEuler: [0, -0.28, 0.10], gripOffset: [-0.010, -0.012, 0.022], scale: 0.68 },
 };
 
 const _showQWing = new THREE.Quaternion();
@@ -1063,7 +1108,12 @@ function buildDuckovBlenderRig(
 
   const pBelly = piv('belly');
   const bellyBone = makeBone('belly', modelRoot, pBelly[0], pBelly[1], pBelly[2]);
-  attachPart('belly', bellyBone, solidMat, true, true);
+  const bellyMesh = attachPart('belly', bellyBone, solidMat, true, true);
+  if (bellyMesh && !isUi) {
+    const depthMat = createSmoothActorDepthMat(solidMat.rigUniforms);
+    bellyMesh.customDepthMaterial = depthMat;
+    disposables.push(depthMat);
+  }
 
   let wingGripL: THREE.Object3D | undefined;
   let wingGripR: THREE.Object3D | undefined;
@@ -1270,7 +1320,71 @@ function buildDuckovBlenderRig(
   arrowMarker.add(arrowMesh);
   root.add(arrowMarker);
 
+  const spineMeta = parts.belly?.spineMeta ?? {
+    y0: bird === 'goose' ? 0.21 : 0.155,
+    y1: bird === 'goose' ? 0.53 : 0.275,
+    yHead: pHead[1] - pBelly[1],
+    zHead: pHead[2] - pBelly[2],
+    isGoose: bird === 'goose',
+  };
+  solidMat.rigUniforms.uSpineSpec.value.set(
+    spineMeta.y0,
+    spineMeta.y1,
+    spineMeta.yHead,
+    spineMeta.zHead,
+  );
+  headBone.rotation.order = 'YXZ';
+  const headRestP = headBone.rest ? headBone.rest.p.clone() : headBone.position.clone();
+  const spineLen = Math.max(0.08, spineMeta.yHead - spineMeta.y0);
+  const maxSpX = spineMeta.isGoose ? 0.56 : 0.36;
+  const maxSpY = spineMeta.isGoose ? 0.64 : 0.48;
+  const maxSpZ = spineMeta.isGoose ? 0.42 : 0.34;
+  const maxShZ = spineMeta.isGoose ? 0.13 : 0.042;
+  const maxShY = spineMeta.isGoose ? 0.065 : 0.036;
+  const clampR = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+  const applyElasticPose = (pose: ElasticRigPose) => {
+    const u = solidMat.rigUniforms;
+    const spX = clampR(pose.spineX ?? 0, -maxSpX, maxSpX);
+    const spY = clampR(pose.spineY ?? 0, -maxSpY, maxSpY);
+    const spZ = clampR(pose.spineZ ?? 0, -maxSpZ, maxSpZ);
+    const shX = clampR(pose.neckShiftX ?? 0, -0.05, 0.05);
+    const shY = clampR(pose.neckShiftY ?? 0, -maxShY, maxShY);
+    const shZ = clampR(pose.neckShiftZ ?? 0, -0.055, maxShZ);
+
+    const dx = -Math.sin(spZ * 0.55) * spineLen * 0.58 + shX;
+    const dz = Math.sin(spX * 0.55) * spineLen * 0.64 + shZ;
+    const dy = -(1 - Math.cos(spX * 0.55) * Math.cos(spZ * 0.55)) * spineLen * 0.36 + shY;
+
+    u.uSpineRot.value.set(spX, spY, spZ);
+    u.uSpineShift.value.set(dx, dy, dz);
+    if (!bones.neck) {
+      headBone.position.set(headRestP.x + dx, headRestP.y + dy, headRestP.z + dz);
+      headBone.rotation.set(spX, spY, spZ, 'YXZ');
+    }
+
+    const fL = pose.footL;
+    if (fL) u.uFootL.value.set(fL[0], fL[1], fL[2], fL[3]);
+    else u.uFootL.value.set(0, 0, 0, 0);
+
+    const fR = pose.footR;
+    if (fR) u.uFootR.value.set(fR[0], fR[1], fR[2], fR[3]);
+    else u.uFootR.value.set(0, 0, 0, 0);
+
+    u.uTailWag.value.set(pose.tailYaw ?? 0, pose.tailPitch ?? 0, 0, 0);
+    u.uEyeState.value.set(
+      clampR(pose.blink ?? 0, 0, 1),
+      clampR(pose.eyeMood ?? 0, -1, 1),
+      clampR(pose.eyeScale ?? 1, 0.65, 1.35),
+      clampR(pose.eyeLookY ?? 0, -1, 1),
+    );
+    u.uEyeLookX.value = clampR(pose.eyeLookX ?? 0, -1, 1);
+    u.uFlash.value = clampR(pose.flash ?? 0, 0, 1);
+  };
+
   return {
+    charId,
+    isDuckov: true,
     species,
     bird,
     veggieCurved: false,
@@ -1286,6 +1400,7 @@ function buildDuckovBlenderRig(
     pupilL,
     pupilR,
     syncFace,
+    applyElasticPose,
     jetpackGroup,
     jetFlameL,
     jetFlameR,
@@ -1567,7 +1682,21 @@ export function buildWormRig(
   arrowMarker.add(arrowMesh);
   root.add(arrowMarker);
 
+  const applyElasticPose = (pose: ElasticRigPose) => {
+    solidMat.rigUniforms.uFlash.value = Math.max(0, Math.min(1, pose.flash ?? 0));
+    if (built.bones.head) {
+      built.bones.head.rotation.x += (pose.spineX ?? 0) * 0.65;
+      built.bones.head.rotation.y += (pose.spineY ?? 0) * 0.65;
+      built.bones.head.rotation.z += (pose.spineZ ?? 0) * 0.65;
+    }
+    const blink = Math.max(0, Math.min(1, pose.blink ?? 0));
+    const esc = Math.max(0.7, Math.min(1.3, pose.eyeScale ?? 1));
+    pupilL.scale.set(esc, esc * (1 - blink * 0.85), 1);
+  };
+
   return {
+    charId: species === 'worm' ? 'char:worm' : resolveDuckovCharId(team, bird, hat, slot, isBoss),
+    isDuckov: false,
     species,
     bird,
     veggieCurved: false,
@@ -1583,6 +1712,7 @@ export function buildWormRig(
     pupilL,
     pupilR,
     syncFace,
+    applyElasticPose,
     jetpackGroup,
     jetFlameL,
     jetFlameR,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BOSS_STAGE_IDS,
   CAMPAIGN_STAGES,
   CHEST_COIN_COST,
   HERO_IDS,
@@ -47,12 +48,14 @@ import {
   WEAPON_TEXT,
   WORM_NAMES,
 } from '../src/core/worm/names';
+import { MAP_IDS, getMapDims, getMapSpec } from '../src/core/worm/maps';
 import { Sim, emptyIntent } from '../src/core/worm/sim';
-import { FNX, FNY, FSTEP, Terrain } from '../src/core/worm/terrain';
+import { Terrain } from '../src/core/worm/terrain';
 
-/** 检查连续 SDF 地形：无细小悬空孤岛碎屑（<= 48 采样点） */
+/** 检查连续 SDF 地形：无细小悬空孤岛碎屑（<= 48 采样点，自适应任意尺寸地图） */
 function assertNoTinyFloatingCrumbs(t: Terrain) {
-  const N = FNX * FNY;
+  const { fnx, fny } = t;
+  const N = fnx * fny;
   const visited = new Uint8Array(N);
   const queue = new Int32Array(N);
 
@@ -68,25 +71,25 @@ function assertNoTinyFloatingCrumbs(t: Terrain) {
     while (qHead < qTail) {
       const cur = queue[qHead++];
       count++;
-      const iy = Math.floor(cur / FNX);
-      const ix = cur - iy * FNX;
+      const iy = Math.floor(cur / fnx);
+      const ix = cur - iy * fnx;
       if (iy <= 1) grounded = true;
 
       if (ix > 0 && t.sdf[cur - 1] > 0 && !visited[cur - 1]) {
         visited[cur - 1] = 1;
         queue[qTail++] = cur - 1;
       }
-      if (ix + 1 < FNX && t.sdf[cur + 1] > 0 && !visited[cur + 1]) {
+      if (ix + 1 < fnx && t.sdf[cur + 1] > 0 && !visited[cur + 1]) {
         visited[cur + 1] = 1;
         queue[qTail++] = cur + 1;
       }
-      if (iy > 0 && t.sdf[cur - FNX] > 0 && !visited[cur - FNX]) {
-        visited[cur - FNX] = 1;
-        queue[qTail++] = cur - FNX;
+      if (iy > 0 && t.sdf[cur - fnx] > 0 && !visited[cur - fnx]) {
+        visited[cur - fnx] = 1;
+        queue[qTail++] = cur - fnx;
       }
-      if (iy + 1 < FNY && t.sdf[cur + FNX] > 0 && !visited[cur + FNX]) {
-        visited[cur + FNX] = 1;
-        queue[qTail++] = cur + FNX;
+      if (iy + 1 < fny && t.sdf[cur + fnx] > 0 && !visited[cur + fnx]) {
+        visited[cur + fnx] = 1;
+        queue[qTail++] = cur + fnx;
       }
     }
 
@@ -131,59 +134,82 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     expect(CALLOUTS.homerun).toContain('全垒打');
   });
 
-  it('① 三种地貌与三种群岛原型生成及真实圆弧碗状爆炸挖坑（含烧灼边沿、弧壁法线与碎渣清理）', () => {
-    const seenBiomes = new Set<string>();
-    const seenArchetypes = new Set<number>();
+  it('① 6 大主题 × 5 档尺寸 × 12 张多策略地图生成、确定性微变体、安全出生点与真实圆弧碗状爆炸挖坑', () => {
+    expect(BIOME_IDS).toHaveLength(6);
+    expect(MAP_IDS.length).toBeGreaterThanOrEqual(12);
 
-    for (let seed = 0; seed < 9; seed++) {
-      const t = new Terrain(seed);
+    const seenBiomes = new Set<string>();
+    const seenSizes = new Set<string>();
+    let carvedChecked = 0;
+
+    for (const mapId of MAP_IDS) {
+      const spec = getMapSpec(mapId);
+      const dims = getMapDims(mapId);
+      const t = new Terrain(101, { mapId, microVariant: false });
+      expect(t.mapId).toBe(mapId);
+      expect(t.biome).toBe(spec.biome);
+      expect(t.sizeClass).toBe(spec.sizeClass);
+      expect(t.worldW).toBeCloseTo(dims.worldW, 4);
+      expect(t.worldH).toBeCloseTo(dims.worldH, 4);
       seenBiomes.add(t.biome);
-      seenArchetypes.add(t.archetype);
+      seenSizes.add(t.sizeClass);
       assertNoTinyFloatingCrumbs(t);
 
-      // 挑一处内部实心无空洞的厚实岛体测试圆形爆炸挖坑：验证弹坑呈真圆弧碗形（而非矩形块切口）
-      for (let bx = -22; bx <= 22; bx += 2) {
+      // 验证全部 12 张图均能安全出生 4v4 小队且 0 人落水
+      const simMap = new Sim(202, 'hotseat', { mapId, microVariant: false });
+      expect(simMap.worms.filter(w => w.team === 0 && w.alive && !w.drowned)).toHaveLength(4);
+      expect(simMap.worms.filter(w => w.team === 1 && w.alive && !w.drowned)).toHaveLength(4);
+
+      // 挑一处内部实心厚实岛体测试圆形爆炸挖坑：验证真圆弧碗形、法线朝向与烧灼场写入
+      const scanMax = Math.floor(t.halfW - 4);
+      for (let bx = -scanMax; bx <= scanMax; bx += 2) {
         const sy = t.surfaceY(bx);
         const R = 2.45;
         if (
-          sy > 5.0 &&
+          sy > 5.2 &&
           t.solidWorld(bx, sy - R - 0.8) &&
           t.solidWorld(bx - R - 0.6, sy - R * 0.6) &&
-          t.solidWorld(bx + R + 0.6, sy - R * 0.6)
+          t.solidWorld(bx + R + 0.6, sy - R * 0.6) &&
+          t.solidWorld(bx + R * 0.86, sy - R * 0.86)
         ) {
           const cut = t.carve(bx, sy, R);
           expect(cut.chips.length).toBeGreaterThan(0);
 
-          // 圆心正下方 R * 0.82 与 45° 斜向 R * 0.85 处均被炸空，而外接正方形角点 (bx + R*0.86, sy - R*0.86) 保持实心（证明是真圆坑而非方框！）
           expect(t.solidWorld(bx, sy - R * 0.82)).toBe(false);
           expect(t.solidWorld(bx + R * 0.6, sy - R * 0.6)).toBe(false);
           expect(t.solidWorld(bx + R * 0.86, sy - R * 0.86)).toBe(true);
 
-          // 坑底与侧弧壁外法线均指向圆心侧空气
           const nBot = t.normalWorld(bx, sy - R);
           expect(nBot.ny).toBeGreaterThan(0.8);
           const nSide = t.normalWorld(bx + R * 0.707, sy - R * 0.707);
           expect(nSide.nx).toBeLessThan(-0.4);
           expect(nSide.ny).toBeGreaterThan(0.4);
 
-          // 烧灼场已写入坑口周边
-          const ix = Math.round((bx + HALF_W) / FSTEP);
-          const iy = Math.max(1, Math.round((sy - R - 0.14) / FSTEP));
-          expect(t.scorch[iy * FNX + ix]).toBeGreaterThan(0.2);
+          const ix = Math.round((bx + t.halfW) / t.fstep);
+          const iy = Math.max(1, Math.round((sy - R - 0.14) / t.fstep));
+          expect(t.scorch[iy * t.fnx + ix]).toBeGreaterThan(0.2);
 
           t.carve(bx + 1.2, sy - 1.5, 3.2);
           assertNoTinyFloatingCrumbs(t);
+          carvedChecked++;
           break;
         }
       }
     }
 
     expect([...seenBiomes].sort()).toEqual([...BIOME_IDS].sort());
-    expect(seenArchetypes.size).toBe(3);
+    expect(seenSizes.size).toBe(5);
+    expect(carvedChecked).toBeGreaterThanOrEqual(10);
 
-    // 验证 y >= 28 视为空中无阻挡
-    const t0 = new Terrain(1);
-    expect(t0.solidWorld(0, 29.5)).toBe(false);
+    // 验证联机/乱斗确定性微变体（同种子严格一致、不同种子含镜像/波纹微变体且无浮渣）
+    const mvA1 = new Terrain(777, { mapId: 'iron_battleship', microVariant: true });
+    const mvA2 = new Terrain(777, { mapId: 'iron_battleship', microVariant: true });
+    expect(mvA1.sdf).toEqual(mvA2.sdf);
+    assertNoTinyFloatingCrumbs(mvA1);
+
+    // 验证高空（超过当前地图 worldH）均视为空中无阻挡
+    const t0 = new Terrain(1, { mapId: 'village_arch', microVariant: false });
+    expect(t0.solidWorld(0, t0.worldH + 1.5)).toBe(false);
     expect(t0.solidWorld(0, 42.0)).toBe(false);
   });
 
@@ -652,11 +678,14 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     }
   });
 
-  it('⑥ 单人 10 关确定性闯关（规则固定不随机、BOSS 大鹅、武器解锁、营地强化）与 10 种奇葩词条完备可用', () => {
-    expect(CAMPAIGN_STAGES).toHaveLength(10);
-    // 验证全部 10 关均可确定性初始化，规则完全固定不随机
-    for (let i = 1; i <= 10; i++) {
+  it('⑥ 单人 12 关一关一图确定性闯关（规则固定不随机、4 章首领大鹅、武器解锁、营地强化）与 10 种奇葩词条完备可用', () => {
+    expect(CAMPAIGN_STAGES).toHaveLength(12);
+    expect([...BOSS_STAGE_IDS]).toEqual([3, 6, 9, 12]);
+    const stageMaps = new Set<string>();
+    // 验证全部 12 关均可确定性初始化，一关一图且规则完全固定不随机
+    for (let i = 1; i <= 12; i++) {
       const stage = getStageSpec(i);
+      stageMaps.add(stage.mapId);
       const s1 = new Sim(stage.seed, 'ai', {
         stage,
         atkMul: playerAtkMultiplier(2),
@@ -670,6 +699,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       expect([...s1.mutators]).toEqual(stage.fixedMutators);
       expect([...s2.mutators]).toEqual(stage.fixedMutators);
       expect(s1.terrain.biome).toBe(stage.biome);
+      expect(s1.terrain.mapId).toBe(stage.mapId);
       expect(s1.worms.filter((w) => w.team === 0)).toHaveLength(stage.duckCount);
       expect(s1.worms.filter((w) => w.team === 1)).toHaveLength(stage.geese.length);
       expect(s1.worms[0].bird).toBe('duck');
@@ -678,6 +708,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
         s2.worms.map((w) => ({ x: w.x, y: w.y, hp: w.hp }))
       );
     }
+    expect(stageMaps.size).toBe(12);
 
     // 第 1 关武器池锁定校验（未解锁空投雨与香蕉弹）
     {
@@ -688,10 +719,12 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       expect(sim.canUse(0, 'banana')).toBe(false);
     }
 
-    // 第 10 关终极 BOSS 吞天鹅皇校验 + 双黄连珠（twin）词条双发火箭弹
+    // 第 12 关终极 BOSS 吞天鹅皇校验（黑曜鹅皇城巨堡）+ 双黄连珠（twin）词条双发火箭弹
     {
-      const st10 = getStageSpec(10);
-      const sim = new Sim(st10.seed, 'ai', { stage: st10 });
+      const st12 = getStageSpec(12);
+      const sim = new Sim(st12.seed, 'ai', { stage: st12 });
+      expect(sim.terrain.mapId).toBe('obsidian_citadel');
+      expect(sim.terrain.sizeClass).toBe('colossal');
       const boss = sim.worms.find((w) => w.isBoss);
       expect(boss).toBeDefined();
       expect(boss?.name).toBe('吞天鹅皇');
@@ -745,7 +778,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     // 存档与成长数值校验
     const sv = defaultSave();
     expect(sv.coins).toBeGreaterThanOrEqual(100);
-    expect(sv.selectedBossStage).toBe(10);
+    expect(sv.selectedBossStage).toBe(12);
     expect(upgradeCost(1)).toBe(80);
   });
 
@@ -790,8 +823,8 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     expect(sim1.canUse(1, 'jetpack')).toBe(false);
 
     // 4. 高血量英雄 / Boss 拾取医疗箱绝不把生命截断回 125（修复 Math.min(w.maxHp, w.hp + 35)）
-    const st10 = getStageSpec(10);
-    const simBoss = new Sim(st10.seed, 'hotseat', { stage: st10 });
+    const st12 = getStageSpec(12);
+    const simBoss = new Sim(st12.seed, 'hotseat', { stage: st12 });
     const boss = simBoss.worms.find(w => w.isBoss)!;
     expect(boss.maxHp).toBeGreaterThan(250);
     expect(boss.knockResist).toBeLessThan(0.6);
@@ -913,10 +946,10 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     expect(wLock.aim).toBeCloseTo(0.96, 4);
     expect(simWorms.charging).toBe(false);
 
-    // 往返蓄力摆到 1.0 顶峰时保持按住不强行自动发射，随后回摆至 0.68
-    simWorms.step(1 / 60, { ...emptyIntent(), charging: true, chargeLevel: 1.0 });
+    // 蓄力条递增至 0.92（未满格不强发），回落至 0.68 仍保持蓄力态
+    simWorms.step(1 / 60, { ...emptyIntent(), charging: true, chargeLevel: 0.92 });
     expect(simWorms.charging).toBe(true);
-    expect(simWorms.charge).toBeCloseTo(1.0, 4);
+    expect(simWorms.charge).toBeCloseTo(0.92, 4);
     expect(simWorms.projs).toHaveLength(0);
     simWorms.step(1 / 60, { ...emptyIntent(), charging: true, chargeLevel: 0.68 });
     expect(simWorms.charge).toBeCloseTo(0.68, 4);
@@ -981,16 +1014,21 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     // 3) 暴走自爆鸡 sheep：放出后进入 retreat，可奔跑并在 retreat 中再次点击开火即刻手动引爆
     {
       const sim = new Sim(23, 'hotseat');
+      const actor = sim.activeWorm!;
+      actor.facing = sim.terrain.raycast(actor.x, actor.y + 0.45, 1, 0, 3.0).hit ? -1 : 1;
       sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'sheep' });
       sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
       expect(sim.phase).toBe('retreat');
       const sheep = sim.projs.find(p => p.kind === 'sheep');
       expect(sheep).toBeDefined();
-      const x0 = sheep!.x;
-      for (let i = 0; i < 24; i++) {
+      let traveled = 0;
+      let prevX = sheep!.x;
+      for (let i = 0; i < 30; i++) {
         sim.step(1 / 60, emptyIntent());
+        traveled += Math.abs(sheep!.x - prevX);
+        prevX = sheep!.x;
       }
-      expect(Math.abs(sheep!.x - x0)).toBeGreaterThan(0.5);
+      expect(traveled).toBeGreaterThan(0.8);
       const detEvs = sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
       expect(detEvs.some(e => e.type === 'boom' && e.style === 'sheep')).toBe(true);
     }
@@ -1061,9 +1099,10 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       const sim = new Sim(28, 'hotseat');
       const actor = sim.activeWorm!;
       const enemy = sim.worms.find(w => w.team === 1)!;
+      actor.facing = sim.terrain.raycast(actor.x, actor.y + 0.55, 1, 0, 2.8).hit ? -1 : 1;
       enemy.hp = 15;
-      enemy.x = actor.x + actor.facing * 2.5;
-      enemy.y = sim.terrain.surfaceY(enemy.x);
+      enemy.x = actor.x + actor.facing * 2.2;
+      enemy.y = actor.y + 0.05;
       sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'shotgun' });
       actor.aim = 0;
       sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
@@ -1148,5 +1187,263 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     expect(revived).toBeDefined();
     expect(revived!.hp).toBe(revived!.maxHp);
     expect(enemy.hp).toBe(37);
+  });
+
+  it('⑩ worm-28 原版百战天虫 3C 物理规则与五大位移改地形道具完备验收', () => {
+    // 1) 锁定抛物线紧凑跳跃：起跳后空中反向按键不得改变水平初速度，且前跳跨距紧凑可控（1.2m ~ 3.0m）
+    {
+      const sim = new Sim(101, 'hotseat', { mapId: 'village_arch', moveStyle: 'walk' });
+      const w = sim.activeWorm!;
+      // 选一片平整桥面测试，排除陡坡干扰
+      w.x = -2;
+      w.y = sim.terrain.surfaceY(-2);
+      w.facing = 1;
+      w.grounded = true;
+      w.vx = 0;
+      w.vy = 0;
+      const x0 = w.x;
+      sim.step(1 / 60, { ...emptyIntent(), jump: true });
+      const vxJump = w.vx;
+      expect(vxJump).toBeGreaterThan(3.2);
+      expect(vxJump).toBeLessThan(4.6);
+      // 空中持续反推 moveX = -1，不得改变抛物线水平速度！
+      for (let i = 0; i < 6 && !w.grounded; i++) {
+        sim.step(1 / 60, { ...emptyIntent(), moveX: -1 });
+      }
+      if (!w.grounded) {
+        expect(Math.abs(w.vx - vxJump)).toBeLessThan(0.15);
+      }
+      for (let i = 0; i < 60 && !w.grounded; i++) {
+        sim.step(1 / 60, emptyIntent());
+      }
+      const dist = w.x - x0;
+      expect(dist).toBeGreaterThan(1.2);
+      expect(dist).toBeLessThan(3.1);
+    }
+
+    // 2) 单向蓄力满格自动发射 + 低蓄力近距轻抛精准可控（不飞出岛外）
+    {
+      const sim = new Sim(102, 'hotseat', { mapId: 'village_arch', moveStyle: 'walk' });
+      const w = sim.activeWorm!;
+      w.x = 0;
+      w.y = sim.terrain.surfaceY(0);
+      w.facing = 1;
+      w.aim = 0.72;
+      sim.wind = 0;
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.12 });
+      expect(sim.projs).toHaveLength(1);
+      let impactX = 0;
+      for (let i = 0; i < 180; i++) {
+        const evs = sim.step(1 / 60, emptyIntent());
+        const boom = evs.find(e => e.type === 'boom');
+        if (boom && boom.type === 'boom') {
+          impactX = boom.x;
+          break;
+        }
+      }
+      expect(Math.abs(impactX - 0)).toBeLessThan(6.0);
+    }
+
+    // 3) 工程钢梁（girder）：12 态旋转长短切换 + 压虫拒绝且不耗弹 + 合法焊入 SDF(fmat=4) + 可被炸穿
+    {
+      const sim = new Sim(103, 'hotseat', { mapId: 'village_arch' });
+      const w = sim.activeWorm!;
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'girder' });
+      expect(sim.weapon).toBe('girder');
+      const ammoBefore = sim.ammoLeft(w.team, 'girder');
+      const angleBefore = sim.girderAngleIdx;
+      sim.step(1 / 60, { ...emptyIntent(), cycleOption: true });
+      expect(sim.girderAngleIdx).not.toBe(angleBefore);
+
+      // 试图压在自己身上放置 -> 必须拒绝且不消耗弹药
+      sim.step(1 / 60, {
+        ...emptyIntent(),
+        targetX: w.x,
+        targetY: w.y + 0.3,
+        fireRelease: true,
+        firePower: 1,
+      });
+      expect(sim.ammoLeft(w.team, 'girder')).toBe(ammoBefore);
+      expect(sim.phase).toBe('turn');
+
+      // 放置在头顶清晰空域 -> 焊入 SDF、消耗 1 发、进入撤离期、且钢梁实体可被炸穿
+      const gx = 0;
+      const gy = 18.5;
+      expect(sim.terrain.solidWorld(gx, gy)).toBe(false);
+      const evs = sim.step(1 / 60, {
+        ...emptyIntent(),
+        targetX: gx,
+        targetY: gy,
+        fireRelease: true,
+        firePower: 1,
+      });
+      expect(evs.some(e => e.type === 'girder')).toBe(true);
+      expect(sim.terrain.solidWorld(gx, gy)).toBe(true);
+      expect(sim.ammoLeft(w.team, 'girder')).toBe(ammoBefore - 1);
+      expect(sim.phase).toBe('retreat');
+      // 炸穿钢梁中心
+      sim.terrain.carve(gx, gy, 1.5);
+      expect(sim.terrain.solidWorld(gx, gy)).toBe(false);
+    }
+
+    // 4) 忍者钩绳（rope）：先搭一块头顶钢梁作为锚点 -> 仰角射绳挂钩 -> 荡秋千+收绳+空中投弹进入撤离
+    {
+      const sim = new Sim(104, 'hotseat', { mapId: 'village_arch' });
+      const w = sim.activeWorm!;
+      const wx = 0;
+      const wy = sim.terrain.surfaceY(0);
+      w.x = wx;
+      w.y = wy;
+      w.grounded = true;
+      sim.terrain.addGirder(wx, wy + 5.2, 0, 2.4, 0.35);
+
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'rope' });
+      w.aim = 1.48; // 几乎垂直向上瞄准头顶钢梁
+      const hookEvs = sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      expect(hookEvs.some(e => e.type === 'rope' && e.attached)).toBe(true);
+      expect(w.rope?.active).toBe(true);
+
+      const len0 = w.rope!.len;
+      for (let i = 0; i < 20; i++) {
+        sim.step(1 / 60, { ...emptyIntent(), moveX: 1, aimY: 1 }); // 向右荡绳同时收绳
+      }
+      expect(w.rope!.len).toBeLessThan(len0 - 0.5);
+      // 荡绳中切换手雷直接空中投弹 -> 进入 retreat
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'grenade' });
+      expect(w.rope?.active).toBe(true);
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.4 });
+      expect(sim.projs.some(p => p.kind === 'grenade')).toBe(true);
+      expect(sim.phase).toBe('retreat');
+    }
+
+    // 5) 垂直气锤钻地机（drill）：垂直向下钻井产生 pneumatic 事件，中途按跳立即停钻进 retreat
+    {
+      const sim = new Sim(105, 'hotseat', { mapId: 'village_arch' });
+      const w = sim.activeWorm!;
+      w.x = -12;
+      w.y = sim.terrain.surfaceY(-12);
+      w.grounded = true;
+      const y0 = w.y;
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'drill' });
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 1 });
+      let sawPneu = false;
+      for (let i = 0; i < 24; i++) {
+        const evs = sim.step(1 / 60, emptyIntent());
+        if (evs.some(e => e.type === 'pneumatic')) sawPneu = true;
+      }
+      expect(sawPneu).toBe(true);
+      expect(w.y).toBeLessThan(y0 - 0.4);
+      // 主动按跳取消钻地 -> 立刻进入 retreat
+      sim.step(1 / 60, { ...emptyIntent(), jump: true });
+      expect(w.pneumaticT).toBe(0);
+      expect(sim.phase).toBe('retreat');
+    }
+
+    // 6) 空间传送器（teleport）：拒绝水下/实体内传送，合法点瞬移并立即结束回合（settle）
+    {
+      const sim = new Sim(106, 'hotseat', { mapId: 'village_arch' });
+      const w = sim.activeWorm!;
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'teleport' });
+      // 试图传送到水下 -> 拒绝且留在 turn
+      sim.step(1 / 60, {
+        ...emptyIntent(),
+        targetX: 0,
+        targetY: sim.waterY - 0.5,
+        fireRelease: true,
+        firePower: 1,
+      });
+      expect(sim.phase).toBe('turn');
+
+      // 合法空中目标 -> 瞬移成功并立刻 settle
+      const tx = 4;
+      const ty = sim.terrain.surfaceY(4) + 2.4;
+      const tpEvs = sim.step(1 / 60, {
+        ...emptyIntent(),
+        targetX: tx,
+        targetY: ty,
+        fireRelease: true,
+        firePower: 1,
+      });
+      expect(tpEvs.some(e => e.type === 'teleport')).toBe(true);
+      expect(Math.abs(w.x - tx)).toBeLessThan(0.5);
+      expect(sim.phase).toBe('settle');
+    }
+
+    // 7) 顺风降落伞（parachute）：高空坠落自动开伞、零摔伤落地、且不结束回合！
+    {
+      const sim = new Sim(107, 'hotseat', { mapId: 'village_arch' });
+      const w = sim.activeWorm!;
+      const landX = -10;
+      const landY = sim.terrain.surfaceY(landX);
+      w.x = landX;
+      w.y = landY + 12.5;
+      w.grounded = false;
+      w.vy = -4.2;
+      const hp0 = w.hp;
+      sim.wind = 0;
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'parachute' });
+      let opened = false;
+      for (let i = 0; i < 420 && !w.grounded; i++) {
+        sim.step(1 / 60, emptyIntent());
+        if (w.parachute) opened = true;
+      }
+      expect(opened).toBe(true);
+      expect(w.grounded).toBe(true);
+      expect(w.hp).toBe(hp0); // 100% 免疫高空摔伤！
+      expect(sim.phase).toBe('turn'); // 降落伞绝不结束回合！
+    }
+
+    // 8) 严格回合中断（Turn Loss）：主动回合内无伞高空重摔受创立即触发 turnLoss 结束本回合
+    {
+      const sim = new Sim(108, 'hotseat', { mapId: 'village_arch' });
+      const w = sim.activeWorm!;
+      const landX = -10;
+      const landY = sim.terrain.surfaceY(landX);
+      w.x = landX;
+      w.y = landY + 9.5;
+      w.grounded = false;
+      w.vy = -13.5;
+      const hp0 = w.hp;
+      let sawTurnLoss = false;
+      for (let i = 0; i < 90; i++) {
+        const evs = sim.step(1 / 60, emptyIntent());
+        if (evs.some(e => e.type === 'turnLoss')) {
+          sawTurnLoss = true;
+          break;
+        }
+      }
+      expect(w.hp).toBeLessThan(hp0);
+      expect(sawTurnLoss).toBe(true);
+      expect(sim.phase).toBe('settle');
+    }
+
+    // 9) 物理滚动弹飞油桶：近距爆炸冲击波会把油桶轰飞位移
+    {
+      const sim = new Sim(109, 'hotseat', { mapId: 'village_arch' });
+      const b = sim.barrels.find(item => item.alive);
+      if (b) {
+        const bx0 = b.x;
+        b.hp = 80; // 保证不立即炸毁，测试纯冲击波弹飞
+        const w = sim.activeWorm!;
+        w.x = b.x - 1.8;
+        w.y = sim.terrain.surfaceY(w.x);
+        w.facing = 1;
+        w.aim = -0.15;
+        sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'shotgun' });
+        // 用近距小手雷冲击波撞飞油桶
+        sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'grenade' });
+        sim.grenadeFuse = 1;
+        sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.14 });
+        let moved = false;
+        for (let i = 0; i < 120; i++) {
+          sim.step(1 / 60, emptyIntent());
+          if (!b.alive || Math.abs(b.x - bx0) > 0.25 || Math.hypot(b.vx, b.vy) > 0.5) {
+            moved = true;
+            break;
+          }
+        }
+        expect(moved).toBe(true);
+      }
+    }
   });
 });

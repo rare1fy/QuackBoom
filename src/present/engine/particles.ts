@@ -90,7 +90,16 @@ export class ParticlePool {
     this.m[i8 + 5] = o.tile ?? 0; this.m[i8 + 6] = o.stretch ?? 0; this.m[i8 + 7] = o.fadeIn ?? 0.08;
     return i;
   }
+  private wasEmpty = true;
   update(dt: number) {
+    if (this.n === 0) {
+      if (!this.wasEmpty) {
+        this.geo.instanceCount = 0;
+        this.mesh.visible = false;
+        this.wasEmpty = true;
+      }
+      return;
+    }
     const P = this.p, Vv = this.v, ap = this.aPos.array as Float32Array, av = this.aVel.array as Float32Array, ac = this.aCol.array as Float32Array, am = this.aMisc.array as Float32Array;
     for (let i = 0; i < this.n; i++) {
       const i2 = i * 2; this.lf[i2] += dt;
@@ -104,10 +113,20 @@ export class ParticlePool {
       ac[i4] = lerp(this.c0[i3], this.c1[i3], k); ac[i4 + 1] = lerp(this.c0[i3 + 1], this.c1[i3 + 1], k); ac[i4 + 2] = lerp(this.c0[i3 + 2], this.c1[i3 + 2], k); ac[i4 + 3] = a;
       am[i4] = lerp(this.s[i2], this.s[i2 + 1], ease.outCubic(k)); am[i4 + 1] = this.m[i8 + 3]; am[i4 + 2] = this.m[i8 + 5]; am[i4 + 3] = this.m[i8 + 6];
     }
-    this.geo.instanceCount = this.n;
-    this.aPos.needsUpdate = this.aVel.needsUpdate = this.aCol.needsUpdate = this.aMisc.needsUpdate = true;
+    const n = this.n;
+    this.geo.instanceCount = n;
+    this.mesh.visible = n > 0;
+    if (n === 0) {
+      this.wasEmpty = true;
+      return;
+    }
+    this.wasEmpty = false;
+    this.aPos.clearUpdateRanges(); this.aPos.addUpdateRange(0, n * 3); this.aPos.needsUpdate = true;
+    this.aVel.clearUpdateRanges(); this.aVel.addUpdateRange(0, n * 3); this.aVel.needsUpdate = true;
+    this.aCol.clearUpdateRanges(); this.aCol.addUpdateRange(0, n * 4); this.aCol.needsUpdate = true;
+    this.aMisc.clearUpdateRanges(); this.aMisc.addUpdateRange(0, n * 4); this.aMisc.needsUpdate = true;
   }
-  clear() { this.n = 0; this.geo.instanceCount = 0; }
+  clear() { this.n = 0; this.geo.instanceCount = 0; this.mesh.visible = false; this.wasEmpty = true; }
   private kill(i: number) {
     const j = --this.n; if (i === j) return;
     const cp = (arr: Float32Array, s: number) => { for (let k = 0; k < s; k++) arr[i * s + k] = arr[j * s + k]; };

@@ -137,12 +137,16 @@ describe('QuackBoom Authoritative Multiplayer Server (worm-19)', () => {
     const b = await connectTestClient(srv.port, '重庆铁锅鹅');
     openClients.push(a.client, b.client);
 
-    // Host creates 4-digit room and toggles config
-    a.client.send({ t: 'room_create', config: { biome: 'magma', rule: 'brawl', fair: true, turnSec: 25 } });
+    // Host creates 4-digit room and toggles config (testing explicit non-standard wide map selection!)
+    a.client.send({
+      t: 'room_create',
+      config: { biome: 'rust', mapId: 'iron_battleship', rule: 'brawl', fair: true, turnSec: 25 },
+    });
     const roomCreated = await a.client.waitFor('room_state', m => !!m.room);
     const code = roomCreated.room!.code;
     expect(code).toMatch(/^\d{4}$/);
     expect(roomCreated.room!.rolledMutators.length).toBe(3);
+    expect(roomCreated.room!.config.mapId).toBe('iron_battleship');
 
     // Switch rule to classic so dynamite weapon selection is never overridden by roulette mutator
     a.client.send({ t: 'room_update', config: { rule: 'classic' } });
@@ -160,7 +164,9 @@ describe('QuackBoom Authoritative Multiplayer Server (worm-19)', () => {
     const startB = await b.client.waitFor('match_start');
     expect(startA.match.myTeam).toBe(0);
     expect(startB.match.myTeam).toBe(1);
-    expect(startA.match.biome).toBe('magma');
+    expect(startA.match.biome).toBe('rust');
+    expect(startA.match.mapId).toBe('iron_battleship');
+    expect(startA.match.microVariant).toBe(true);
     expect(startA.match.playRule).toBe('classic');
 
     // Anti-peek charge check: Team 0 holds bazooka charge at 76% -> Team 0 sees 0.76, Team 1 sees 0!
@@ -187,15 +193,18 @@ describe('QuackBoom Authoritative Multiplayer Server (worm-19)', () => {
     dynIt.firePower = 1;
     a.client.send({ t: 'turn_intent', seq: 3, intent: dynIt });
 
-    // Build client B's local Sim and verify explosion carve parity
+    // Build client B's local Sim and verify explosion carve parity (on wide map + microVariant!)
     const clientSimB = new Sim(startB.match.seed, 'online', {
       biome: startB.match.biome,
+      mapId: startB.match.mapId,
+      microVariant: startB.match.microVariant,
       playRule: startB.match.playRule,
       mutators: startB.match.mutators,
       squad: startB.match.squad0,
       squad1: startB.match.squad1,
       turnSecOverride: startB.match.turnSec,
     });
+    expect(clientSimB.terrain.sizeClass).toBe('wide');
 
     const boomTickB = await b.client.waitFor(
       'state_tick',
@@ -219,11 +228,14 @@ describe('QuackBoom Authoritative Multiplayer Server (worm-19)', () => {
 
     const syncMsg = await aReconn.client.waitFor('match_sync');
     expect(syncMsg.match.roomCode).toBe(code);
+    expect(syncMsg.match.mapId).toBe('iron_battleship');
     expect(syncMsg.carveLog.length).toBeGreaterThanOrEqual(1);
 
     // Reconstruct reconnected client Sim terrain from carveLog and verify exact SDF sample match!
     const reconnSimA = new Sim(syncMsg.match.seed, 'online', {
       biome: syncMsg.match.biome,
+      mapId: syncMsg.match.mapId,
+      microVariant: syncMsg.match.microVariant,
       playRule: syncMsg.match.playRule,
       mutators: syncMsg.match.mutators,
       squad: syncMsg.match.squad0,
@@ -231,7 +243,11 @@ describe('QuackBoom Authoritative Multiplayer Server (worm-19)', () => {
       turnSecOverride: syncMsg.match.turnSec,
     });
     for (const c of syncMsg.carveLog) {
-      reconnSimA.terrain.carve(c.x, c.y, c.r);
+      if (c.op === 'girder' && c.angle !== undefined && c.halfLen !== undefined && c.halfThick !== undefined) {
+        reconnSimA.terrain.addGirder(c.x, c.y, c.angle, c.halfLen, c.halfThick);
+      } else {
+        reconnSimA.terrain.carve(c.x, c.y, c.r);
+      }
     }
     expect(reconnSimA.terrain.sdf.length).toBe(clientSimB.terrain.sdf.length);
     let maxDiff = 0;
@@ -319,4 +335,91 @@ describe('QuackBoom Authoritative Multiplayer Server (worm-19)', () => {
     );
     expect(botTurnTick.snap).toBeDefined();
   });
+
+  it('syncs authoritative steel girders via carveLog and preserves exact SDF parity on reconnect', async () => {
+    srv = await startQuackServer({ host: '127.0.0.1', port: 0, botFallbackMs: 5000 });
+    const a = await connectTestClient(srv.port, '钢梁建筑师');
+    const b = await connectTestClient(srv.port, '拆迁爆破鹅');
+    openClients.push(a.client, b.client);
+
+    a.client.send({
+      t: 'room_create',
+      config: { biome: 'meadow', mapId: 'village_arch', rule: 'classic', fair: true, turnSec: 25 },
+    });
+    const roomCreated = await a.client.waitFor('room_state', m => !!m.room);
+    const code = roomCreated.room!.code;
+    b.client.send({ t: 'room_join', code });
+    await b.client.waitFor('room_state', m => m.room?.code === code && !!m.room.seats[1]);
+    b.client.send({ t: 'room_update', ready: true });
+    await a.client.waitFor('room_state', m => !!m.room?.seats[1]?.ready);
+    a.client.send({ t: 'room_start' });
+    const startA = await a.client.waitFor('match_start');
+    const startB = await b.client.waitFor('match_start');
+
+    const clientSimB = new Sim(startB.match.seed, 'online', {
+      biome: startB.match.biome,
+      mapId: startB.match.mapId,
+      microVariant: startB.match.microVariant,
+      playRule: startB.match.playRule,
+      mutators: startB.match.mutators,
+      squad: startB.match.squad0,
+      squad1: startB.match.squad1,
+      turnSecOverride: startB.match.turnSec,
+    });
+
+    // Team 0 places an authoritative steel girder high in clear air above center
+    const girderIt = emptyIntent();
+    girderIt.selectWeapon = 'girder';
+    girderIt.targetX = 0;
+    girderIt.targetY = 19.5;
+    girderIt.fireRelease = true;
+    girderIt.firePower = 1;
+    a.client.send({ t: 'turn_intent', seq: 1, intent: girderIt });
+
+    const girderTickB = await b.client.waitFor(
+      'state_tick',
+      m => m.events.some(e => e.type === 'girder'),
+      5000,
+    );
+    const gEv = girderTickB.events.find(e => e.type === 'girder');
+    expect(gEv).toBeDefined();
+    if (gEv && gEv.type === 'girder') {
+      clientSimB.terrain.addGirder(gEv.x, gEv.y, gEv.angle, gEv.halfLen, gEv.halfThick);
+    }
+    expect(clientSimB.terrain.solidWorld(0, 19.5)).toBe(true);
+
+    // Reconnect Team 0 -> match_sync carveLog contains girder op & replays identically
+    await a.client.close();
+    const aReconn = await connectTestClient(srv.port, '钢梁建筑师', {
+      playerId: a.welcome.playerId,
+      token: a.welcome.token,
+    });
+    openClients.push(aReconn.client);
+    const syncMsg = await aReconn.client.waitFor('match_sync');
+    expect(syncMsg.carveLog.some(c => c.op === 'girder')).toBe(true);
+
+    const reconnSimA = new Sim(syncMsg.match.seed, 'online', {
+      biome: syncMsg.match.biome,
+      mapId: syncMsg.match.mapId,
+      microVariant: syncMsg.match.microVariant,
+      playRule: syncMsg.match.playRule,
+      mutators: syncMsg.match.mutators,
+      squad: syncMsg.match.squad0,
+      squad1: syncMsg.match.squad1,
+      turnSecOverride: syncMsg.match.turnSec,
+    });
+    for (const c of syncMsg.carveLog) {
+      if (c.op === 'girder' && c.angle !== undefined && c.halfLen !== undefined && c.halfThick !== undefined) {
+        reconnSimA.terrain.addGirder(c.x, c.y, c.angle, c.halfLen, c.halfThick);
+      } else {
+        reconnSimA.terrain.carve(c.x, c.y, c.r);
+      }
+    }
+    expect(reconnSimA.terrain.solidWorld(0, 19.5)).toBe(true);
+    let maxDiff = 0;
+    for (let i = 0; i < reconnSimA.terrain.sdf.length; i += 19) {
+      maxDiff = Math.max(maxDiff, Math.abs(reconnSimA.terrain.sdf[i] - clientSimB.terrain.sdf[i]));
+    }
+    expect(maxDiff).toBeLessThan(1e-5);
+  }, 15000);
 });

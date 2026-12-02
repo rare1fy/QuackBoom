@@ -12,12 +12,13 @@ import {
   type SaveData,
 } from '../../core/worm/campaign';
 import type {
-  OnlineBiomeChoice,
+  OnlineMapChoice,
   OnlineRoomRule,
   RoomConfig,
   RoomSeatInfo,
   RoomStatePayload,
 } from '../../core/net/protocol';
+import { MAP_IDS, getMapDims, getMapSpec, isMapId } from '../../core/worm/maps';
 import { BIOME_NAME, MUTATOR_TEXT } from '../../core/worm/names';
 import type { NetClient, NetConnState } from '../../platform/net';
 import type { UiLayer } from '../ui3d/layer';
@@ -75,13 +76,29 @@ const KEYPAD_KEYS = [
   'CLR', '0', 'DEL',
 ] as const;
 
-const BIOME_CYCLE: OnlineBiomeChoice[] = ['random', 'meadow', 'rust', 'magma'];
+const MAP_CYCLE: OnlineMapChoice[] = ['random', ...MAP_IDS];
 const RULE_CYCLE: OnlineRoomRule[] = ['classic', 'brawl', 'wego'];
 const TURN_CYCLE: Array<15 | 25 | 35> = [15, 25, 35];
 
-function biomeLabel(b: OnlineBiomeChoice): string {
-  if (b === 'random') return '随机海岛';
-  return BIOME_NAME[b] ?? '青苔叠礁';
+function mapChoiceDisplay(cfg: RoomConfig): { title: string; val: string } {
+  if (cfg.mapId && isMapId(cfg.mapId)) {
+    const sp = getMapSpec(cfg.mapId);
+    const dm = getMapDims(cfg.mapId);
+    return {
+      title: `战场 · ${BIOME_NAME[sp.biome]}`,
+      val: `${sp.name} · ${dm.sizeLabel}`,
+    };
+  }
+  if (cfg.biome !== 'random') {
+    return {
+      title: '对战战场 (12图)',
+      val: `随机 · ${BIOME_NAME[cfg.biome]}`,
+    };
+  }
+  return {
+    title: '对战战场 (12图)',
+    val: '随机12图 · 全尺寸',
+  };
 }
 
 function ruleLabel(r: OnlineRoomRule): string {
@@ -279,9 +296,17 @@ export class OnlineLobbyView {
       if (rh.ly >= 646 && rh.ly <= 808) {
         if (rh.lx >= 30 && rh.lx < 322) {
           if (isHost) {
-            const idx = (BIOME_CYCLE.indexOf(room.config.biome) + 1) % BIOME_CYCLE.length;
+            const curMap: OnlineMapChoice =
+              room.config.mapId && isMapId(room.config.mapId) ? room.config.mapId : 'random';
+            const idx = (MAP_CYCLE.indexOf(curMap) + 1) % MAP_CYCLE.length;
+            const nextMap = MAP_CYCLE[idx];
             this.cb.onTapSfx?.(1.18);
-            this.net.updateRoom({ config: { biome: BIOME_CYCLE[idx] } });
+            this.net.updateRoom({
+              config:
+                nextMap === 'random'
+                  ? { mapId: 'random', biome: 'random' }
+                  : { mapId: nextMap, biome: getMapSpec(nextMap).biome },
+            });
           } else {
             this.showToast('仅房主可切换海岛地图', 1.8);
           }
@@ -1105,14 +1130,15 @@ export class OnlineLobbyView {
         }
 
         // 3. 底部三联规则切换胶囊 + 右侧开战/准备巨钮
+        const mapDisp = mapChoiceDisplay(room.config);
         this.drawRulePill(
           ctx,
           38,
           658,
           282,
           110,
-          '对战海岛',
-          biomeLabel(room.config.biome),
+          mapDisp.title,
+          mapDisp.val,
           BS_SKY_TOP,
           BS_SKY_BOT,
           BS_SKY_LIP,
