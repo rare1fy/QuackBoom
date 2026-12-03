@@ -593,30 +593,30 @@ export class WormGallery {
           Math.round(p.y + 10 * k),
           tagW,
           tagH,
-          `galTagS2_${it.spec.key}`,
+          `galTag_${it.spec.key}`,
           (ctx, cw, ch) => {
             ctx.save();
             ctx.scale(cw / 234, ch / 52);
-            drawSkewPanel(ctx, 10, 6, 214, 40, {
+            drawSkewPanel(ctx, 8, 4, 218, 44, {
               skew: -0.08,
-              topCol: it.spec.team === 0 ? '#11586c' : '#962826',
-              botCol: it.spec.team === 0 ? '#083a49' : '#571216',
+              topCol: it.spec.team === 0 ? '#184b8c' : '#701c28',
+              botCol: '#0c1630',
               lipH: 0,
-              borderW: 3.2,
+              borderW: 3,
               radius: 8,
-              sheen: false,
+              chisel: false,
             });
             drawBrawlText(ctx, it.spec.title, 117, 17, {
               size: 16,
               color: it.spec.isBoss ? '#ffe84d' : '#ffffff',
               strokeW: 4.5,
-              maxWidth: 196,
+              maxWidth: 202,
             });
             drawBrawlText(ctx, it.spec.sub, 117, 36, {
               size: 13,
-              color: '#d2f6f8',
-              strokeW: 3.6,
-              maxWidth: 196,
+              color: '#c9e0ff',
+              strokeW: 3.8,
+              maxWidth: 202,
             });
             ctx.restore();
           },
@@ -632,13 +632,13 @@ export class WormGallery {
       Math.round(38 * k),
       Math.round(680 * k),
       Math.round(54 * k),
-      'galHeadS2',
+      'galHead',
       (ctx, w, h) => {
         drawSkewPanel(ctx, 10 * k, 4 * k, w - 20 * k, h - 12 * k, {
           skew: -0.08,
-          topCol: '#22dde0',
-          botCol: '#04aec0',
-          lipCol: '#066778',
+          topCol: '#246ef0',
+          botCol: '#123e9e',
+          lipCol: '#09225e',
           lipH: 4 * k,
           borderW: 3.4 * k,
           radius: 9 * k,

@@ -45,9 +45,6 @@ import {
   BS_BLUE_BOT,
   BS_BLUE_LIP,
   BS_BLUE_TOP,
-  BS_CORAL_BOT,
-  BS_CORAL_LIP,
-  BS_CORAL_TOP,
   BS_GREEN_BOT,
   BS_GREEN_LIP,
   BS_GREEN_TOP,
@@ -66,9 +63,6 @@ import {
   BS_SKY_BOT,
   BS_SKY_LIP,
   BS_SKY_TOP,
-  BS_TEAL_INK,
-  BS_WHITE_BOT,
-  BS_WHITE_TOP,
   BS_YELLOW_BOT,
   BS_YELLOW_TOP,
   BrawlQuad,
@@ -81,7 +75,6 @@ import {
   drawBrawlText,
   drawDimmedBrawlIcon,
   drawHeroPortrait,
-  drawS2Circle,
   drawSkewPanel,
   drawVectorChevron,
   drawVectorPauseBars,
@@ -276,7 +269,7 @@ function drawVectorCross(
   ctx.restore();
 }
 
-/** S2 热浪海岛街机圆形纯白模切贴纸按钮底座 */
+/** C1 竞技场圆形立体金属按钮底座 */
 function drawArenaCircleBtn(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -289,24 +282,53 @@ function drawArenaCircleBtn(
     glowCol?: string;
     borderW?: number;
     alpha?: number;
-    stickerRim?: number;
   },
 ): void {
   ctx.save();
   if (opts?.alpha !== undefined) ctx.globalAlpha *= opts.alpha;
-  const sRim = opts?.stickerRim ?? Math.max(2.6, Math.min(4.4, r * 0.088));
-  const bw = opts?.borderW ?? Math.max(3.0, Math.min(4.6, r * 0.085));
-  drawS2Circle(ctx, cx, cy, Math.max(6, r - sRim * 0.35), {
-    topCol,
-    botCol,
-    borderW: bw,
-    stickerRim: sRim,
-    glowCol: opts?.glowCol,
-    glowW: opts?.glowCol ? 5 : 0,
-    innerRingCol: opts?.rimCol,
-    innerRingW: opts?.rimCol ? 2.2 : 0,
-    shadowAlpha: 0.28,
-  });
+
+  ctx.beginPath();
+  ctx.arc(cx, cy + Math.max(3, r * 0.1), r + 1.5, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(4, 10, 24, 0.44)';
+  ctx.fill();
+
+  if (opts?.glowCol) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 7, 0, Math.PI * 2);
+    ctx.strokeStyle = opts.glowCol;
+    ctx.lineWidth = 5.2;
+    ctx.stroke();
+  }
+
+  const bw = opts?.borderW ?? Math.max(4.0, r * 0.095);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  const g = ctx.createLinearGradient(cx, cy - r, cx, cy + r);
+  g.addColorStop(0, topCol);
+  g.addColorStop(1, botCol);
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.lineWidth = bw;
+  ctx.strokeStyle = BS_INK;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.max(4, r - bw * 0.65), 0, Math.PI * 2);
+  ctx.clip();
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - r * 0.36, r * 0.78, r * 0.48, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.fill();
+  ctx.restore();
+
+  if (opts?.rimCol) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(3, r - bw * 0.8), 0, Math.PI * 2);
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = opts.rimCol;
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -1253,7 +1275,7 @@ export class WormHud {
     for (const b of this.activeBubbles) b.life -= Math.min(0.05, Math.max(0, dt));
     this.activeBubbles = this.activeBubbles.filter(b => b.life > 0);
 
-    // 1. 左上：S2 热浪海岛街机战术钮（深油青纯白模切圆钮【暂停】 + 【全岛远景】 + 【跳过 »】）
+    // 1. 左上：C1 轻量战术钮（【暂停】 + 【全岛远景】 + 【跳过】胶囊）
     if (this.actions.onTogglePause || this.actions.onReturnLobby) {
       const homePress = this.homeSp.step(0, dt);
       this.qHomeBtn.place(
@@ -1265,17 +1287,18 @@ export class WormHud {
         78,
         0,
         0,
-        `s2Pause|${this.paused}`,
+        `c1Pause|${this.paused}`,
         ctx => {
           drawArenaCircleBtn(
             ctx,
             39,
             39,
             32,
-            this.paused ? BS_YELLOW_TOP : BS_NAVY_TOP,
-            this.paused ? BS_YELLOW_BOT : BS_NAVY_BOT,
+            this.paused ? BS_YELLOW_TOP : '#294b85',
+            this.paused ? BS_YELLOW_BOT : '#112247',
+            { rimCol: 'rgba(130, 198, 255, 0.48)' },
           );
-          drawVectorPauseBars(ctx, 39, 39, 21, 23, this.paused ? BS_TEAL_INK : '#ffffff');
+          drawVectorPauseBars(ctx, 39, 39, 22, 24, '#ffffff');
         },
         { scale: 1 - homePress * 0.06, offsetY: homePress * 3 },
       );
@@ -1291,20 +1314,21 @@ export class WormHud {
       78,
       0,
       0,
-      `s2Spy|${this.overviewOn}|${assetVer}`,
+      `c1Spy|${this.overviewOn}|${assetVer}`,
       ctx => {
         drawArenaCircleBtn(
           ctx,
           39,
           39,
           32,
-          this.overviewOn ? BS_YELLOW_TOP : BS_NAVY_TOP,
-          this.overviewOn ? BS_YELLOW_BOT : BS_NAVY_BOT,
+          this.overviewOn ? BS_YELLOW_TOP : '#294b85',
+          this.overviewOn ? BS_YELLOW_BOT : '#112247',
           {
-            glowCol: this.overviewOn ? '#ffe429' : undefined,
+            rimCol: this.overviewOn ? '#fff799' : 'rgba(130, 198, 255, 0.48)',
+            glowCol: this.overviewOn ? '#ffe938' : undefined,
           },
         );
-        drawBrawlIcon(ctx, 'binoculars', 39, 39, 44);
+        drawBrawlIcon(ctx, 'binoculars', 39, 39, 46);
       },
       { scale: 1 - spyPress * 0.06, offsetY: spyPress * 3 },
     );
@@ -1316,33 +1340,41 @@ export class WormHud {
         vp,
         192,
         24,
-        122,
+        118,
         62,
         0,
         0,
-        's2SkipTopV1',
+        'c1SkipTopV18',
         ctx => {
-          drawSkewPanel(ctx, 10, 9, 102, 44, {
-            skew: -0.14,
-            chamfer: 10,
-            topCol: BS_NAVY_TOP,
-            botCol: BS_NAVY_BOT,
-            lipH: 0,
-            borderW: 3.8,
-            sheen: false,
-          });
-          drawBrawlText(ctx, '跳过', 49, 32, {
+          ctx.beginPath();
+          ctx.roundRect(6, 7, 106, 48, 24);
+          const sg = ctx.createLinearGradient(0, 7, 0, 55);
+          sg.addColorStop(0, 'rgba(34, 88, 176, 0.88)');
+          sg.addColorStop(1, 'rgba(14, 42, 98, 0.92)');
+          ctx.fillStyle = sg;
+          ctx.fill();
+          ctx.lineWidth = 3.4;
+          ctx.strokeStyle = BS_INK;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.roundRect(8.5, 9.5, 101, 43, 21.5);
+          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = 'rgba(136, 214, 255, 0.45)';
+          ctx.stroke();
+
+          drawBrawlText(ctx, '跳过', 47, 32, {
             size: 19,
-            color: '#ffffff',
-            strokeW: 4.5,
+            color: '#e8f4ff',
+            strokeW: 5.0,
           });
-          drawVectorChevron(ctx, 90, 31, 13, 'right', '#ffffff', true);
+          drawVectorChevron(ctx, 88, 31, 13, 'right', '#ffffff', true);
         },
         { scale: 1 - skipPress * 0.05, offsetY: skipPress * 2 },
       );
     }
 
-    // 联机右上轻量竞技胶囊（S2 深油青 + 纯白贴纸边）
+    // 联机右上轻量竞技胶囊（显示回合归属、对手昵称与实时 ping 延迟）
     if (ctrl.onlineInfo) {
       const oi = ctrl.onlineInfo;
       const myTurnNow = sim.activeTeam === myTeam;
@@ -1362,39 +1394,40 @@ export class WormHud {
         56,
         1,
         0,
-        `s2NetP|${oi.pingMs}|${statusTxt}|${myTurnNow}|${oi.peerOnline}`,
+        `c1NetP|${oi.pingMs}|${statusTxt}|${myTurnNow}|${oi.peerOnline}`,
         ctx => {
-          drawSkewPanel(ctx, 10, 7, 276, 42, {
-            skew: -0.12,
-            chamfer: 10,
-            topCol: myTurnNow ? '#12705a' : BS_NAVY_TOP,
-            botCol: myTurnNow ? '#094438' : BS_NAVY_BOT,
-            lipH: 0,
-            borderW: 3.6,
-            sheen: false,
-          });
+          ctx.beginPath();
+          ctx.roundRect(6, 6, 284, 44, 22);
+          const ng = ctx.createLinearGradient(0, 6, 0, 50);
+          ng.addColorStop(0, myTurnNow ? 'rgba(20, 96, 64, 0.86)' : 'rgba(22, 58, 128, 0.86)');
+          ng.addColorStop(1, myTurnNow ? 'rgba(9, 44, 30, 0.90)' : 'rgba(10, 26, 68, 0.90)');
+          ctx.fillStyle = ng;
+          ctx.fill();
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = BS_INK;
+          ctx.stroke();
 
           ctx.beginPath();
-          ctx.arc(32, 28, 6.5, 0, Math.PI * 2);
-          ctx.fillStyle = !oi.peerOnline ? '#ff6459' : oi.pingMs < 95 ? '#6eff78' : '#ffe429';
+          ctx.arc(28, 28, 6.5, 0, Math.PI * 2);
+          ctx.fillStyle = !oi.peerOnline ? '#ff6459' : oi.pingMs < 95 ? '#4eff74' : '#ffe047';
           ctx.fill();
 
-          drawBrawlText(ctx, `${oi.pingMs}ms`, 72, 29, {
+          drawBrawlText(ctx, `${oi.pingMs}ms`, 68, 29, {
             size: 16,
-            color: '#9ef9fc',
-            strokeW: 4.2,
+            color: '#b8f5ff',
+            strokeW: 4.5,
           });
-          drawBrawlText(ctx, statusTxt, 194, 29, {
+          drawBrawlText(ctx, statusTxt, 192, 29, {
             size: 18,
-            color: myTurnNow ? '#a4ffa8' : '#fff099',
-            strokeW: 4.8,
-            maxWidth: 166,
+            color: myTurnNow ? '#8effa8' : '#fff099',
+            strokeW: 5.0,
+            maxWidth: 168,
           });
         },
       );
     }
 
-    // 右上轻巧【画风实时切换】胶囊（S2 纯白模切外边）
+    // 右上轻巧【画风实时切换】胶囊（局内随时一键切换五套渲染/配色对比，联机态自动避让到联机胶囊下方）
     if (this.actions.onCycleLook) {
       const lookPress = this.lookSp.step(0, dt);
       const lp = RENDER_LOOK.preset;
@@ -1409,30 +1442,37 @@ export class WormHud {
         52,
         1,
         0,
-        `s2LookPill|${lp.id}`,
+        `c1LookPill|${lp.id}`,
         ctx => {
-          drawSkewPanel(ctx, 10, 6, 208, 40, {
-            skew: -0.14,
-            chamfer: 9,
-            topCol: lTop,
-            botCol: lBot,
-            lipH: 0,
-            borderW: 3.6,
-            sheen: false,
-          });
+          ctx.beginPath();
+          ctx.roundRect(6, 5, 216, 42, 21);
+          const lg = ctx.createLinearGradient(0, 5, 0, 47);
+          lg.addColorStop(0, lTop);
+          lg.addColorStop(1, lBot);
+          ctx.fillStyle = lg;
+          ctx.fill();
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = BS_INK;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.roundRect(10, 8, 208, 12, 6);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+          ctx.fill();
+
           drawBrawlText(ctx, `画风: ${lp.label}`, 104, 27, {
             size: 18,
             color: '#ffffff',
-            strokeW: 4.8,
-            maxWidth: 166,
+            strokeW: 5.0,
+            maxWidth: 168,
           });
-          drawVectorChevron(ctx, 200, 26, 13, 'right', '#ffe429');
+          drawVectorChevron(ctx, 202, 26, 13, 'right', '#ffe94a');
         },
         { scale: 1 - lookPress * 0.05, offsetY: lookPress * 2 },
       );
     }
 
-    // 2. 顶部中央：S2 冲浪松石青环形倒计时盘 + 两侧纯白模切阵营头像豆 + 纯白风向六角条
+    // 2. 顶部中央：C1 环形动态倒计时盘 + 两侧圆形鹅鸭头像豆（己方恒在左翠绿，敌方恒在右珊瑚红）
     const ducks = sim.worms.filter(w => w.team === myTeam);
     const geese = sim.worms.filter(w => w.team !== myTeam);
     const timerSec = Math.max(0, Math.ceil(sim.turnTimer));
@@ -1466,33 +1506,27 @@ export class WormHud {
       148,
       0.5,
       0,
-      `s2Top|${assetVer}|${myTeam}|${teamStateSig}|${timerSec}|${timerStep}|${urgent}|${sim.phase}|${windDirWord}|${windSign}|${windStrong}|${windVal.toFixed(1)}`,
+      `c1Top|${assetVer}|${myTeam}|${teamStateSig}|${timerSec}|${timerStep}|${urgent}|${sim.phase}|${windDirWord}|${windSign}|${windStrong}|${windVal.toFixed(1)}`,
       ctx => {
         const cx = 420;
         const cy = 54;
 
-        // 连接短线（白边深油青短杠）
+        ctx.strokeStyle = 'rgba(210, 240, 255, 0.75)';
+        ctx.lineWidth = 3.2;
         ctx.lineCap = 'round';
-        for (const [col, lw] of [
-          ['#ffffff', 6.5],
-          [BS_INK, 3.0],
-        ] as const) {
-          ctx.strokeStyle = col;
-          ctx.lineWidth = lw;
-          ctx.beginPath();
-          ctx.moveTo(cx - 67, cy);
-          ctx.lineTo(cx - 56, cy);
-          ctx.moveTo(cx + 56, cy);
-          ctx.lineTo(cx + 67, cy);
-          ctx.stroke();
-        }
+        ctx.beginPath();
+        ctx.moveTo(cx - 68, cy);
+        ctx.lineTo(cx - 56, cy);
+        ctx.moveTo(cx + 56, cy);
+        ctx.lineTo(cx + 68, cy);
+        ctx.stroke();
 
         const shownDucks = ducks.slice(0, 4);
         for (let i = 0; i < shownDucks.length; i++) {
           const dw = shownDucks[shownDucks.length - 1 - i];
           const tx = cx - 98 - i * 62;
           const isAct = dw.alive && dw.id === sim.activeId && sim.phase !== 'over';
-          this.drawTeamHeadToken(ctx, dw, tx, cy, 25, true, isAct);
+          this.drawTeamHeadToken(ctx, dw, tx, cy, 24, true, isAct);
         }
 
         const shownGeese = geese.slice(0, 4);
@@ -1500,103 +1534,133 @@ export class WormHud {
           const gw = shownGeese[i];
           const tx = cx + 98 + i * 62;
           const isAct = gw.alive && gw.id === sim.activeId && sim.phase !== 'over';
-          this.drawTeamHeadToken(ctx, gw, tx, cy, 25, false, isAct);
+          this.drawTeamHeadToken(ctx, gw, tx, cy, 24, false, isAct);
         }
 
-        // S2 中央倒计时圆盘：纯白贴纸外边 + 冲浪松石青进度环 + 深油青盘心
-        drawS2Circle(ctx, cx, cy, 43, {
-          topCol: BS_NAVY_TOP,
-          botCol: BS_NAVY_BOT,
-          borderW: 3.4,
-          stickerRim: 4.0,
-          gloss: false,
-          shadowAlpha: 0.30,
-        });
-
-        // 内底轨圈
+        const outerR = 45;
         ctx.beginPath();
-        ctx.arc(cx, cy, 35.5, 0, Math.PI * 2);
-        ctx.lineWidth = 6.2;
-        ctx.strokeStyle = 'rgba(4, 34, 44, 0.72)';
+        ctx.arc(cx, cy + 4, outerR + 2, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(4, 12, 28, 0.45)';
+        ctx.fill();
+
+        const bezelGrad = ctx.createLinearGradient(cx, cy - outerR, cx, cy + outerR);
+        bezelGrad.addColorStop(0, '#7ab8f5');
+        bezelGrad.addColorStop(0.5, '#2b5d9e');
+        bezelGrad.addColorStop(1, '#132b54');
+        ctx.beginPath();
+        ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+        ctx.fillStyle = bezelGrad;
+        ctx.fill();
+        ctx.lineWidth = 4.2;
+        ctx.strokeStyle = BS_INK;
+        ctx.stroke();
+
+        for (let k = 0; k < 8; k++) {
+          const ang = (k * Math.PI) / 4;
+          const nx = cx + Math.cos(ang) * (outerR - 4);
+          const ny = cy + Math.sin(ang) * (outerR - 4);
+          ctx.beginPath();
+          ctx.arc(nx, ny, 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(215, 240, 255, 0.7)';
+          ctx.fill();
+        }
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+        ctx.fillStyle = '#0a1936';
+        ctx.fill();
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = BS_INK;
         ctx.stroke();
 
         const frac = Math.max(0.03, timerStep / 24);
         const startAng = -Math.PI * 0.5;
         const endAng = startAng + Math.PI * 2 * frac;
         ctx.beginPath();
-        ctx.arc(cx, cy, 35.5, startAng, endAng);
-        ctx.lineWidth = 6.4;
+        ctx.arc(cx, cy, 36.5, startAng, endAng);
+        ctx.lineWidth = 7.5;
         ctx.lineCap = 'round';
         ctx.strokeStyle =
           sim.phase === 'damage'
-            ? '#ffe429'
+            ? '#ffe047'
             : sim.phase === 'retreat'
-              ? '#ff9e2b'
+              ? '#ff9838'
               : urgent
-                ? '#ff5a36'
-                : frac > 0.42
-                  ? '#20e4e8'
-                  : '#ffe429';
+                ? '#ff4742'
+                : frac > 0.45
+                  ? '#36f3ff'
+                  : '#ffd633';
         ctx.stroke();
 
         if (phaseTag) {
           drawBrawlText(ctx, `${timerSec}`, cx, cy - 3, {
             size: 31,
             color: sim.phase === 'damage' ? '#ffe94a' : '#ffcf6e',
-            strokeW: 5.5,
+            strokeW: 6.8,
           });
           drawBrawlText(ctx, phaseTag, cx, cy + 21, {
             size: 13,
             color: sim.phase === 'damage' ? '#fff7a8' : '#ffd8a8',
-            strokeW: 3.4,
+            strokeW: 3.8,
           });
         } else {
-          drawBrawlText(ctx, `${timerSec}`, cx, cy + 1, {
+          drawBrawlText(ctx, `${timerSec}`, cx, cy + 2, {
             size: 36,
             color: urgent ? '#ffef7a' : '#ffffff',
-            strokeW: 6.0,
+            strokeW: 7.5,
           });
         }
 
-        // S2 标志性纯白六角风向胶囊（1:1 对齐 s2_tropical_combat.png）
-        const pw = 196;
-        const ph = 32;
+        const pw = 204;
+        const ph = 34;
         const px = cx - pw * 0.5;
-        const py = 108;
+        const py = 107;
 
-        drawSkewPanel(ctx, px, py, pw, ph, {
-          skew: 0,
-          chamfer: 10,
-          topCol: BS_WHITE_TOP,
-          botCol: BS_WHITE_BOT,
-          lipH: 0,
-          borderW: 3.5,
-          sheen: false,
-          shadowAlpha: 0.24,
-        });
+        ctx.strokeStyle = 'rgba(175, 236, 255, 0.62)';
+        ctx.lineWidth = 2.2;
+        for (const side of [-1, 1]) {
+          const bx = cx + side * (pw * 0.5 + 10);
+          ctx.beginPath();
+          ctx.moveTo(bx, py + 12);
+          ctx.quadraticCurveTo(bx + side * 16, py + 8, bx + side * 32, py + 13);
+          ctx.moveTo(bx + side * 4, py + 21);
+          ctx.quadraticCurveTo(bx + side * 18, py + 25, bx + side * 38, py + 20);
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.roundRect(px, py, pw, ph, ph * 0.5);
+        const pillGrad = ctx.createLinearGradient(px, py, px, py + ph);
+        pillGrad.addColorStop(0, 'rgba(22, 86, 168, 0.84)');
+        pillGrad.addColorStop(1, 'rgba(10, 38, 92, 0.88)');
+        ctx.fillStyle = pillGrad;
+        ctx.fill();
+        ctx.lineWidth = 2.8;
+        ctx.strokeStyle = 'rgba(130, 224, 255, 0.88)';
+        ctx.stroke();
 
         if (windSign === 0) {
-          drawBrawlText(ctx, '无风 0.0', cx, py + ph * 0.53, {
+          drawBrawlText(ctx, '无风 0.0', cx, py + ph * 0.52, {
             size: 19,
-            color: BS_TEAL_INK,
-            strokeW: 0,
+            color: '#e8f8ff',
+            strokeW: 5,
           });
         } else {
           const arrowX = windSign < 0 ? cx - 64 : cx + 64;
           drawVectorChevron(
             ctx,
             arrowX,
-            py + ph * 0.51,
-            13,
+            py + ph * 0.5,
+            15,
             windSign > 0 ? 'right' : 'left',
-            relWind > 0 ? '#189e48' : '#e6401e',
+            relWind > 0 ? '#7dff8b' : '#80ecff',
             windStrong,
           );
           const txtOffset = windSign < 0 ? 12 : -12;
-          drawBrawlText(ctx, `${windDirWord} ${windVal.toFixed(1)}`, cx + txtOffset, py + ph * 0.53, {
+          drawBrawlText(ctx, `${windDirWord} ${windVal.toFixed(1)}`, cx + txtOffset, py + ph * 0.52, {
             size: 19,
-            color: BS_TEAL_INK,
-            strokeW: 0,
+            color: '#ffffff',
+            strokeW: 5.2,
           });
         }
       },
@@ -1604,21 +1668,19 @@ export class WormHud {
 
     if (sim.mutators.size > 0) {
       const mNames = [...sim.mutators].map(m => MUTATOR_TEXT[m].name).join(' · ');
-      this.qMutPill.place(L, vp, 568, 150, 400, 38, 0.5, 0, `s2Mut|${mNames}`, ctx => {
-        drawSkewPanel(ctx, 14, 5, 372, 28, {
-          skew: -0.10,
-          chamfer: 8,
-          topCol: BS_CORAL_TOP,
-          botCol: BS_CORAL_BOT,
-          lipH: 0,
-          borderW: 3.2,
-          sheen: false,
-        });
-        drawBrawlText(ctx, mNames, 200, 19, {
+      this.qMutPill.place(L, vp, 568, 150, 400, 34, 0.5, 0, `c1Mut|${mNames}`, ctx => {
+        ctx.beginPath();
+        ctx.roundRect(12, 3, 376, 28, 14);
+        ctx.fillStyle = 'rgba(72, 20, 148, 0.78)';
+        ctx.fill();
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = 'rgba(216, 168, 255, 0.82)';
+        ctx.stroke();
+        drawBrawlText(ctx, mNames, 200, 17, {
           size: 16,
-          color: '#ffffff',
-          strokeW: 4.2,
-          maxWidth: 348,
+          color: '#ffe966',
+          strokeW: 4.5,
+          maxWidth: 352,
         });
       });
     }
@@ -1684,26 +1746,26 @@ export class WormHud {
           const aTop = angForT(1);
           const aBot = angForT(0);
 
-          // S2 深海油青弧形刻度弓 + 纯白模切外边（1:1 复刻 s2_tropical_combat.png）
+          // 轻盈弧形半透明底托（不再是生硬矩形音量条）
           ctx.save();
           ctx.beginPath();
-          ctx.arc(arcCx, arcCy, arcR + 22, aBot, aTop, false);
-          ctx.arc(arcCx, arcCy, arcR - 20, aTop, aBot, true);
+          ctx.arc(arcCx, arcCy, arcR + 24, aBot, aTop, false);
+          ctx.arc(arcCx, arcCy, arcR - 22, aTop, aBot, true);
           ctx.closePath();
-          // 外层纯白贴纸描边
-          ctx.lineWidth = 9.5;
-          ctx.lineJoin = 'round';
-          ctx.strokeStyle = '#ffffff';
-          ctx.stroke();
-          // 内层深油青填充 + 锐利边线
           const bg = ctx.createLinearGradient(54, 48, 128, 340);
-          bg.addColorStop(0, BS_NAVY_TOP);
-          bg.addColorStop(0.5, BS_NAVY_BOT);
-          bg.addColorStop(1, BS_NAVY_TOP);
+          bg.addColorStop(0, 'rgba(14, 46, 98, 0.54)');
+          bg.addColorStop(0.5, 'rgba(8, 28, 66, 0.72)');
+          bg.addColorStop(1, 'rgba(14, 46, 98, 0.54)');
           ctx.fillStyle = bg;
           ctx.fill();
-          ctx.lineWidth = 3.6;
+          ctx.lineWidth = 3.2;
           ctx.strokeStyle = BS_INK;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(arcCx, arcCy, arcR + 21, aBot + 0.03, aTop - 0.03, false);
+          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = draggingAim ? 'rgba(255, 234, 96, 0.85)' : 'rgba(104, 228, 255, 0.45)';
           ctx.stroke();
           ctx.restore();
 
@@ -1711,53 +1773,53 @@ export class WormHud {
           ctx.save();
           ctx.beginPath();
           ctx.arc(arcCx, arcCy, arcR, aBot, aTop, false);
-          ctx.lineWidth = 7.5;
+          ctx.lineWidth = 10;
           ctx.lineCap = 'round';
-          ctx.strokeStyle = 'rgba(4, 30, 40, 0.78)';
+          ctx.strokeStyle = 'rgba(4, 12, 28, 0.86)';
           ctx.stroke();
 
-          // 放射状清爽纯白角度刻度线（0° 芒果金标尺，每 15° 精密刻度）
+          // 放射状角度刻度线（0° 亮金标尺，每 15° 精密刻度）
           for (let d = -60; d <= 75; d += 15) {
             const rad = (d * Math.PI) / 180;
             const tt = (rad - AIM_MIN_RAD) / (AIM_MAX_RAD - AIM_MIN_RAD);
             const isZero = d === 0;
             const isMajor = d % 30 === 0;
-            const [x1, y1] = ptForT(tt, isZero ? 16 : isMajor ? 13 : 9);
-            const [x2, y2] = ptForT(tt, isZero ? -14 : isMajor ? -11 : -8);
+            const [x1, y1] = ptForT(tt, isZero ? 18 : isMajor ? 14 : 10);
+            const [x2, y2] = ptForT(tt, isZero ? -16 : isMajor ? -12 : -9);
             ctx.beginPath();
             ctx.moveTo(x1, y1);
             ctx.lineTo(x2, y2);
-            ctx.lineWidth = isZero ? 3.2 : isMajor ? 2.2 : 1.6;
-            ctx.strokeStyle = isZero ? '#ffe429' : 'rgba(255, 255, 255, 0.82)';
+            ctx.lineWidth = isZero ? 3.0 : 1.7;
+            ctx.strokeStyle = isZero ? '#ffe866' : 'rgba(130, 228, 255, 0.56)';
             ctx.stroke();
           }
 
-          // 从 0° 水平基准线扫向当前仰角的高亮松石光弧
+          // 从 0° 水平基准线扫向当前仰角的高亮光弧
           const zeroT = (0 - AIM_MIN_RAD) / (AIM_MAX_RAD - AIM_MIN_RAD);
           const aZero = angForT(zeroT);
           const aCur = angForT(aimT);
           ctx.beginPath();
           ctx.arc(arcCx, arcCy, arcR, aZero, aCur, aCur < aZero);
-          ctx.lineWidth = 5.5;
+          ctx.lineWidth = 6.5;
           ctx.lineCap = 'round';
-          ctx.strokeStyle = draggingAim ? '#ffe429' : '#28eaee';
+          ctx.strokeStyle = draggingAim ? '#ffe94a' : '#3ef2ff';
           ctx.stroke();
           ctx.restore();
 
-          // 弧顶【▲ +1°】与弧底【▼ -1°】冲浪松石青纯白模切圆钮
+          // 弧顶【▲ +1°】与弧底【▼ -1°】微调步进圆钮（沿弧线自然延伸，支持轻点步进 + 长按发光连调）
           const [upX, upY] = [110, 36];
           const [dnX, dnY] = [110, 352];
           drawArenaCircleBtn(
             ctx,
             upX,
             upY,
-            25,
-            holdDir === 1 ? BS_YELLOW_TOP : BS_BLUE_TOP,
-            holdDir === 1 ? BS_ORANGE_BOT : BS_BLUE_BOT,
+            26,
+            holdDir === 1 ? BS_YELLOW_TOP : '#2a6ce8',
+            holdDir === 1 ? BS_ORANGE_BOT : '#11347d',
             {
+              rimCol: holdDir === 1 ? '#fff799' : 'rgba(156, 232, 255, 0.78)',
               glowCol: holdDir === 1 ? 'rgba(255, 224, 72, 0.6)' : undefined,
-              borderW: 3.0,
-              stickerRim: 3.2,
+              borderW: 3.4,
             },
           );
           drawVectorChevron(ctx, upX, upY - 1, 13, 'up', '#ffffff');
@@ -1766,55 +1828,59 @@ export class WormHud {
             ctx,
             dnX,
             dnY,
-            25,
-            holdDir === -1 ? BS_YELLOW_TOP : BS_BLUE_TOP,
-            holdDir === -1 ? BS_ORANGE_BOT : BS_BLUE_BOT,
+            26,
+            holdDir === -1 ? BS_YELLOW_TOP : '#2a6ce8',
+            holdDir === -1 ? BS_ORANGE_BOT : '#11347d',
             {
+              rimCol: holdDir === -1 ? '#fff799' : 'rgba(156, 232, 255, 0.78)',
               glowCol: holdDir === -1 ? 'rgba(255, 224, 72, 0.6)' : undefined,
-              borderW: 3.0,
-              stickerRim: 3.2,
+              borderW: 3.4,
             },
           );
           drawVectorChevron(ctx, dnX, dnY + 1, 13, 'down', '#ffffff');
 
-          // 沿弧线游走的 S2 珊瑚指针 + 松石青纯白模切读数牌
+          // 沿弧线游走的悬浮瞄准读数标（带准星圆点与高对比实时角度值）
           const [tx, ty] = ptForT(aimT, 0);
           const bx = tx - 14;
           const bw = draggingAim ? 86 : 78;
           const bh = draggingAim ? 38 : 34;
 
           ctx.save();
-          // 左侧珊瑚橙指针胶囊（对齐 s2_tropical_combat.png）
+          // 弧轨定位准星珠
           ctx.beginPath();
-          ctx.roundRect(bx - bw * 0.5 - 24, ty - 7, 22, 14, 7);
-          ctx.lineWidth = 6.5;
-          ctx.strokeStyle = '#ffffff';
-          ctx.stroke();
-          ctx.fillStyle = BS_CORAL_TOP;
+          ctx.arc(tx, ty, draggingAim ? 8.5 : 7, 0, Math.PI * 2);
+          ctx.fillStyle = draggingAim ? '#fff48f' : '#74faff';
           ctx.fill();
           ctx.lineWidth = 2.6;
           ctx.strokeStyle = BS_INK;
           ctx.stroke();
 
-          // 纯白贴纸外边 + 冲浪松石青读数胶囊
+          // 斜切胶囊角度牌（贴在弧线外侧不压刻度）
+          ctx.beginPath();
+          ctx.roundRect(bx - bw * 0.5, ty - bh * 0.5 + 2.5, bw, bh, bh * 0.5);
+          ctx.fillStyle = 'rgba(4, 10, 24, 0.58)';
+          ctx.fill();
+
           ctx.beginPath();
           ctx.roundRect(bx - bw * 0.5, ty - bh * 0.5, bw, bh, bh * 0.5);
-          ctx.lineWidth = 8.2;
-          ctx.strokeStyle = '#ffffff';
-          ctx.stroke();
           const tg = ctx.createLinearGradient(0, ty - bh * 0.5, 0, ty + bh * 0.5);
-          tg.addColorStop(0, draggingAim ? BS_YELLOW_TOP : BS_BLUE_TOP);
-          tg.addColorStop(1, draggingAim ? BS_ORANGE_BOT : BS_BLUE_BOT);
+          tg.addColorStop(0, draggingAim ? BS_YELLOW_TOP : '#36dcff');
+          tg.addColorStop(1, draggingAim ? BS_ORANGE_BOT : '#0d76e0');
           ctx.fillStyle = tg;
           ctx.fill();
-          ctx.lineWidth = 3.2;
+          ctx.lineWidth = 3.4;
           ctx.strokeStyle = BS_INK;
           ctx.stroke();
 
+          ctx.beginPath();
+          ctx.roundRect(bx - bw * 0.5 + 3, ty - bh * 0.5 + 2.5, bw - 6, bh * 0.36, bh * 0.25);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
+          ctx.fill();
+
           drawBrawlText(ctx, `${aimDeg > 0 ? `+${aimDeg}` : aimDeg}°`, bx, ty + 1, {
             size: draggingAim ? 21 : 19,
-            color: draggingAim ? BS_TEAL_INK : '#ffffff',
-            strokeW: draggingAim ? 0 : 4.8,
+            color: '#ffffff',
+            strokeW: 5.2,
           });
           ctx.restore();
         },
@@ -1822,44 +1888,42 @@ export class WormHud {
       );
     }
 
-    // 4. 右下角：S2 清爽浮空三大纯白模切圆钮（经典模式不垫沉重底托，直接轻盈浮于海面！）
+    // 4. 右下角：经典百战天虫三大圆钮底坞（【当前武器】 + 【跳跃 · 双击空翻】 + 【按住蓄力 / 开火】）
     if (!this.overviewOn) {
-      if (sim.playRule === 'cards') {
-        const dockX = 470;
-        const dockW = 1066;
-        this.qDockArc.place(
-          L,
-          vp,
-          dockX,
-          796,
-          dockW,
-          228,
-          1,
-          1,
-          `s2DockArc|${sim.playRule}`,
-          (ctx, dw, dh) => {
-            ctx.save();
-            ctx.beginPath();
-            ctx.moveTo(28, dh);
-            ctx.quadraticCurveTo(dw * 0.24, 52, dw, 22);
-            ctx.lineTo(dw, dh);
-            ctx.closePath();
-            const dg = ctx.createLinearGradient(0, 28, 0, dh);
-            dg.addColorStop(0, 'rgba(14, 86, 104, 0.42)');
-            dg.addColorStop(1, 'rgba(6, 42, 54, 0.68)');
-            ctx.fillStyle = dg;
-            ctx.fill();
+      const dockX = sim.playRule === 'cards' ? 470 : 868;
+      const dockW = sim.playRule === 'cards' ? 1066 : 668;
+      this.qDockArc.place(
+        L,
+        vp,
+        dockX,
+        796,
+        dockW,
+        228,
+        1,
+        1,
+        `c1DockArcV18|${sim.playRule}`,
+        (ctx, dw, dh) => {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(28, dh);
+          ctx.quadraticCurveTo(dw * 0.24, 52, dw, 22);
+          ctx.lineTo(dw, dh);
+          ctx.closePath();
+          const dg = ctx.createLinearGradient(0, 28, 0, dh);
+          dg.addColorStop(0, 'rgba(18, 86, 178, 0.44)');
+          dg.addColorStop(1, 'rgba(8, 28, 68, 0.70)');
+          ctx.fillStyle = dg;
+          ctx.fill();
 
-            ctx.beginPath();
-            ctx.moveTo(28, dh);
-            ctx.quadraticCurveTo(dw * 0.24, 52, dw, 22);
-            ctx.lineWidth = 3.2;
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-            ctx.stroke();
-            ctx.restore();
-          },
-        );
-      }
+          ctx.beginPath();
+          ctx.moveTo(28, dh);
+          ctx.quadraticCurveTo(dw * 0.24, 52, dw, 22);
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = 'rgba(106, 232, 255, 0.68)';
+          ctx.stroke();
+          ctx.restore();
+        },
+      );
 
       // 实验室手牌模式专属 4 卡槽（常规经典模式完全隐藏，保持右下 3 大圆钮舒展不拥挤）
       if (sim.playRule === 'cards') {
@@ -1881,7 +1945,7 @@ export class WormHud {
             152,
             1,
             1,
-            `s2CardV1_${i}|${assetVer}|${wid}|${selected}|${usable}|${cost}`,
+            `c1CardV18_${i}|${assetVer}|${wid}|${selected}|${usable}|${cost}`,
             ctx => {
               const cx = 69;
               const cy = 69;
@@ -1889,12 +1953,13 @@ export class WormHud {
                 ctx,
                 cx,
                 cy,
-                selected ? 57 : 53,
-                !usable ? '#45606b' : selected ? BS_YELLOW_TOP : BS_BLUE_TOP,
-                !usable ? '#263a42' : selected ? BS_YELLOW_BOT : BS_BLUE_BOT,
+                selected ? 58 : 54,
+                !usable ? '#455066' : selected ? '#ffca28' : '#235ab0',
+                !usable ? '#242b3b' : selected ? '#cc6e06' : '#0f2b5e',
                 {
-                  glowCol: selected ? '#ffe429' : undefined,
-                  borderW: 4.2,
+                  rimCol: selected ? '#fff8b3' : 'rgba(136, 214, 255, 0.65)',
+                  glowCol: selected ? '#ffe63b' : undefined,
+                  borderW: 4.6,
                 },
               );
               drawWeaponIcon(ctx, wid, cx, cy - 6, 80, !usable);
@@ -1908,7 +1973,7 @@ export class WormHud {
           );
         }
       } else {
-        // 4a. 经典百战天虫单枚大号【当前武器】冲浪松石青圆钮（1:1 复刻 s2_tropical_combat.png）
+        // 4a. 经典百战天虫单枚大号【当前武器】圆钮（巨幅 96px 图标 + 弹药胶囊 + 右上 2×2 军火库角标）
         const crPress = this.crateSp.step(this.crateOpen ? 0.14 : 0, dt);
         const ammo = sim.ammoLeft(sim.activeTeam, curW);
         const infinite = WEAPONS[curW].ammo < 0 || ammo < 0;
@@ -1923,10 +1988,10 @@ export class WormHud {
           178,
           1,
           1,
-          `s2CurWepV1|${assetVer}|${curW}|${ammoTxt}|${this.crateOpen}`,
+          `c1CurWepV20|${assetVer}|${curW}|${ammoTxt}|${this.crateOpen}`,
           ctx => {
             const cx = 89;
-            const cy = 85;
+            const cy = 88;
             const r = 68;
 
             drawArenaCircleBtn(
@@ -1934,41 +1999,38 @@ export class WormHud {
               cx,
               cy,
               r,
-              this.crateOpen ? BS_YELLOW_TOP : BS_BLUE_TOP,
-              this.crateOpen ? BS_YELLOW_BOT : BS_BLUE_BOT,
+              this.crateOpen ? BS_YELLOW_TOP : '#2668c9',
+              this.crateOpen ? BS_YELLOW_BOT : '#0f2e6b',
               {
-                glowCol: this.crateOpen ? '#ffe429' : undefined,
-                borderW: 4.4,
-                stickerRim: 4.2,
+                rimCol: this.crateOpen ? '#fff8b3' : 'rgba(142, 224, 255, 0.72)',
+                glowCol: this.crateOpen ? '#ffe63b' : undefined,
+                borderW: 5.2,
               },
             );
 
-            drawWeaponIcon(ctx, curW, cx, cy - 12, 96, false);
+            drawWeaponIcon(ctx, curW, cx, cy - 10, 98, false);
             drawArmoryGridBadge(ctx, cx + 49, cy - 48);
 
-            drawBrawlText(ctx, SHORT_WEAPON_NAME[curW], cx, cy + 28, {
+            drawBrawlText(ctx, SHORT_WEAPON_NAME[curW], cx, cy + 31, {
               size: 22,
               color: '#ffffff',
-              strokeW: 6.0,
+              strokeW: 6.2,
               maxWidth: 118,
             });
 
             const badgeW = ammoTxt.length >= 3 ? 68 : 56;
             ctx.beginPath();
             ctx.roundRect(cx - badgeW * 0.5, cy + 48, badgeW, 25, 12.5);
-            ctx.lineWidth = 7.2;
-            ctx.strokeStyle = '#ffffff';
-            ctx.stroke();
-            ctx.fillStyle = BS_NAVY_BOT;
+            ctx.fillStyle = 'rgba(7, 18, 44, 0.92)';
             ctx.fill();
             ctx.lineWidth = 2.8;
-            ctx.strokeStyle = '#ffe429';
+            ctx.strokeStyle = '#ffe94a';
             ctx.stroke();
 
             drawBrawlText(ctx, ammoTxt, cx, cy + 61, {
               size: ammoTxt === '∞' ? 23 : 18,
-              color: '#ffe84d',
-              strokeW: 4.2,
+              color: '#fff68f',
+              strokeW: 4.8,
             });
           },
           { scale: 1 - crPress * 0.05, offsetY: crPress * 2 },
@@ -2009,21 +2071,22 @@ export class WormHud {
             54,
             1,
             1,
-            `s2OptV1|${optTxt}|${isAirDropReady}|${clickableOpt}`,
+            `c1OptV28|${optTxt}|${isAirDropReady}|${clickableOpt}`,
             ctx => {
-              drawSkewPanel(ctx, 10, 6, 154, 40, {
-                skew: -0.10,
-                chamfer: 9,
-                topCol: isAirDropReady ? BS_YELLOW_TOP : BS_CORAL_TOP,
-                botCol: isAirDropReady ? BS_YELLOW_BOT : BS_CORAL_BOT,
-                lipH: 0,
-                borderW: 3.6,
-                sheen: false,
-              });
+              ctx.beginPath();
+              ctx.roundRect(6, 5, 162, 42, 21);
+              const og = ctx.createLinearGradient(0, 5, 0, 47);
+              og.addColorStop(0, isAirDropReady ? BS_YELLOW_TOP : BS_ORANGE_TOP);
+              og.addColorStop(1, isAirDropReady ? '#d97706' : BS_ORANGE_BOT);
+              ctx.fillStyle = og;
+              ctx.fill();
+              ctx.lineWidth = 3.6;
+              ctx.strokeStyle = BS_INK;
+              ctx.stroke();
               drawBrawlText(ctx, optTxt, clickableOpt ? 77 : 87, 27, {
                 size: 18,
-                color: isAirDropReady ? BS_TEAL_INK : '#ffffff',
-                strokeW: isAirDropReady ? 0 : 4.8,
+                color: '#ffffff',
+                strokeW: 5.0,
               });
               if (clickableOpt) {
                 drawVectorChevron(ctx, 146, 26, 13, 'right', '#fff5a8');
@@ -2034,7 +2097,7 @@ export class WormHud {
         }
       }
 
-      // 4b. 大号热带青柠【跳跃 · 双击空翻】圆钮（1:1 复刻 s2_tropical_combat.png）
+      // 4b. 大号翠绿【跳跃 · 双击空翻】圆钮
       const jPress = this.jumpSp.step(0, dt);
       const isFlipFlash = performance.now() < this.flipFlashUntil;
       const leapMode = sim.moveStyle === 'sling';
@@ -2049,10 +2112,10 @@ export class WormHud {
         180,
         1,
         1,
-        `s2JumpV1|${leapMode}|${leapArmed}|${sim.slingLeapsLeft}|${isFlipFlash}`,
+        `c1JumpV18|${leapMode}|${leapArmed}|${sim.slingLeapsLeft}|${isFlipFlash}`,
         ctx => {
           const cx = 89;
-          const cy = 96;
+          const cy = 94;
           const r = 68;
 
           drawArenaCircleBtn(
@@ -2060,12 +2123,12 @@ export class WormHud {
             cx,
             cy,
             r,
-            isFlipFlash ? BS_SKY_TOP : leapMode && !leapArmed ? BS_NAVY_TOP : BS_GREEN_TOP,
-            isFlipFlash ? BS_SKY_BOT : leapMode && !leapArmed ? BS_NAVY_BOT : BS_GREEN_BOT,
+            isFlipFlash ? BS_SKY_TOP : leapMode && !leapArmed ? '#3b6db5' : BS_GREEN_TOP,
+            isFlipFlash ? BS_SKY_BOT : leapMode && !leapArmed ? '#1a3870' : BS_GREEN_BOT,
             {
-              glowCol: isFlipFlash ? '#ffe429' : undefined,
-              borderW: 4.4,
-              stickerRim: 4.2,
+              rimCol: isFlipFlash ? '#fff699' : 'rgba(195, 255, 185, 0.72)',
+              glowCol: isFlipFlash ? '#ffe938' : undefined,
+              borderW: 5.2,
             },
           );
 
@@ -2082,29 +2145,27 @@ export class WormHud {
             drawBrawlText(ctx, isFlipFlash ? '后空翻!' : '跳跃', cx, cy + 24, {
               size: 27,
               color: '#ffffff',
-              strokeW: 6.5,
+              strokeW: 6.8,
             });
 
-            drawSkewPanel(ctx, cx - 50, 6, 100, 26, {
-              skew: -0.14,
-              chamfer: 7,
-              topCol: BS_NAVY_TOP,
-              botCol: BS_NAVY_BOT,
-              lipH: 0,
-              borderW: 3.2,
-              sheen: false,
-            });
-            drawBrawlText(ctx, '双击空翻', cx, 20, {
+            ctx.beginPath();
+            ctx.roundRect(cx - 50, 6, 100, 25, 12.5);
+            ctx.fillStyle = 'rgba(10, 28, 56, 0.90)';
+            ctx.fill();
+            ctx.lineWidth = 2.6;
+            ctx.strokeStyle = isFlipFlash ? '#ffe938' : 'rgba(140, 232, 255, 0.82)';
+            ctx.stroke();
+            drawBrawlText(ctx, '双击空翻', cx, 19, {
               size: 14,
-              color: isFlipFlash ? '#ffe429' : '#ffffff',
-              strokeW: 3.4,
+              color: isFlipFlash ? '#ffe94a' : '#d8f6ff',
+              strokeW: 4.0,
             });
           }
         },
         { scale: (isFlipFlash ? 1.06 : 1) * (1 - jPress * 0.06), offsetY: jPress * 3 },
       );
 
-      // 4c. 超大芒果金【按住蓄力 / 开火】主圆钮（1:1 复刻 s2_tropical_combat.png）
+      // 4c. 超大琥珀金【按住蓄力 / 开火】主按钮（单向满蓄自动发射 + 上次力度记忆刻度 + 滑出取消态 + 全道具语义标签）
       if (sim.moveStyle !== 'sling') {
         const fPress = this.fireSp.step(ctrl.fireDown ? 0.12 : 0, dt);
         const airDropReady = (jetpackOn || ropeActive || parachuteOn) && JETPACK_DROP_WEAPONS.has(curW);
@@ -2135,15 +2196,15 @@ export class WormHud {
           210,
           1,
           1,
-          `s2FireBtnV1|${curW}|${isChargeWep}|${chargingNow}|${cancelHover}|${pct}|${lastPct}|${jetpackOn}|${ropeActive}|${parachuteOn}|${drillingDown}|${placeBlocked}|${airDropReady}|${hasOwnedSheep}|${disabled}`,
+          `c1FireBtnV28|${curW}|${isChargeWep}|${chargingNow}|${cancelHover}|${pct}|${lastPct}|${jetpackOn}|${ropeActive}|${parachuteOn}|${drillingDown}|${placeBlocked}|${airDropReady}|${hasOwnedSheep}|${disabled}`,
           ctx => {
             const cx = 105;
             const cy = 105;
-            const r = 82;
+            const r = 84;
 
             // 外圈环形蓄力刻度槽与「上一发力度记忆线」
-            if (isChargeWep && !hasOwnedSheep && (chargingNow || lastPct > 0)) {
-              const ringR = r + 11;
+            if (isChargeWep && !hasOwnedSheep) {
+              const ringR = r + 10;
               const startA = Math.PI * 0.72;
               const spanA = Math.PI * 1.56;
 
@@ -2151,7 +2212,7 @@ export class WormHud {
               ctx.arc(cx, cy, ringR, startA, startA + spanA);
               ctx.lineWidth = 10;
               ctx.lineCap = 'round';
-              ctx.strokeStyle = 'rgba(8, 52, 66, 0.76)';
+              ctx.strokeStyle = 'rgba(6, 16, 38, 0.72)';
               ctx.stroke();
 
               if (chargingNow && pct > 0) {
@@ -2159,7 +2220,7 @@ export class WormHud {
                 ctx.arc(cx, cy, ringR, startA, startA + spanA * (pct / 100));
                 ctx.lineWidth = 7.5;
                 ctx.lineCap = 'round';
-                ctx.strokeStyle = cancelHover ? '#ff5952' : pct >= 85 ? '#ff5226' : pct >= 45 ? '#ffe429' : '#6ef558';
+                ctx.strokeStyle = cancelHover ? '#ff5952' : pct >= 85 ? '#ff5226' : pct >= 45 ? '#ffe938' : '#5ef578';
                 ctx.stroke();
               }
 
@@ -2183,28 +2244,32 @@ export class WormHud {
               cy,
               r,
               disabled || placeBlocked
-                ? '#4c626b'
+                ? '#4c5870'
                 : hasOwnedSheep || cancelHover
-                  ? BS_CORAL_TOP
+                  ? BS_RED_TOP
                   : chargingNow
-                    ? '#ffee42'
+                    ? '#ffea42'
                     : BS_YELLOW_TOP,
               disabled || placeBlocked
-                ? '#283840'
+                ? '#283042'
                 : hasOwnedSheep || cancelHover
-                  ? BS_CORAL_BOT
+                  ? BS_RED_BOT
                   : chargingNow
                     ? '#f06400'
-                    : BS_YELLOW_BOT,
+                    : BS_ORANGE_BOT,
               {
+                rimCol: disabled || placeBlocked
+                  ? 'rgba(180,195,220,0.32)'
+                  : hasOwnedSheep || cancelHover
+                    ? '#ffd2cf'
+                    : '#fff9b8',
                 glowCol:
                   hasOwnedSheep
                     ? '#ff5a52'
                     : chargingNow && !cancelHover
-                      ? '#ffe429'
+                      ? '#ffe938'
                       : undefined,
-                borderW: 4.8,
-                stickerRim: 4.4,
+                borderW: 5.8,
                 alpha: disabled ? 0.68 : 1,
               },
             );
@@ -2534,7 +2599,7 @@ export class WormHud {
           const cellH = 160;
           const gapX = 12;
           const gapY = 12;
-          const rowColors = ['#18c8d4', '#ff6438', '#52d638', '#b04af5'];
+          const rowColors = ['#2e82ff', '#ff5938', '#38c868', '#9854ff'];
           const rowShorts = ['抛射\n枪械', '爆破\n特武', '近战\n改地', '位移\n工具'];
 
           for (let r = 0; r < WEAPON_ROWS.length; r++) {
@@ -2545,12 +2610,11 @@ export class WormHud {
             drawSkewPanel(ctx, 30, y0 + 4, 84, cellH - 8, {
               skew: -0.03,
               topCol: rowColors[r % rowColors.length],
-              botCol: '#093847',
-              lipCol: '#042029',
+              botCol: '#13244a',
+              lipCol: '#091228',
               lipH: 5,
               borderW: 3.2,
               radius: 11,
-              stickerRim: false,
             });
             const lines = (rowShorts[r] ?? row.label).split('\n');
             drawBrawlText(ctx, lines[0] ?? '', 72, y0 + cellH * 0.5 - 15, {
@@ -2578,14 +2642,13 @@ export class WormHud {
 
               drawSkewPanel(ctx, x0, y0, cellW, cellH, {
                 skew: -0.04,
-                topCol: !ok ? '#38525c' : sel ? BS_YELLOW_TOP : '#146276',
-                botCol: !ok ? '#21343b' : sel ? BS_YELLOW_BOT : '#0b4151',
-                lipCol: '#052732',
+                topCol: !ok ? '#3d465c' : sel ? '#ffca28' : '#244d9c',
+                botCol: !ok ? '#232938' : sel ? '#cc6e06' : '#132a5c',
+                lipCol: '#091430',
                 lipH: 6,
                 borderW: sel ? 4.8 : 3.4,
                 radius: 12,
-                stickerRim: sel,
-                glowCol: sel ? '#ffe429' : canAirDrop && ok ? '#4ef2f4' : undefined,
+                glowCol: sel ? '#ffe938' : canAirDrop && ok ? '#6ef7ff' : undefined,
               });
 
               drawWeaponIcon(ctx, wid, x0 + cellW * 0.5, y0 + 54, 78, !ok);
@@ -2642,13 +2705,12 @@ export class WormHud {
           const ty0 = 92 + 3 * (cellH + gapY);
           drawSkewPanel(ctx, tx0, ty0, cellW, cellH, {
             skew: -0.04,
-            topCol: '#0f5062',
-            botCol: '#07313d',
-            lipCol: '#041e26',
+            topCol: '#17346b',
+            botCol: '#0d1e42',
+            lipCol: '#071026',
             lipH: 6,
             borderW: 3.4,
             radius: 12,
-            stickerRim: false,
           });
           drawBrawlText(ctx, '百战操控秘籍', tx0 + cellW * 0.5, ty0 + 26, {
             size: 17,
@@ -2704,64 +2766,88 @@ export class WormHud {
         228,
         0,
         1,
-        `s2WalkStickV1|${Math.round(visX * stickSteps)}|${Math.round(visY * stickSteps)}|${stick4Way}`,
+        `c1WalkStickV28|${Math.round(visX * stickSteps)}|${Math.round(visY * stickSteps)}|${stick4Way}`,
         ctx => {
           const cx = 114;
           const cy = 112;
-          const outerR = 84;
+          const outerR = 86;
 
-          // S2 深海油青纯白模切圆形摇杆底盘（1:1 对齐 s2_tropical_combat.png）
-          drawS2Circle(ctx, cx, cy, outerR, {
-            topCol: BS_NAVY_TOP,
-            botCol: BS_NAVY_BOT,
-            borderW: 3.8,
-            stickerRim: 4.0,
-            gloss: false,
-            shadowAlpha: 0.30,
-          });
+          ctx.beginPath();
+          ctx.arc(cx, cy + 4, outerR + 2, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(4, 12, 28, 0.36)';
+          ctx.fill();
 
-          if (!stick4Way && Math.abs(sx) > 0.08) {
-            ctx.save();
-            ctx.beginPath();
-            if (sx < 0) {
-              ctx.arc(cx, cy, outerR - 6, Math.PI * 0.62, Math.PI * 1.38);
-            } else {
-              ctx.arc(cx, cy, outerR - 6, -Math.PI * 0.38, Math.PI * 0.38);
+          ctx.beginPath();
+          ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+          const rg = ctx.createRadialGradient(cx, cy - 22, 12, cx, cy, outerR);
+          rg.addColorStop(0, 'rgba(24, 78, 138, 0.56)');
+          rg.addColorStop(1, 'rgba(8, 26, 56, 0.76)');
+          ctx.fillStyle = rg;
+          ctx.fill();
+          ctx.lineWidth = 4.0;
+          ctx.strokeStyle = BS_INK;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, outerR - 3.5, 0, Math.PI * 2);
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = activeTouch ? 'rgba(110, 246, 255, 0.85)' : 'rgba(104, 224, 255, 0.54)';
+          ctx.stroke();
+
+          if (!stick4Way) {
+            // 左右半区定速感应亮弧（按下哪一侧立即亮起电光青反馈，传达点按即走/定速干脆手感）
+            if (Math.abs(sx) > 0.08) {
+              ctx.save();
+              ctx.beginPath();
+              if (sx < 0) {
+                ctx.arc(cx, cy, outerR - 5, Math.PI * 0.62, Math.PI * 1.38);
+              } else {
+                ctx.arc(cx, cy, outerR - 5, -Math.PI * 0.38, Math.PI * 0.38);
+              }
+              ctx.lineWidth = 8;
+              ctx.lineCap = 'round';
+              ctx.strokeStyle = 'rgba(104, 248, 255, 0.78)';
+              ctx.stroke();
+              ctx.restore();
             }
-            ctx.lineWidth = 7;
-            ctx.lineCap = 'round';
-            ctx.strokeStyle = 'rgba(40, 236, 240, 0.85)';
+
+            // 水平微调走位导轨槽（明确传达纯左右走位语义）
+            ctx.beginPath();
+            ctx.roundRect(cx - 56, cy - 15, 112, 30, 15);
+            ctx.fillStyle = 'rgba(5, 16, 38, 0.62)';
+            ctx.fill();
+            ctx.lineWidth = 2.0;
+            ctx.strokeStyle = 'rgba(110, 228, 255, 0.36)';
             ctx.stroke();
-            ctx.restore();
           }
 
-          drawVectorChevron(ctx, cx - 64, cy, 19, 'left', sx < -0.08 ? '#4ef2f4' : '#ffffff');
-          drawVectorChevron(ctx, cx + 64, cy, 19, 'right', sx > 0.08 ? '#4ef2f4' : '#ffffff');
+          drawVectorChevron(ctx, cx - 68, cy, 20, 'left', sx < -0.08 ? '#6ef7ff' : 'rgba(220,245,255,0.85)');
+          drawVectorChevron(ctx, cx + 68, cy, 20, 'right', sx > 0.08 ? '#6ef7ff' : 'rgba(220,245,255,0.85)');
           if (stick4Way) {
-            drawVectorChevron(ctx, cx, cy - 62, 15, 'up', sy > 0.08 ? '#ffe429' : 'rgba(255,255,255,0.72)');
-            drawVectorChevron(ctx, cx, cy + 58, 15, 'down', sy < -0.08 ? '#ffe429' : 'rgba(255,255,255,0.72)');
+            drawVectorChevron(ctx, cx, cy - 64, 15, 'up', sy > 0.08 ? '#ffe966' : 'rgba(180,228,255,0.55)');
+            drawVectorChevron(ctx, cx, cy + 62, 15, 'down', sy < -0.08 ? '#ffe966' : 'rgba(180,228,255,0.55)');
           }
 
-          const knobX = cx + visX * 42;
-          const knobY = cy - visY * 40;
+          const knobX = cx + visX * 44;
+          const knobY = cy - visY * 42;
           drawArenaCircleBtn(
             ctx,
             knobX,
             knobY,
-            34,
-            activeTouch ? '#6bfaff' : BS_BLUE_TOP,
-            activeTouch ? '#0bc4d6' : BS_BLUE_BOT,
+            37,
+            activeTouch ? '#6bfaff' : '#35dcff',
+            activeTouch ? '#0fa6f2' : '#0b74cc',
             {
-              glowCol: activeTouch ? 'rgba(78, 242, 244, 0.65)' : undefined,
-              borderW: 3.4,
-              stickerRim: 3.2,
+              rimCol: '#e0fdff',
+              glowCol: activeTouch ? 'rgba(96, 248, 255, 0.62)' : undefined,
+              borderW: 4.0,
             },
           );
 
-          drawBrawlText(ctx, jetpackOn ? '喷气飞行' : '左右走位', cx, cy + outerR - 20, {
+          drawBrawlText(ctx, jetpackOn ? '喷气飞行' : '左右走位', cx, cy + outerR - 14, {
             size: 17,
-            color: '#ffffff',
-            strokeW: 4.5,
+            color: '#e4f8ff',
+            strokeW: 4.8,
           });
         },
       );
@@ -2810,17 +2896,23 @@ export class WormHud {
           const toMx = (wx: number) => padX + ((wx + halfW) / worldW) * mapW;
           const toMy = (wy: number) => padY + (1 - Math.max(0, Math.min(1, wy / worldH))) * mapH;
 
-          // S2 深海油青纯白模切底板
-          drawSkewPanel(ctx, 8, 6, rw - 16, rh - 12, {
-            skew: 0,
-            chamfer: 10,
-            topCol: BS_NAVY_TOP,
-            botCol: BS_NAVY_BOT,
-            lipH: 0,
-            borderW: 3.4,
-            sheen: false,
-            shadowAlpha: 0.26,
-          });
+          // 外框深蓝半透明毛玻璃底板
+          ctx.beginPath();
+          ctx.roundRect(4, 4, rw - 8, rh - 8, 16);
+          const bg = ctx.createLinearGradient(0, 4, 0, rh - 4);
+          bg.addColorStop(0, 'rgba(10, 26, 58, 0.78)');
+          bg.addColorStop(1, 'rgba(5, 14, 34, 0.88)');
+          ctx.fillStyle = bg;
+          ctx.fill();
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = BS_INK;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.roundRect(7, 7, rw - 14, rh - 14, 13);
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = 'rgba(104, 224, 255, 0.42)';
+          ctx.stroke();
 
           // 裁剪地图内部绘图区
           ctx.save();
@@ -2971,12 +3063,12 @@ export class WormHud {
             ctx.arc(146, 286, 266, -Math.PI * 0.72, -Math.PI * 0.14);
             ctx.arc(146, 286, 174, -Math.PI * 0.14, -Math.PI * 0.72, true);
             ctx.closePath();
-            ctx.fillStyle = 'rgba(8, 52, 66, 0.90)';
+            ctx.fillStyle = 'rgba(14, 34, 76, 0.88)';
             ctx.fill();
-            ctx.lineWidth = 4.0;
-            ctx.strokeStyle = '#ffffff';
-            ctx.stroke();
+            ctx.lineWidth = 4.2;
             ctx.strokeStyle = BS_INK;
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(92, 220, 255, 0.55)';
             ctx.lineWidth = 2.0;
             ctx.stroke();
             ctx.restore();
@@ -2991,22 +3083,22 @@ export class WormHud {
               const [fx, fy] = fanCenters[fi];
               const eid = this.lastEmoteList[fi];
               const spec = EMOTE_SPECS[eid];
-              drawS2Circle(ctx, fx, fy, 37, {
-                topCol: BS_BLUE_TOP,
-                botCol: BS_BLUE_BOT,
-                borderW: 3.0,
-                stickerRim: 2.8,
-                shadowAlpha: 0.22,
-              });
+              ctx.beginPath();
+              ctx.arc(fx, fy, 40, 0, Math.PI * 2);
+              ctx.fillStyle = 'rgba(22, 56, 122, 0.94)';
+              ctx.fill();
+              ctx.lineWidth = 3.6;
+              ctx.strokeStyle = '#38dcff';
+              ctx.stroke();
               if (spec) {
-                drawBrawlEmoteIcon(ctx, spec.icon, fx, fy, 64);
+                drawBrawlEmoteIcon(ctx, spec.icon, fx, fy, 66);
               }
             }
           },
         );
       }
 
-      // 顶部中央对手头像旁：一键静音对手表情按钮（S2 深海油青圆钮）
+      // 顶部中央对手头像旁：一键静音对手表情按钮
       const muted = !!ctrl.emoteMuted;
       this.qMuteEmoteBtn.place(
         L,
@@ -3017,22 +3109,22 @@ export class WormHud {
         62,
         0.5,
         0,
-        `s2MuteEm|${muted}|${assetVer}`,
+        `c1MuteEm|${muted}|${assetVer}`,
         ctx => {
           drawArenaCircleBtn(
             ctx,
             31,
             31,
             24,
-            muted ? BS_CORAL_TOP : BS_NAVY_TOP,
-            muted ? BS_CORAL_BOT : BS_NAVY_BOT,
-            { borderW: 3.0, stickerRim: 2.8 },
+            muted ? '#6b2938' : '#244b85',
+            muted ? '#3b121c' : '#10244a',
+            { rimCol: muted ? '#ff8a96' : 'rgba(130, 198, 255, 0.45)', borderW: 3.4 },
           );
           drawBrawlIcon(ctx, muted ? 'sound_off' : 'sound_on', 31, 31, 32);
         },
       );
 
-      // PVE 模式专属公平 IAA 战术胶囊（1:1 复刻 s2_tropical_combat.png：松石青风偏瞄准仪 + 珊瑚红紧急空投）
+      // PVE 模式专属公平 IAA 战术胶囊（仅单人闯关可见，绝不在排位/吃鸡/联机 PVP 中显示！）
       if (ctrl.isPveMode && !!sim.stage && !sim.isRanked && !sim.scavengeMode) {
         const aimOn = !!ctrl.pveAimUnlocked;
         this.qPveAimBtn.place(
@@ -3044,23 +3136,24 @@ export class WormHud {
           72,
           0,
           0,
-          `s2PveAim|${aimOn}|${assetVer}`,
+          `c1PveAim|${aimOn}|${assetVer}`,
           ctx => {
-            drawSkewPanel(ctx, 10, 8, 246, 52, {
-              skew: -0.16,
-              topCol: aimOn ? BS_GREEN_TOP : BS_BLUE_TOP,
-              botCol: aimOn ? BS_GREEN_BOT : BS_BLUE_BOT,
-              lipCol: aimOn ? BS_GREEN_LIP : BS_BLUE_LIP,
+            drawSkewPanel(ctx, 8, 8, 250, 56, {
+              skew: -0.14,
+              topCol: aimOn ? BS_GREEN_TOP : '#3be8ff',
+              botCol: aimOn ? BS_GREEN_BOT : '#127be6',
+              lipCol: aimOn ? BS_GREEN_LIP : '#084794',
               lipH: 6,
-              borderW: 4.0,
-              radius: 10,
+              borderW: 4.2,
+              radius: 12,
+              glowCol: aimOn ? undefined : '#ffe938',
             });
-            drawBrawlEmoteIcon(ctx, 'ad_video', 46, 34, 44);
-            drawBrawlText(ctx, aimOn ? '风偏瞄准仪 · 已开' : '风偏瞄准仪 (广告)', 154, 34, {
+            drawBrawlEmoteIcon(ctx, 'ad_video', 46, 36, 44);
+            drawBrawlText(ctx, aimOn ? '风偏瞄准仪 · 已开' : '风偏瞄准仪 (广告)', 156, 36, {
               size: 20,
               color: '#ffffff',
-              strokeW: 5.0,
-              maxWidth: 170,
+              strokeW: 5.5,
+              maxWidth: 174,
             });
           },
         );
@@ -3075,23 +3168,23 @@ export class WormHud {
             64,
             0,
             0,
-            `s2PveDrop|${assetVer}`,
+            `c1PveDrop|${assetVer}`,
             ctx => {
-              drawSkewPanel(ctx, 10, 6, 224, 48, {
-                skew: -0.16,
-                topCol: BS_CORAL_TOP,
-                botCol: BS_CORAL_BOT,
-                lipCol: BS_CORAL_LIP,
+              drawSkewPanel(ctx, 8, 6, 228, 50, {
+                skew: -0.14,
+                topCol: BS_ORANGE_TOP,
+                botCol: BS_ORANGE_BOT,
+                lipCol: BS_ORANGE_LIP,
                 lipH: 5,
                 borderW: 3.8,
                 radius: 10,
               });
-              drawBrawlEmoteIcon(ctx, 'ad_video', 42, 30, 38);
-              drawBrawlText(ctx, '紧急空投 (广告)', 142, 30, {
+              drawBrawlEmoteIcon(ctx, 'ad_video', 42, 31, 38);
+              drawBrawlText(ctx, '紧急空投 (广告)', 142, 31, {
                 size: 19,
                 color: '#ffffff',
-                strokeW: 5.0,
-                maxWidth: 154,
+                strokeW: 5.2,
+                maxWidth: 158,
               });
             },
           );
@@ -3277,22 +3370,20 @@ export class WormHud {
         62,
         0.5,
         1,
-        's2CoachV1',
+        'c1CoachV18',
         ctx => {
-          drawSkewPanel(ctx, 12, 8, 656, 46, {
-            skew: -0.06,
-            chamfer: 10,
-            topCol: BS_NAVY_TOP,
-            botCol: BS_NAVY_BOT,
-            lipH: 0,
-            borderW: 3.5,
-            sheen: false,
-          });
-          drawBrawlText(ctx, '左摇杆走位 · 右滑杆调仰角 · 按住右下【蓄力开火】(滑出取消)', 340, 31, {
+          ctx.beginPath();
+          ctx.roundRect(8, 7, 664, 48, 24);
+          ctx.fillStyle = 'rgba(16, 48, 112, 0.86)';
+          ctx.fill();
+          ctx.lineWidth = 3.2;
+          ctx.strokeStyle = '#ffe94a';
+          ctx.stroke();
+          drawBrawlText(ctx, '左摇杆走位 · 右滑杆调仰角 · 按住右下【蓄力开火】(滑出取消)', 340, 32, {
             size: 19,
-            color: '#fff6a6',
-            strokeW: 4.8,
-            maxWidth: 628,
+            color: '#fff7b8',
+            strokeW: 5.2,
+            maxWidth: 636,
           });
         },
         { offsetY: bob },
@@ -3485,23 +3576,32 @@ export class WormHud {
     isAct: boolean,
   ): void {
     const alive = w.alive;
-    drawS2Circle(ctx, cx, cy, r - 1.5, {
-      topCol: !alive ? '#405660' : isAlly ? BS_GREEN_TOP : BS_CORAL_TOP,
-      botCol: !alive ? '#22333a' : isAlly ? BS_GREEN_BOT : BS_CORAL_BOT,
-      borderW: 2.6,
-      stickerRim: 3.2,
-      glowCol: isAct ? '#ffe429' : undefined,
-      glowW: isAct ? 4.5 : 0,
-      gloss: false,
-      shadowAlpha: 0.24,
-    });
+    drawArenaCircleBtn(
+      ctx,
+      cx,
+      cy,
+      r,
+      !alive ? '#3a4358' : isAlly ? '#45ed58' : '#ff564e',
+      !alive ? '#1e2433' : isAlly ? '#149929' : '#bf151f',
+      {
+        rimCol: !alive
+          ? 'rgba(160,175,200,0.28)'
+          : isAct
+            ? '#fff799'
+            : isAlly
+              ? '#b8ffc2'
+              : '#ffc0bd',
+        glowCol: isAct ? '#ffe938' : undefined,
+        borderW: 3.4,
+      },
+    );
 
     ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, r - 5.2, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r - 3.6, 0, Math.PI * 2);
     ctx.clip();
 
-    ctx.fillStyle = !alive ? '#293940' : isAlly ? '#eafaf0' : '#fff0ed';
+    ctx.fillStyle = !alive ? '#252c3d' : isAlly ? '#134e2a' : '#591622';
     ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
 
     if (!alive) ctx.globalAlpha = 0.45;
@@ -3840,17 +3940,17 @@ export class WormHud {
         360,
         0.5,
         0.5,
-        `s2VsV1|${vData.modeTitle}|${vData.leftNick}|${vData.rightNick}|${vData.leftRp}|${vData.rightRp}|${vData.mapName}`,
+        `c1VsV32|${vData.modeTitle}|${vData.leftNick}|${vData.rightNick}|${vData.leftRp}|${vData.rightRp}|${vData.mapName}`,
         ctx => {
           drawSkewPanel(ctx, 20, 44, 530, 224, {
             skew: -0.14,
-            topCol: BS_BLUE_TOP,
-            botCol: BS_BLUE_BOT,
-            lipCol: BS_BLUE_LIP,
+            topCol: '#1f78e8',
+            botCol: '#0d3478',
+            lipCol: '#061a42',
             lipH: 10,
             borderW: 5.5,
-            glowCol: '#4ef2f4',
-            glowW: 8,
+            glowCol: '#5ce4ff',
+            glowW: 10,
           });
           drawHeroPortrait(ctx, vData.leftCaptain, 126, 152, 168);
           drawBrawlText(ctx, vData.leftNick, 358, 108, { size: 30, color: '#ffffff', strokeW: 8, maxWidth: 290 });
@@ -3860,18 +3960,18 @@ export class WormHud {
             vData.leftStreak >= 2 ? `${vData.leftStreak} 连胜火力全开` : `${vData.leftRp} 排位分`,
             358,
             198,
-            { size: 18, color: vData.leftStreak >= 2 ? '#ffe94a' : '#e0faff', strokeW: 4.8 },
+            { size: 18, color: vData.leftStreak >= 2 ? '#ffe94a' : '#b8e0ff', strokeW: 4.8 },
           );
 
           drawSkewPanel(ctx, 690, 44, 530, 224, {
             skew: -0.14,
-            topCol: BS_CORAL_TOP,
-            botCol: BS_CORAL_BOT,
-            lipCol: BS_CORAL_LIP,
+            topCol: '#e03b4b',
+            botCol: '#7a1222',
+            lipCol: '#420710',
             lipH: 10,
             borderW: 5.5,
-            glowCol: '#ff8a6b',
-            glowW: 8,
+            glowCol: '#ff7080',
+            glowW: 10,
           });
           drawHeroPortrait(ctx, vData.rightCaptain, 1114, 152, 168);
           drawBrawlText(ctx, vData.rightNick, 882, 108, { size: 30, color: '#ffffff', strokeW: 8, maxWidth: 290 });
@@ -3881,21 +3981,21 @@ export class WormHud {
             vData.rightStreak >= 2 ? `${vData.rightStreak} 连胜强敌` : `${vData.rightRp} 排位分`,
             882,
             198,
-            { size: 18, color: vData.rightStreak >= 2 ? '#ffe94a' : '#ffe2dc', strokeW: 4.8 },
+            { size: 18, color: vData.rightStreak >= 2 ? '#ffe94a' : '#ffd0d6', strokeW: 4.8 },
           );
 
           drawBrawlText(ctx, 'VS', 620, 154, {
             size: 74,
-            color: '#ffe429',
+            color: '#ffe938',
             botColor: '#ff7a18',
             strokeW: 15,
           });
 
           drawSkewPanel(ctx, 280, 282, 680, 56, {
             skew: -0.12,
-            topCol: BS_NAVY_TOP,
-            botCol: BS_NAVY_BOT,
-            lipCol: BS_NAVY_LIP,
+            topCol: '#1b2b52',
+            botCol: '#0d1630',
+            lipCol: '#050a18',
             lipH: 5,
             borderW: 3.6,
           });
@@ -4028,19 +4128,20 @@ export class WormHud {
             edgeY,
             Math.round(156 * u),
             Math.round(52 * u),
-            `s2OffFoe_${w.id}|${assetVer}|${distM}|${onRight}|${w.bird}`,
+            `c1OffFoe_${w.id}|${assetVer}|${distM}|${onRight}|${w.bird}`,
             (ctx, cw, ch) => {
               ctx.save();
               ctx.scale(cw / 156, ch / 52);
-              drawSkewPanel(ctx, 10, 7, 136, 38, {
-                skew: -0.10,
-                chamfer: 9,
-                topCol: BS_CORAL_TOP,
-                botCol: BS_CORAL_BOT,
-                lipH: 0,
-                borderW: 3.4,
-                sheen: false,
-              });
+              ctx.beginPath();
+              ctx.roundRect(6, 7, 144, 38, 19);
+              const fg = ctx.createLinearGradient(0, 7, 0, 45);
+              fg.addColorStop(0, BS_RED_TOP);
+              fg.addColorStop(1, BS_RED_BOT);
+              ctx.fillStyle = fg;
+              ctx.fill();
+              ctx.lineWidth = 3.4;
+              ctx.strokeStyle = BS_INK;
+              ctx.stroke();
 
               drawBrawlIcon(
                 ctx,
