@@ -2702,9 +2702,17 @@ export class Sim {
         w.jumpWindowT = 0;
         evs.push({ type: 'jump', wormId: w.id, backflip: true });
       } else if ((w.jumpBufT ?? 0) > 0) {
-        // 原版前跳：紧凑扎实跨沟 ~2.25m、高 ~0.87m，绝不发飘飞海
-        w.vx = w.facing * 4.0;
-        w.vy = 6.2 * moonBoost;
+        const moveDir = Math.abs(intent.moveX) > 0.01 ? (intent.moveX > 0 ? 1 : -1) : 0;
+        if (moveDir !== 0) {
+          // 配合左右方向输入前跳：紧凑扎实跨沟 ~2.25m、高 ~0.87m，绝不发飘飞海
+          w.facing = moveDir;
+          w.vx = moveDir * 4.0;
+          w.vy = 6.2 * moonBoost;
+        } else {
+          // 无方向输入：原地竖直起跳（~0.99m 高），不默认往前冲坠崖
+          w.vx = 0;
+          w.vy = 6.6 * moonBoost;
+        }
         w.grounded = false;
         w.coyoteT = 0;
         w.jumpBufT = 0;

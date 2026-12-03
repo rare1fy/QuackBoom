@@ -902,7 +902,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       expect(cr.heroId).not.toBe('white_boss');
     }
 
-    // 9. 单键跳跃双态校验：单击零延迟前跳跨距，起跳初段 0.34s 内双击自动翻转为高抛后空翻（且禁止无限三段跳）
+    // 9. 单键跳跃多态校验：无方向单击原地竖直起跳，带方向单击紧凑前跳，起跳初段 0.28s 内双击自动翻转为高抛后空翻（且禁止无限三段跳）
     const simJumpA = new Sim(st1.seed, 'hotseat', { stage: st1, moveStyle: 'walk' });
     const wA = simJumpA.activeWorm!;
     const startXA = wA.x;
@@ -910,11 +910,25 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     let peakYA = startYA;
     const evJump1 = simJumpA.step(1 / 60, { ...emptyIntent(), jump: true });
     expect(evJump1.some(e => e.type === 'jump' && !e.backflip)).toBe(true);
+    expect(Math.abs(wA.vx)).toBeLessThan(0.05);
     for (let i = 0; i < 60 && !wA.grounded; i++) {
       simJumpA.step(1 / 60, emptyIntent());
       peakYA = Math.max(peakYA, wA.y);
     }
-    expect((wA.x - startXA) * wA.facing).toBeGreaterThan(1.2);
+    expect(Math.abs(wA.x - startXA)).toBeLessThan(0.2);
+    expect(peakYA - startYA).toBeGreaterThan(0.75);
+
+    // 配合方向键跳跃才会朝该方向前跳跨距
+    const simJumpFwd = new Sim(st1.seed, 'hotseat', { stage: st1, moveStyle: 'walk' });
+    const wF = simJumpFwd.activeWorm!;
+    const startXF = wF.x;
+    const dirF = wF.facing;
+    const evJumpFwd = simJumpFwd.step(1 / 60, { ...emptyIntent(), moveX: dirF, jump: true });
+    expect(evJumpFwd.some(e => e.type === 'jump' && !e.backflip)).toBe(true);
+    for (let i = 0; i < 60 && !wF.grounded; i++) {
+      simJumpFwd.step(1 / 60, emptyIntent());
+    }
+    expect((wF.x - startXF) * dirF).toBeGreaterThan(1.2);
 
     const simJumpB = new Sim(st1.seed, 'hotseat', { stage: st1, moveStyle: 'walk' });
     const wB = simJumpB.activeWorm!;
@@ -1190,7 +1204,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
   });
 
   it('⑩ worm-28 原版百战天虫 3C 物理规则与五大位移改地形道具完备验收', () => {
-    // 1) 锁定抛物线紧凑跳跃：起跳后空中反向按键不得改变水平初速度，且前跳跨距紧凑可控（1.2m ~ 3.0m）
+    // 1) 锁定抛物线紧凑跳跃：无方向原地竖直跳，加方向才前跳（跨距 1.2m ~ 3.0m），起跳后空中反向按键不得改变水平初速度
     {
       const sim = new Sim(101, 'hotseat', { mapId: 'village_arch', moveStyle: 'walk' });
       const w = sim.activeWorm!;
@@ -1202,7 +1216,18 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       w.vx = 0;
       w.vy = 0;
       const x0 = w.x;
+      // 先测无方向按跳 -> 原地竖直起跳（水平速度为 0、落回原地）
       sim.step(1 / 60, { ...emptyIntent(), jump: true });
+      expect(Math.abs(w.vx)).toBeLessThan(0.05);
+      expect(w.vy).toBeGreaterThan(5.8);
+      for (let i = 0; i < 60 && !w.grounded; i++) {
+        sim.step(1 / 60, emptyIntent());
+      }
+      expect(Math.abs(w.x - x0)).toBeLessThan(0.2);
+
+      // 再测加方向前跳（moveX = 1 + jump）-> 紧凑前跳且空中反推不可变向
+      const x1 = w.x;
+      sim.step(1 / 60, { ...emptyIntent(), moveX: 1, jump: true });
       const vxJump = w.vx;
       expect(vxJump).toBeGreaterThan(3.2);
       expect(vxJump).toBeLessThan(4.6);
@@ -1216,7 +1241,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       for (let i = 0; i < 60 && !w.grounded; i++) {
         sim.step(1 / 60, emptyIntent());
       }
-      const dist = w.x - x0;
+      const dist = w.x - x1;
       expect(dist).toBeGreaterThan(1.2);
       expect(dist).toBeLessThan(3.1);
     }

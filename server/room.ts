@@ -114,7 +114,10 @@ export function mergeTurnIntent(
       : !!prev.cancelCharge;
   const released = !canceled && (!!inc.fireRelease || !!prev.fireRelease);
   return {
-    moveX: inc.moveX,
+    moveX:
+      prev.jump && !inc.jump && Math.abs(inc.moveX) < 0.01 && Math.abs(prev.moveX) > 0.01
+        ? prev.moveX
+        : inc.moveX,
     aimY: inc.aimY,
     jump: prev.jump || inc.jump,
     backflip: prev.backflip || inc.backflip,
