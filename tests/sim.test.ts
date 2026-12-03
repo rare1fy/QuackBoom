@@ -1445,5 +1445,34 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
         expect(moved).toBe(true);
       }
     }
+
+    // 10) 爆后结果驻留（postBoomHoldT）：延时手雷在 settle 阶段空地爆炸后不会 0.22s 瞬间切回合，确保镜头看清弹坑与结果
+    {
+      const sim = new Sim(110, 'hotseat', { mapId: 'village_arch' });
+      const w = sim.activeWorm!;
+      const turn0 = sim.totalTurns;
+      w.facing = 1;
+      w.aim = 0.55;
+      sim.step(1 / 60, { ...emptyIntent(), selectWeapon: 'grenade' });
+      sim.grenadeFuse = 4; // 4s 引信 > 3s retreatSec，必定在 settle 阶段引爆
+      sim.step(1 / 60, { ...emptyIntent(), fireRelease: true, firePower: 0.42 });
+      expect(sim.phase).toBe('retreat');
+
+      let boomStep = -1;
+      let stayAfterBoomSteps = 0;
+      for (let i = 0; i < 420; i++) {
+        const evs = sim.step(1 / 60, emptyIntent());
+        if (boomStep < 0 && evs.some(e => e.type === 'boom')) {
+          boomStep = i;
+        } else if (boomStep >= 0 && sim.totalTurns === turn0) {
+          stayAfterBoomSteps++;
+        } else if (boomStep >= 0 && sim.totalTurns > turn0) {
+          break;
+        }
+      }
+      expect(boomStep).toBeGreaterThan(0);
+      // 爆炸后至少驻留 >= 1.0s（>= 60 帧）让玩家看清爆炸结果后再切换回合
+      expect(stayAfterBoomSteps).toBeGreaterThanOrEqual(60);
+    }
   });
 });

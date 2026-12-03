@@ -395,6 +395,9 @@ export class WormShow {
   private boomHoldT = 0;
   private boomHoldX = 0;
   private boomHoldY = 8;
+  /** 本回合爆炸/落海/击飞等关键动作发生后的镜头锚点：撤离/结算期内未切回合前持续停驻看结果，绝不瞬间切回发射者！ */
+  private actionFocusX: number | null = null;
+  private actionFocusY = 8;
 
   // 愤怒的小鸟式全屏拉弓手势与点地移动缓存
   private slingPointerId: number | null = null;
@@ -991,6 +994,7 @@ export class WormShow {
         const wh = this.sim.terrain.worldH;
         this.overviewOn = false;
         this.hud.overviewOn = false;
+        this.boomHoldT = 0;
         this.panActive = true;
         this.panX = clamp(wx, -hw - 1.5, hw + 1.5);
         this.panY = clamp(wy, this.sim.waterY + 1.4, wh);
@@ -1000,6 +1004,8 @@ export class WormShow {
         this.panActive = false;
         this.overviewOn = false;
         this.hud.overviewOn = false;
+        this.boomHoldT = 0;
+        this.actionFocusX = null;
         this.customCamZ = 0;
         this.turnLocateT = Math.max(this.turnLocateT, 2.4);
         this.sfx.uiTap(1.26, 0.26);
@@ -2076,6 +2082,7 @@ export class WormShow {
     this.turnLocateT = 3.8;
     this.beaconFocusT = 0;
     this.boomHoldT = 0;
+    this.actionFocusX = null;
     this.lastCountdownSec = -1;
     this.endT = -1;
     this.inp.resetStick();
@@ -2562,6 +2569,7 @@ export class WormShow {
         if (this.panMoved >= 6) {
           if (!this.panActive) {
             this.panActive = true;
+            this.boomHoldT = 0;
             this.panX = this.camX;
             this.panY = this.camY;
           }
@@ -3887,30 +3895,90 @@ export class WormShow {
       wantZ = overZ;
     }
 
-    // 撤离期放雷管/近身延时雷时：镜头优先紧跟撤离中的我方主角，直到最后 0.55s 再切回看炸弹引爆！
+    // 优先识别被击飞/打滑/坠落的受创角色（排除当前回合主动正常跳动/荡绳/滑翔的行动者）
     const aw = sim.activeWorm;
-    const retreatFollowWorm =
+    let flyingWorm = null;
+    let bestSpd = 2.6;
+    for (const w of sim.worms) {
+      if (!w.alive) continue;
+      if (
+        w === aw &&
+        !w.sliding &&
+        (sim.phase === 'turn' || sim.phase === 'retreat')
+      ) {
+        continue;
+      }
+      const spd = Math.hypot(w.vx, w.vy);
+      if ((w.sliding || !w.grounded) && spd > bestSpd) {
+        bestSpd = spd;
+        flyingWorm = w;
+      }
+    }
+
+    const pendingBoom = sim.nextPendingExplosion;
+
+    // 撤离期仅在「贴身延时引信尚足（雷管/脚边轻放手雷/绳伞空投撤离，且 fuse > 0.65s）」时先跟逃跑主角；
+    // 一旦引信将尽（<= 0.65s）或发生任何爆炸/击飞/链爆，镜头严守爆点与受创结果，绝不瞬间切回发射者！
+    const hasFleeingTimedBomb =
       sim.phase === 'retreat' &&
       !!aw &&
       aw.alive &&
-      (sim.projs.length === 0 ||
-        sim.weapon === 'dynamite' ||
-        sim.weapon === 'blowtorch' ||
-        sim.weapon === 'drill' ||
-        sim.weapon === 'girder' ||
-        sim.weapon === 'bat' ||
-        sim.weapon === 'firepunch' ||
-        (sim.turnTimer > 0.55 &&
-          sim.projs.every(
-            p =>
-              (p.kind === 'dynamite' ||
-                p.kind === 'grenade' ||
-                p.kind === 'cluster' ||
-                p.kind === 'banana' ||
-                p.kind === 'holy') &&
-              Math.hypot(p.x - aw.x, p.y - aw.y) < 10.5 &&
-              Math.hypot(p.vx, p.vy) < 6.5,
-          )));
+      sim.projs.length > 0 &&
+      this.boomHoldT <= 0 &&
+      !flyingWorm &&
+      !pendingBoom &&
+      sim.projs.every(
+        p =>
+          p.fuse > 0.65 &&
+          (p.kind === 'dynamite' ||
+            !!aw.rope?.active ||
+            !!aw.parachute ||
+            !!aw.jetpack ||
+            ((p.kind === 'grenade' ||
+              p.kind === 'cluster' ||
+              p.kind === 'banana' ||
+              p.kind === 'holy') &&
+              Math.hypot(p.x - aw.x, p.y - aw.y) < 8.5 &&
+              Math.hypot(p.vx, p.vy) < 5.5)),
+      );
+
+    // 非爆炸类工具撤离（喷火钻/气锤/钢梁/近战挥空等）：全场未发生爆炸与击飞，自然保持跟主角
+    const isUtilityRetreat =
+      sim.phase === 'retreat' &&
+      !!aw &&
+      aw.alive &&
+      this.actionFocusX === null &&
+      sim.projs.length === 0 &&
+      !pendingBoom &&
+      !flyingWorm &&
+      this.boomHoldT <= 0;
+
+    // 爆炸已看清（boomHoldT 结束且无飞行弹体/受创者）后，仅当本机玩家在撤离期主动操纵走位/跳跃才切回跟人
+    const isActiveHumanRetreatMove =
+      sim.phase === 'retreat' &&
+      !!aw &&
+      aw.alive &&
+      this.isHumanTurn() &&
+      this.boomHoldT <= 0 &&
+      sim.projs.length === 0 &&
+      !pendingBoom &&
+      !flyingWorm &&
+      (Math.abs(this.inp.stickX) > 0.1 ||
+        this.inp.jumpPressed ||
+        this.inp.backflipPressed ||
+        this.retreatGoalX !== null ||
+        !!aw.rope?.active ||
+        !!aw.parachute ||
+        !!aw.jetpack);
+
+    const triggeredMine =
+      sim.phase === 'retreat' || sim.phase === 'settle'
+        ? (sim.mines.find(m => m.alive && m.triggered) ?? null)
+        : null;
+    const fastBarrel =
+      sim.phase === 'retreat' || sim.phase === 'settle'
+        ? (sim.barrels.find(b => b.alive && Math.hypot(b.vx, b.vy) > 1.8) ?? null)
+        : null;
 
     if (this.endT >= 0) {
       tx = 0;
@@ -3920,7 +3988,7 @@ export class WormShow {
       tx = clamp(this.highlightX, -hw + 2, hw - 2);
       ty = clamp(this.highlightY + 0.6, sim.waterY + 1.8, maxCamY);
       trackSpeed = 8.0;
-    } else if (retreatFollowWorm && aw) {
+    } else if (hasFleeingTimedBomb && aw) {
       tx = clamp(aw.x, -hw + 1.2, hw - 1.2);
       ty = clamp(aw.y + 1.25, sim.waterY + 1.8, maxCamY);
       trackSpeed = 6.8;
@@ -3938,6 +4006,8 @@ export class WormShow {
       const n = sim.projs.length;
       tx = clamp(sumX / n, -hw - 2, hw + 2);
       ty = clamp(sumY / n + 0.65, sim.waterY + 1.6, wh + 2);
+      this.actionFocusX = tx;
+      this.actionFocusY = ty;
       if (n > 1 && this.customCamZ <= 0 && !this.overviewOn) {
         const spanX = maxX - minX;
         const spanY = maxY - minY;
@@ -3949,10 +4019,38 @@ export class WormShow {
       trackSpeed = n > 1 ? 6.5 : 8.8;
       this.panActive = false;
       this.slingCamLocked = false;
+    } else if (pendingBoom) {
+      tx = clamp(pendingBoom.x, -hw - 2, hw + 2);
+      ty = clamp(pendingBoom.y + 0.6, sim.waterY + 1.6, maxCamY);
+      this.actionFocusX = tx;
+      this.actionFocusY = ty;
+      trackSpeed = 7.4;
+      this.panActive = false;
+    } else if (flyingWorm) {
+      // 被炸飞/棒球棍轰飞/打滑坠海的受害角色：无缝跟随直至落地或入水！
+      tx = clamp(flyingWorm.x, -hw - 2, hw + 2);
+      ty = clamp(flyingWorm.y + 1.0, sim.waterY + 1.5, wh + 1);
+      this.actionFocusX = tx;
+      this.actionFocusY = ty;
+      trackSpeed = 7.8;
+      this.panActive = false;
     } else if (this.boomHoldT > 0) {
-      tx = this.boomHoldX;
+      // 爆点结果驻留：清晰展示弹坑、烟尘、伤害跳字与地形崩毁
+      tx = clamp(this.boomHoldX, -hw - 2, hw + 2);
       ty = clamp(this.boomHoldY + 0.6, sim.waterY + 1.6, maxCamY);
       trackSpeed = 6.8;
+    } else if (triggeredMine) {
+      tx = clamp(triggeredMine.x, -hw - 2, hw + 2);
+      ty = clamp(triggeredMine.y + 0.8, sim.waterY + 1.6, maxCamY);
+      this.actionFocusX = tx;
+      this.actionFocusY = ty;
+      trackSpeed = 7.0;
+    } else if (fastBarrel) {
+      tx = clamp(fastBarrel.x, -hw - 2, hw + 2);
+      ty = clamp(fastBarrel.y + 0.8, sim.waterY + 1.6, maxCamY);
+      this.actionFocusX = tx;
+      this.actionFocusY = ty;
+      trackSpeed = 7.2;
     } else if (sim.phase === 'damage') {
       const dying =
         sim.worms.find(w => w.alive && w.pendingDeath) ??
@@ -3960,8 +4058,27 @@ export class WormShow {
       if (dying) {
         tx = clamp(dying.x, -hw + 2, hw - 2);
         ty = clamp(dying.y + 1.0, sim.waterY + 1.8, maxCamY);
+        this.actionFocusX = tx;
+        this.actionFocusY = ty;
         trackSpeed = 6.2;
+      } else if (this.actionFocusX !== null) {
+        tx = clamp(this.actionFocusX, -hw - 2, hw + 2);
+        ty = clamp(this.actionFocusY, sim.waterY + 1.6, maxCamY);
+        trackSpeed = 5.5;
       }
+    } else if ((isUtilityRetreat || isActiveHumanRetreatMove) && aw) {
+      tx = clamp(aw.x, -hw + 1.2, hw - 1.2);
+      ty = clamp(aw.y + 1.25, sim.waterY + 1.8, maxCamY);
+      trackSpeed = 6.8;
+    } else if (
+      (sim.phase === 'retreat' || sim.phase === 'settle') &&
+      this.actionFocusX !== null &&
+      !this.panActive
+    ) {
+      // 撤离剩余时间 / 残火燃烧 / 结算收尾期：持续稳驻在最后爆点或落点，绝不中途跳回发射者！
+      tx = clamp(this.actionFocusX, -hw - 2, hw + 2);
+      ty = clamp(this.actionFocusY, sim.waterY + 1.6, maxCamY);
+      trackSpeed = 5.6;
     } else if (this.introCamT > 0 && !this.overviewOn) {
       const focus = this.computeActiveFocusTarget();
       const k = 1 - Math.pow(this.introCamT / 0.9, 2);
@@ -3981,56 +4098,30 @@ export class WormShow {
       tx = 0;
       ty = overY;
       trackSpeed = 5.0;
-    } else {
-      // 仅追踪被击飞打滑或非主动行动坠落的受害角色；绝不抢切当前回合正常跳跃/摆荡/跳伞的主角！
-      let flyingWorm = null;
-      let bestSpd = 3.2;
-      for (const w of sim.worms) {
-        if (!w.alive) continue;
-        if (
-          w === sim.activeWorm &&
-          !w.sliding &&
-          (sim.phase === 'turn' || sim.phase === 'retreat')
-        ) {
-          continue;
-        }
-        const spd = Math.hypot(w.vx, w.vy);
-        if ((w.sliding || !w.grounded) && spd > bestSpd) {
-          bestSpd = spd;
-          flyingWorm = w;
-        }
-      }
-
-      if (flyingWorm) {
-        tx = clamp(flyingWorm.x, -hw - 2, hw + 2);
-        ty = clamp(flyingWorm.y + 1.0, sim.waterY + 1.5, wh + 1);
-        trackSpeed = 7.8;
-        this.panActive = false;
-      } else if (this.panActive) {
-        // 用户自由拖拽巡看、点击顶部头像或点击小地图雷达：相机停稳在指定位置不乱拉回！
-        tx = this.panX;
-        ty = this.panY;
-        trackSpeed = 12.0;
-      } else if (aw && aw.alive) {
-        if (
-          sim.phase === 'turn' &&
-          sim.weapon === 'airstrike' &&
-          !aw.jetpack &&
-          this.beaconFocusT > 0
-        ) {
-          tx = clamp(sim.targetX, -hw, hw);
-          ty = clamp(
-            Math.max(sim.waterY + 2.5, sim.terrain.surfaceY(sim.targetX) + 1.8),
-            sim.waterY + 2,
-            maxCamY,
-          );
-          trackSpeed = 7.2;
-        } else {
-          // 无论走位、瞄准、蓄力、钩绳摆荡还是钻地，始终平稳居中当前行动主角！
-          tx = clamp(aw.x, -hw + 1.2, hw - 1.2);
-          ty = clamp(aw.y + 1.25, sim.waterY + 1.8, maxCamY);
-          trackSpeed = aw.rope?.active ? 7.6 : 5.8;
-        }
+    } else if (this.panActive) {
+      // 用户自由拖拽巡看、点击顶部头像或点击小地图雷达：相机停稳在指定位置不乱拉回！
+      tx = this.panX;
+      ty = this.panY;
+      trackSpeed = 12.0;
+    } else if (aw && aw.alive) {
+      if (
+        sim.phase === 'turn' &&
+        sim.weapon === 'airstrike' &&
+        !aw.jetpack &&
+        this.beaconFocusT > 0
+      ) {
+        tx = clamp(sim.targetX, -hw, hw);
+        ty = clamp(
+          Math.max(sim.waterY + 2.5, sim.terrain.surfaceY(sim.targetX) + 1.8),
+          sim.waterY + 2,
+          maxCamY,
+        );
+        trackSpeed = 7.2;
+      } else {
+        // 无论走位、瞄准、蓄力、钩绳摆荡还是钻地，始终平稳居中当前行动主角！
+        tx = clamp(aw.x, -hw + 1.2, hw - 1.2);
+        ty = clamp(aw.y + 1.25, sim.waterY + 1.8, maxCamY);
+        trackSpeed = aw.rope?.active ? 7.6 : 5.8;
       }
     }
 
@@ -4121,7 +4212,9 @@ export class WormShow {
 
           this.boomHoldX = e.x;
           this.boomHoldY = e.y;
-          this.boomHoldT = isBig ? 0.65 : 0.48;
+          this.boomHoldT = Math.max(this.boomHoldT, isBig ? 1.55 : 1.25);
+          this.actionFocusX = e.x;
+          this.actionFocusY = e.y;
           this.panActive = false;
           // 附近未直接受创的旁观鹅鸭也会被爆炸震得缩脖惊跳！
           const startleR = e.radius + 5.2;
@@ -4201,6 +4294,14 @@ export class WormShow {
           hitstop(0.025 * TUNE.hitstop);
           shake(0.15 * TUNE.shake, 38, 32);
           this.platform.vibrate('light');
+          if (sim.phase === 'retreat' || sim.phase === 'settle') {
+            this.boomHoldX = e.x1;
+            this.boomHoldY = e.y1;
+            this.boomHoldT = Math.max(this.boomHoldT, 0.95);
+            this.actionFocusX = e.x1;
+            this.actionFocusY = e.y1;
+            this.panActive = false;
+          }
           break;
         }
 
@@ -4223,6 +4324,12 @@ export class WormShow {
               stretch: 0.09,
             });
             this.platform.vibrate('heavy');
+            this.boomHoldX = e.x;
+            this.boomHoldY = e.y;
+            this.boomHoldT = Math.max(this.boomHoldT, 0.85);
+            this.actionFocusX = e.x;
+            this.actionFocusY = e.y;
+            this.panActive = false;
             this.say(CALLOUTS.homerun, '', 2.3, '#ffe05c');
           } else {
             fxSparks(hitPos, 0xfff0c8, 6, 3.5, { dir: V3(e.dx, e.dy, 0), life: 0.18 });
@@ -4242,6 +4349,12 @@ export class WormShow {
             shake(0.38 * TUNE.shake, 24, 20);
             this.camZoomPunch = 0.06;
             this.platform.vibrate('heavy');
+            this.boomHoldX = e.x;
+            this.boomHoldY = e.y;
+            this.boomHoldT = Math.max(this.boomHoldT, 0.85);
+            this.actionFocusX = e.x;
+            this.actionFocusY = e.y;
+            this.panActive = false;
           } else {
             shake(0.16 * TUNE.shake, 30, 26);
           }
@@ -4516,6 +4629,16 @@ export class WormShow {
               0.45,
             );
           }
+          if (sim.phase !== 'turn') {
+            const sy = Math.max(sim.waterY + 1.2, e.y);
+            this.actionFocusX = e.x;
+            this.actionFocusY = sy;
+            if (sim.projs.length === 0) {
+              this.boomHoldX = e.x;
+              this.boomHoldY = sy;
+              this.boomHoldT = Math.max(this.boomHoldT, 0.9);
+            }
+          }
           this.sfx.splash(e.x, e.y);
           break;
         }
@@ -4526,6 +4649,13 @@ export class WormShow {
           if (e.drowned && w && w.team !== myTeam) {
             this.matchGeeseDrowned++;
           }
+          const dieY = Math.max(sim.waterY + 1.2, e.y);
+          this.boomHoldX = e.x;
+          this.boomHoldY = dieY;
+          this.boomHoldT = Math.max(this.boomHoldT, 1.35);
+          this.actionFocusX = e.x;
+          this.actionFocusY = dieY;
+          this.panActive = false;
           // 决胜绝杀瞬间：触发电影级子弹时间慢动作特写！
           const rem0 = sim.worms.some(it => it.team === 0 && it.alive);
           const rem1 = sim.worms.some(it => it.team === 1 && it.alive);
@@ -4746,6 +4876,8 @@ export class WormShow {
 
         case 'turn': {
           this.panActive = false;
+          this.boomHoldT = 0;
+          this.actionFocusX = null;
           this.slingDragging = false;
           this.slingCancel = false;
           this.slingCamLocked = false;
@@ -5261,6 +5393,8 @@ export class WormShow {
           panActive: this.panActive,
           camX: Math.round(this.camX * 100) / 100,
           camY: Math.round(this.camY * 100) / 100,
+          boomHoldT: Math.round(this.boomHoldT * 100) / 100,
+          actionFocusX: this.actionFocusX === null ? null : Math.round(this.actionFocusX * 100) / 100,
           cardMana: s.cardMana,
           cardHand: [...s.cardHand],
           slingLeapArmed: s.slingLeapArmed,
