@@ -393,6 +393,93 @@ describe('Scavenge Loadout, 3D Ground Loots, Top Toxic Fog & 6 Island Gadgets (w
     expect(sawThaw).toBe(true);
     expect(sim.terrain.iceFrozen).toBe(false);
   });
+
+  it('never traps a duck in midair on an active geyser (auto-eject, ceiling escape, air-glide & clean settle)', () => {
+    const sim = new Sim(404, 'hotseat', {
+      mapId: 'village_arch',
+      scavengeMode: true,
+      squadSize: 2,
+      gadgetCount: 1,
+    });
+    const aw = sim.activeWorm!;
+    // 在开阔高空搭一座平坦钢梁高台并放置地热喷泉（确保上方无地形拱桥阻挡），模拟玩家原地触发喷泉后撒手不碰方向键
+    const baseX = 0;
+    const baseY = 18.0;
+    sim.terrain.addGirder(baseX, baseY - 0.35, 0, 5.5, 0.35);
+    aw.x = baseX;
+    aw.y = baseY + 0.05;
+    aw.vx = 0;
+    aw.vy = 0;
+    aw.grounded = true;
+    sim.gadgets = [
+      {
+        id: 88,
+        kind: 'geyser',
+        x: baseX,
+        y: baseY,
+        cooldown: 0,
+        activeRounds: 0,
+        usesLeft: 2,
+        lastTeam: -1,
+      },
+    ];
+
+    // 1) 激活地热喷泉后完全不按方向键，必须自动升空、自动水平滑出气柱并安稳落地，绝不无限上下蹦极
+    sim.step(1 / 60, { ...emptyIntent(), activateGadget: true });
+    let maxY = aw.y;
+    let landedAfterLaunch = false;
+    for (let i = 0; i < 240; i++) {
+      sim.step(1 / 60, emptyIntent());
+      if (aw.y > maxY) maxY = aw.y;
+      if (maxY > baseY + 2.5 && aw.grounded && Math.abs(aw.x - baseX) > 1.05) {
+        landedAfterLaunch = true;
+        break;
+      }
+    }
+    expect(maxY).toBeGreaterThan(baseY + 2.5);
+    expect(landedAfterLaunch).toBe(true);
+
+    // 2) 头顶 3.2m 处有实心天花板挡头时，喷泉必须自动检测头顶障碍并向侧面滑出，绝不顶头抽搐卡死
+    sim.terrain.addGirder(baseX, baseY + 3.2, 0, 2.2, 0.35);
+    aw.x = baseX;
+    aw.y = baseY + 0.05;
+    aw.vx = 0;
+    aw.vy = 0;
+    aw.grounded = true;
+    aw.geyserCdT = 0;
+    let escapedRoof = false;
+    for (let i = 0; i < 180; i++) {
+      sim.step(1 / 60, emptyIntent());
+      if (Math.abs(aw.x - baseX) > 1.2 && aw.grounded) {
+        escapedRoof = true;
+        break;
+      }
+    }
+    expect(escapedRoof).toBe(true);
+
+    // 3) 空中滑翔期间玩家按左键能主动向左操控飞行方向，且结束回合后 settle 迅速完成不卡 11s
+    aw.x = baseX;
+    aw.y = baseY + 0.05;
+    aw.vx = 0;
+    aw.vy = 0;
+    aw.facing = 1;
+    aw.grounded = true;
+    aw.geyserCdT = 0;
+    for (let i = 0; i < 45; i++) {
+      sim.step(1 / 60, { ...emptyIntent(), moveX: -1 });
+    }
+    expect(aw.x).toBeLessThan(baseX - 0.8);
+    sim.step(1 / 60, { ...emptyIntent(), endTurn: true });
+    let switchedTurn = false;
+    for (let i = 0; i < 240; i++) {
+      sim.step(1 / 60, null);
+      if (sim.phase === 'turn' && sim.activeId !== aw.id) {
+        switchedTurn = true;
+        break;
+      }
+    }
+    expect(switchedTurn).toBe(true);
+  });
 });
 
 describe('Authoritative Server Ranked Queue, Settlement & Leaderboard (worm-32)', () => {

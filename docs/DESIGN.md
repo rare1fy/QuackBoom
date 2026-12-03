@@ -1,5 +1,30 @@
 # 每一轮的设计取舍、实现细节与改动记录
 
+## 第二十八轮补充二（worm-32b，2026-12-03）：地热升空喷泉半空卡死根治、热气流空中滑翔操控与喷气背囊悬停修正
+- **用户反馈**：「我这鸭子被喷在半空中就永远没法操作了」
+- **根因定位**：
+  1. `src/core/worm/sim.ts` 的 `stepGeyserZones` 原先在活跃地热喷泉柱内每帧硬设纯垂直速度 `vy = 15.8`（不给水平速度），而 `applyWalkAndJump` 在 `!grounded` 时严锁左右移动，导致鸭子原地直上直下无限蹦极或死顶浮岛底面，无法飞离气柱也无法落地；
+  2. 进入 `settle` 结算后因该鸭子一直 `!grounded`，每回合被拖满 11 秒强制超时且无法操作；若被炸成 `sliding` 态落入喷泉，还会连操控输入一并跳过；
+  3. 同步排查出喷气背囊（`jetpack`）不按键悬停公式重力符号写反（`+ gravity * 0.72` 误导致向上加速）。
+- **系统性修复**：
+  1. **热气流空中滑翔（`sim.ts` + `protocol.ts`）**：`Worm` 新增 `geyserGlideT / geyserHoldT / geyserCdT / geyserSteamCdT`，`WormSnap` 透传 `leapFlight`；在 `applyWalkAndJump` 与联机 `stepClientSmoothing` 中，喷泉升空滑翔态下开放 `±6.8 m/s` 空中左右操控，玩家可轻松精准落上高台。
+  2. **平滑托举 + 顶板避让 + 自动水平滑出 + 1.65s 防二次吸入冷却**：进入喷泉立即清除受击 `sliding/skid` 态并平滑浮力托升；遇头顶 `1.4m` 实心岩壁、到达柱顶、单次滞留 `0.82s` 或处于结算/非行动角色时，自动探测无墙侧水平推出并进入 `1.65s` 冷却；`settle`/`damage` 阶段绝不吸起已落地角色；`steam` 特效限频 `0.24s`。
+  3. **喷气背囊悬停微降修正 & 界外防卡死兜底**：修正悬停公式为 `- SIM_CFG.gravity * 0.22 * dt`，并为超出 `halfW + 3.8` 的极少数界外单位补齐落海兜底；在 `tests/ranked.test.ts` 新增撒手自动落地、顶板挡头逃生、空中滑翔控方向与 `settle` 迅速切回合回归测试。
+
+---
+
+## 第二十八轮补充（2026-12-03）：根治爆炸瞬间镜头切回发射者、看不清爆炸结果的镜头状态机与结算驻留修复
+- **用户反馈**：「炸到某个地方的时候为啥画面一下就切回自己了？这样怎么看爆炸后的结果？」
+- **根因定位**：
+  1. `src/present/worm/show.ts` 中 `updateCamera` 原先将 `retreatFollowWorm` 排在 `sim.projs` / `boomHoldT` / `flyingWorm` 之前，且条件包含 `sim.projs.length === 0` 及硬编码 `dynamite`/`bat`/`firepunch`：炮弹落地爆炸的同一帧 `sim.projs` 清空，下一帧 `retreatFollowWorm` 立即变 `true`，直接把镜头甩回发射者，彻底跳过爆点驻留与击飞追踪；
+  2. `boomHoldT` 原仅 `0.48s / 0.65s` 且无本回合爆后焦点锚点，一旦到期而仍在 `retreat` 或 `settle`（如残火燃烧、倒地爬起），镜头就会短暂回跳发射者再跳往伤情结账或下回合；
+  3. `src/core/worm/sim.ts` 在远程弹/延时手雷于 `settle` 阶段空地引爆时，因无空中角色，`settleCalmT` 仅 `0.22s` 就结束回合切镜。
+- **系统性修复**：
+  1. **重构 `show.ts` 爆后观赏优先级与本回合锚点（`actionFocusX/Y`）**：新增仅在 `case 'turn'` / `resetMatch` 清空的动作焦点锚点，爆点停留 `boomHoldT` 提升至 `1.25s`（大爆 `1.55s`、击杀/落海 `1.35s`、水花 `0.9s`），并同步覆盖 `boom` / `shot` / `bat` / `firepunch` / `splash` / `die`；`updateCamera` 严格按「近身未爆延时弹逃跑（仅 `fuse > 0.65s`）→ 抛射物 → 待发链爆（`sim.nextPendingExplosion`）→ 击飞/打滑受害者 → `boomHoldT` 爆点驻留 → 触发地雷/高速油桶 → `damage` 总伤结账 → 无爆工具撤离或玩家爆后主动操控走位 → `retreat/settle` 动作焦点锚点」执行，直到新回合开始才一次性平稳切镜；
+  2. **新增 `sim.ts` 爆后结算保底驻留（`postBoomHoldT`）**：爆炸触发 `1.15s`（水花 `0.65s`，纯 `bot` 速跑 `0.3s/0.15s`）保底驻留计入 `settle` 忙碌态，确保任何时机引爆都至少留足 `~1.37s` 完整展示弹坑与结果。
+
+---
+
 ## 第二十八轮（worm-32，2026-12-03）：正式系统与玩法总设计案 v3.0 定稿及 M1 核心闭环落地
 
 ### 用户反馈与拍板结论
@@ -123,7 +148,11 @@
   - 在确认 **S2（热浪海岛街机）** 胜出后，拆解《双人成行》“瓦楞纸背板 + 毛毡缝线 + 奶油手账剪纸 + 纸胶带/铜钉 + 亮黄引导色”的微缩手作工坊美学，通过 `codex` 产出两套（`docs/ui_concepts/style_explore_v3/`，三强对比页 `compare_final3.html`）：
     - **T1 · 纯正《双人成行》手作工坊风**：瓦楞纸锯齿背板 + 毛毡布贴缝线 + 奶油剪纸丝带 + 亮黄主钮。
     - **T2 · 《双人成行》手作剪纸 × S2 热浪海岛融合版**：沿用 S2 深海松石/珊瑚红/冲浪青/青柠/烈日金高活力色盘与动感骨架，注入手剪卡纸层叠、细虚线针脚、纸胶带角与小铜钉手作质感。
-- **状态**：终选三强（`S2` / `T1` / `T2`）待用户最终拍板，尚未改动运行时 UI 代码；定案后统一落地 `brawlUiKit.ts` / `lobby3d.ts` / `hud.ts` 与新图集。
+- **第四轮探索（全场景「布娃娃手工工坊」可行性评估与实景定妆）**：
+  - 用户原话：「双人成行这个风格还挺屌的，我们的场景和模型能不能处理得也像布娃娃」
+  - 技术结论：现有 `pbr.ts`（`vObjPos` / `vAo` / `vPbr` / `sheenVal`）、`arenaView.ts`（世界空间分层切面着色器）与 Blender 5.2 合并网格管线可在**不新增 Draw Call、稳守 `≤ 150` DC 与 `< 4MB` 微信小游戏包体**下实现高还原「布偶工坊」升级——角色靠三平面针织毛毡贴图 + 高强度边缘 Velvet 植绒晕光 + Blender 实体明线缝合针脚/高光纽扣眼；地形靠片元着色器程序化瓦楞纸波浪坑槽 + 绿毛毡虚线草檐 + 爆炸棉絮粒子；UI 同步切换 T2。
+  - 概念交付：`docs/ui_concepts/plush_world/` 下的 `plush_cast_sheet.png`、`plush_diorama_lobby.png`、`plush_diorama_combat.png` 与对比页 `compare_plush.html`。
+- **状态**：全场景布娃娃手工工坊概念与 T2 UI 方案待用户最终拍板；确认后分两阶段落地并执行完整校验与部署。
 
 ---
 

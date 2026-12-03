@@ -151,6 +151,11 @@ export interface Worm {
   /** 垂直气锤钻地剩余时长（秒）及钻挖节拍 */
   pneumaticT?: number;
   pneumaticCarveAcc?: number;
+  /** 地热升空喷泉热气流滑翔剩余时间 / 单次气柱滞留计时 / 离柱免疫冷却 / 蒸汽粒子限频 */
+  geyserGlideT?: number;
+  geyserHoldT?: number;
+  geyserCdT?: number;
+  geyserSteamCdT?: number;
 }
 
 export type ProjKind =
@@ -580,6 +585,7 @@ export class Sim {
   private teamCursor: [number, number] = [0, -1];
   private settleCalmT = 0;
   private settleTotalT = 0;
+  private postBoomHoldT = 0;
   private damagePhaseT = 0;
   private knockoutsResolved = false;
   private turnFiredAttack = false;
@@ -950,6 +956,7 @@ export class Sim {
         drilling: (w.drillT ?? 0) > 0,
         pneumatic: (w.pneumaticT ?? 0) > 0,
         parachute: !!w.parachute,
+        leapFlight: !!(w.leapFlight || (w.geyserGlideT ?? 0) > 0),
         rope: w.rope?.active
           ? {
               ax: +w.rope.ax.toFixed(3),
@@ -1184,6 +1191,12 @@ export class Sim {
       w.slot = sw.slot;
       w.skid = !!sw.skid;
       w.parachute = !!sw.parachute;
+      w.leapFlight = !!sw.leapFlight;
+      if (sw.leapFlight && !sw.grounded) {
+        w.geyserGlideT = Math.max(w.geyserGlideT ?? 0, 0.35);
+      } else if (sw.grounded) {
+        w.geyserGlideT = 0;
+      }
       w.rope = sw.rope?.active ? { ...sw.rope } : undefined;
       w.pendingDeath = !!sw.pendingDeath;
       w.turnDmg = sw.turnDmg ?? 0;
@@ -1279,6 +1292,11 @@ export class Sim {
             this.stepGroundWalk(aw, dir * Math.min(1, Math.abs(localIntent.moveX)), cdt);
           } else {
             aw.facing = dir;
+            if (aw.leapFlight || (aw.geyserGlideT ?? 0) > 0) {
+              aw.vx = clamp(aw.vx + localIntent.moveX * 22 * cdt, -6.8, 6.8);
+              const nx = clamp(aw.x + aw.vx * cdt, -this.terrain.halfW + 0.4, this.terrain.halfW - 0.4);
+              if (!this.wormCollides(nx, aw.y, aw.bodyScale || 1)) aw.x = nx;
+            }
           }
         } else {
           aw.turnHoldT = 0;
@@ -1411,6 +1429,12 @@ export class Sim {
   get activeWorm(): Worm | null {
     const w = this.worms[this.activeId];
     return w && w.alive ? w : null;
+  }
+
+  /** 当前即将引爆的错峰连环爆炸坐标（供镜头锁定链爆现场，不提前切走） */
+  get nextPendingExplosion(): { x: number; y: number } | null {
+    const first = this.pendingExplosions[0];
+    return first ? { x: first.x, y: first.y } : null;
   }
 
   /** 当前钢梁规格辅助查询（供渲染虚影与放置校验共享） */
@@ -1942,6 +1966,9 @@ export class Sim {
 
   private stepOnce(dt: number, intent: TurnIntent, evs: WormEv[]): void {
     this.matchTime += dt;
+    if (this.postBoomHoldT > 0) {
+      this.postBoomHoldT = Math.max(0, this.postBoomHoldT - dt);
+    }
 
     // 推入由外部辅助方法产生的缓存事件
     if (this.pendingEvents.length > 0) {
@@ -2063,6 +2090,7 @@ export class Sim {
     } else if (this.phase === 'settle') {
       this.settleTotalT += dt;
       const busy =
+        this.postBoomHoldT > 0 ||
         this.projs.length > 0 ||
         this.pendingExplosions.length > 0 ||
         this.fires.length > 0 ||
@@ -2286,7 +2314,7 @@ export class Sim {
         w.vy = clamp(w.vy - 10 * dt, -8.0, 8.0);
       } else {
         // 悬停微降
-        w.vy = clamp(w.vy + SIM_CFG.gravity * 0.72 * dt, -3.2, 8.0);
+        w.vy = clamp(w.vy - SIM_CFG.gravity * 0.22 * dt, -2.4, 8.0);
       }
       w.grounded = false;
 
@@ -2475,7 +2503,7 @@ export class Sim {
       } else if (intent.aimY < -0.1) {
         w.vy = clamp(w.vy - 10 * dt, -8.0, 8.0);
       } else {
-        w.vy = clamp(w.vy + SIM_CFG.gravity * 0.72 * dt, -3.2, 8.0);
+        w.vy = clamp(w.vy - SIM_CFG.gravity * 0.22 * dt, -2.4, 8.0);
       }
       w.grounded = false;
       const burn = (Math.abs(intent.moveX) > 0.05 || thrustUp ? 22 : 8) * dt;
@@ -2646,12 +2674,18 @@ export class Sim {
           this.recordFootstepsForEgg(w, moved, evs);
         }
       } else {
-        // 原版百战天虫铁律：起跳离地后完全锁定抛物线（零空中变向加速），仅允许调整朝向备战落地！
+        // 喷泉热气流升空滑翔态下开放空中左右微调滑翔，精准控落点飞上高台；常规跳跃维持原版百战抛物线！
         w.facing = wantDir;
         w.turnHoldT = 0;
+        if (((w.geyserGlideT ?? 0) > 0 || w.leapFlight) && !w.sliding) {
+          w.vx = clamp(w.vx + intent.moveX * 24 * dt, -6.8, 6.8);
+        }
       }
     } else {
       w.turnHoldT = 0;
+      if (!w.grounded && ((w.geyserGlideT ?? 0) > 0 || w.leapFlight) && !w.sliding) {
+        w.vx *= Math.max(0, 1 - 1.4 * dt);
+      }
     }
 
     const moonBoost = this.mutators.has('moon') ? 1.15 : 1;
@@ -4303,6 +4337,9 @@ export class Sim {
       if (ny <= this.waterY) {
         evs.push({ type: 'splash', x: nx, y: this.waterY });
         this.projs.splice(i, 1);
+        if (this.projs.length === 0) {
+          this.postBoomHoldT = Math.max(this.postBoomHoldT, this.mode === 'bot' ? 0.15 : 0.65);
+        }
         continue;
       }
 
@@ -4310,6 +4347,9 @@ export class Sim {
       if (Math.abs(nx) > this.terrain.halfW + 85) {
         evs.push({ type: 'splash', x: clamp(nx, -this.terrain.halfW - 25, this.terrain.halfW + 25), y: this.waterY });
         this.projs.splice(i, 1);
+        if (this.projs.length === 0) {
+          this.postBoomHoldT = Math.max(this.postBoomHoldT, this.mode === 'bot' ? 0.15 : 0.65);
+        }
         continue;
       }
 
@@ -4970,6 +5010,8 @@ export class Sim {
           const wasLeap = w.leapFlight;
           const wasParachute = !!w.parachute;
           w.leapFlight = false;
+          w.geyserGlideT = 0;
+          w.geyserHoldT = 0;
           if (w.parachute) {
             w.parachute = false;
             evs.push({ type: 'parachute', wormId: w.id, open: false, x: w.x, y: w.y + 0.6 });
@@ -5017,8 +5059,8 @@ export class Sim {
         }
       }
 
-      // 高速低角贴水面打水漂（W.M.D. WormState_Skimming，每回合限一次）或直接溺亡
-      if (w.alive && w.y <= this.waterY) {
+      // 高速低角贴水面打水漂（W.M.D. WormState_Skimming，每回合限一次）或直接溺亡/出界坠海
+      if (w.alive && (w.y <= this.waterY || Math.abs(w.x) > this.terrain.halfW + 3.8)) {
         if (
           !w.skimmed &&
           w.sliding &&
@@ -5101,6 +5143,8 @@ export class Sim {
     const knockBase = maxKnock * ownerScalePow * ownerKnockK;
 
     const cut = this.terrain.carve(bx, by, r);
+    // 保证爆炸结束后即使进入 settle 空地无伤阶段，镜头也有充足时间展示弹坑、烟尘与结果，不瞬间切走！
+    this.postBoomHoldT = Math.max(this.postBoomHoldT, this.mode === 'bot' ? 0.3 : 1.15);
     evs.push({
       type: 'boom',
       x: bx,
@@ -5557,6 +5601,7 @@ export class Sim {
 
     this.activeId = chosen.id;
     this.phase = 'turn';
+    this.postBoomHoldT = 0;
     this.shotsLeft = 2;
     this.charge = 0;
     this.charging = false;
@@ -6460,20 +6505,92 @@ export class Sim {
     return true;
   }
 
-  /** 【地热升空喷泉】：低位角色走入热气柱直接 0 耗冲天飞上高台！ */
-  private stepGeyserZones(_dt: number, evs: WormEv[]): void {
-    for (const g of this.gadgets) {
-      if (g.kind !== 'geyser' || g.activeRounds <= 0) continue;
-      for (const w of this.worms) {
-        if (!w.alive || w.pendingDeath || w.rope?.active) continue;
-        if (Math.abs(w.x - g.x) < 1.05 && w.y >= g.y - 0.35 && w.y <= g.y + 9.5) {
-          if (w.vy < 14.5) {
-            w.vy = 15.8;
-            w.grounded = false;
-            w.leapFlight = true; // 气柱升空落地保护，防止摔伤丢回合
-            evs.push({ type: 'steam', x: g.x, y: g.y + 0.5 });
+  /** 【地热升空喷泉】：低位角色走入热气柱平滑升空，支持空中左右滑翔精准登台，并自带顶板避让、自动滑出与冷却防死锁！ */
+  private stepGeyserZones(dt: number, evs: WormEv[]): void {
+    const activeGeysers = this.gadgets.filter((g) => g.kind === 'geyser' && g.activeRounds > 0);
+    for (const w of this.worms) {
+      if (!w.alive || w.pendingDeath) continue;
+      if ((w.geyserCdT ?? 0) > 0) w.geyserCdT = Math.max(0, (w.geyserCdT ?? 0) - dt);
+      if ((w.geyserSteamCdT ?? 0) > 0) w.geyserSteamCdT = Math.max(0, (w.geyserSteamCdT ?? 0) - dt);
+      if (w.grounded) {
+        w.geyserGlideT = 0;
+        w.geyserHoldT = 0;
+      } else if ((w.geyserGlideT ?? 0) > 0) {
+        w.geyserGlideT = Math.max(0, (w.geyserGlideT ?? 0) - dt);
+      }
+
+      if (w.rope?.active || activeGeysers.length === 0) {
+        w.geyserHoldT = 0;
+        continue;
+      }
+      if ((this.phase === 'settle' || this.phase === 'damage') && w.grounded) {
+        w.geyserHoldT = 0;
+        continue;
+      }
+
+      let inAny = false;
+      for (const g of activeGeysers) {
+        if (Math.abs(w.x - g.x) < 1.08 && w.y >= g.y - 0.35 && w.y <= g.y + 8.6) {
+          inAny = true;
+          if ((w.geyserCdT ?? 0) > 0) break;
+
+          // 被热气流接住后立即清除失控滑行态，确保玩家始终拥有完整操控权
+          w.sliding = false;
+          w.skid = false;
+          w.getupT = 0;
+          w.grounded = false;
+          w.leapFlight = true;
+          w.geyserGlideT = 2.8;
+          w.geyserHoldT = (w.geyserHoldT ?? 0) + dt;
+
+          // 选取不撞墙的水平滑出方向（优先玩家当前运动/朝向）
+          let escapeDir: 1 | -1 = Math.abs(w.vx) > 0.7 ? (w.vx > 0 ? 1 : -1) : w.facing;
+          const fwdBlocked = this.terrain.raycast(w.x, w.y + 0.45, escapeDir, 0, 1.8).hit;
+          if (fwdBlocked) {
+            const revBlocked = this.terrain.raycast(w.x, w.y + 0.45, -escapeDir, 0, 1.8).hit;
+            if (!revBlocked) escapeDir = (escapeDir === 1 ? -1 : 1) as 1 | -1;
           }
+
+          const roofHit = this.terrain.raycast(w.x, w.y + 0.85, 0, 1, 1.4).hit;
+          const atTop = w.y >= g.y + 7.1;
+          const heldLong = w.geyserHoldT >= 0.82;
+          const passiveEject =
+            this.phase !== 'turn' && this.phase !== 'retreat'
+              ? true
+              : w.id !== this.activeId;
+
+          if (roofHit || atTop || heldLong || (passiveEject && w.geyserHoldT >= 0.32)) {
+            // 到达柱顶 / 遇天花板 / 停留超时 / 结算期非行动单位：安全水平推出气柱并开启冷却，100% 杜绝半空无限蹦极！
+            const pushSpeed = roofHit ? 5.8 : 5.2;
+            if (Math.abs(w.vx) < pushSpeed * 0.85) {
+              w.vx = escapeDir * pushSpeed;
+            }
+            w.vy = roofHit ? Math.min(w.vy, 0.4) : clamp(w.vy, 2.0, 6.2);
+            w.geyserCdT = 1.65;
+            w.geyserHoldT = 0;
+            if ((w.geyserSteamCdT ?? 0) <= 0) {
+              w.geyserSteamCdT = 0.28;
+              evs.push({ type: 'steam', x: g.x, y: g.y + 0.5 });
+            }
+          } else {
+            // 气柱中段平滑托举升空（带微弱安全侧漂，撒手也能飞上高台）
+            const targetVy = 11.2;
+            if (w.vy < targetVy) {
+              w.vy = Math.min(targetVy, Math.max(w.vy + 42 * dt, 7.6));
+            }
+            if (Math.abs(w.vx) < 1.2 && w.y > g.y + 2.4) {
+              w.vx += escapeDir * 5.0 * dt;
+            }
+            if ((w.geyserSteamCdT ?? 0) <= 0) {
+              w.geyserSteamCdT = 0.24;
+              evs.push({ type: 'steam', x: g.x, y: g.y + 0.5 });
+            }
+          }
+          break;
         }
+      }
+      if (!inAny) {
+        w.geyserHoldT = 0;
       }
     }
   }

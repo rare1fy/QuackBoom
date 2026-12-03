@@ -157,6 +157,7 @@ export interface WormSnap {
   drilling?: boolean;
   pneumatic?: boolean;
   parachute?: boolean;
+  leapFlight?: boolean;
   rope?: { ax: number; ay: number; len: number; active: boolean };
   pendingDeath?: boolean;
   turnDmg?: number;
