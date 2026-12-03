@@ -68,6 +68,8 @@ export class WormInput {
   escapePressed = false;
   galleryPressed = false;
   lookPressed = false;
+  gadgetPressed = false;
+  pickedHotbarIdx: number | null = null;
   /** PC 精细瞄准档：按住 Shift 键将鼠标拉弓灵敏度降至 25% */
   shiftDown = false;
 
@@ -88,9 +90,11 @@ export class WormInput {
     escape: false,
     gallery: false,
     look: false,
+    gadget: false,
     weaponStep: 0,
     weapon: null as WeaponId | null,
     cardSlot: null as number | null,
+    hotbarIdx: null as number | null,
   };
   private prevFireDown = false;
   private padPrev: boolean[] = [];
@@ -142,6 +146,8 @@ export class WormInput {
         this.keyPulses.endTurn = true;
       } else if (k === 'h' || k === 'home') {
         this.keyPulses.recenter = true;
+      } else if (k === 't') {
+        this.keyPulses.gadget = true;
       } else if (raw === '[') {
         this.keyPulses.weaponStep = -1;
       } else if (raw === ']') {
@@ -152,6 +158,7 @@ export class WormInput {
         const idx = Number(raw) - 1;
         if (WEAPON_IDS[idx]) this.keyPulses.weapon = WEAPON_IDS[idx];
         if (idx < 4) this.keyPulses.cardSlot = idx;
+        if (idx < 5) this.keyPulses.hotbarIdx = idx;
       } else if (raw === '0' && WEAPON_IDS[9]) {
         this.keyPulses.weapon = WEAPON_IDS[9];
       } else if (raw === '-' && WEAPON_IDS[10]) {
@@ -213,6 +220,9 @@ export class WormInput {
   }
   triggerToggleOverview(): void {
     this.keyPulses.overview = true;
+  }
+  triggerActivateGadget(): void {
+    this.keyPulses.gadget = true;
   }
 
   /** 指针抬起时兜底清理触控残留 ID，防止多指手势粘连 */
@@ -356,6 +366,8 @@ export class WormInput {
     this.escapePressed = this.keyPulses.escape;
     this.galleryPressed = this.keyPulses.gallery;
     this.lookPressed = this.keyPulses.look;
+    this.gadgetPressed = this.keyPulses.gadget;
+    this.pickedHotbarIdx = this.keyPulses.hotbarIdx;
 
     this.keyPulses.jump = false;
     this.keyPulses.backflip = false;
@@ -372,9 +384,11 @@ export class WormInput {
     this.keyPulses.escape = false;
     this.keyPulses.gallery = false;
     this.keyPulses.look = false;
+    this.keyPulses.gadget = false;
     this.keyPulses.weaponStep = 0;
     this.keyPulses.weapon = null;
     this.keyPulses.cardSlot = null;
+    this.keyPulses.hotbarIdx = null;
   }
 
   /** 是否有主动操控动作（用于自动打断手动拖拽巡看并把镜头拉回行动虫） */

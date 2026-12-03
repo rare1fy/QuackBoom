@@ -757,6 +757,14 @@ function projParts(kind: ProjKind): Part[] {
         [0, 0.01, 0, 0.27, 0.045, 0.27, P.red],
         [0, 0.20, 0, 0.07, 0.06, 0.07, P.flameYellow, true],
       ];
+    case 'meteor':
+      // 招灾祭坛燃烧陨石：焦黑玄武岩核 + 赤橙熔岩裂隙 + 烈焰尾核
+      return [
+        [0, 0, 0, 0.44, 0.42, 0.44, P.ironDark],
+        [0.12, 0.10, 0.08, 0.24, 0.22, 0.24, P.flameOrange, true],
+        [-0.12, -0.06, -0.08, 0.22, 0.20, 0.22, P.redBright, true],
+        [0, 0.18, 0, 0.16, 0.16, 0.16, P.flameYellow, true],
+      ];
     case 'missile':
     default:
       // 空袭红白相间航弹：弹头朝 +X，黑铁大十字尾翼 + 亮焰尾喷
@@ -787,6 +795,7 @@ const PROJ_DKV_MAP: Record<ProjKind, { id: string; center?: boolean; targetSpan?
   dynamite: { id: 'proj:dynamite' },
   goldEgg: { id: 'proj:goldEgg' },
   missile: { id: 'proj:missile' },
+  meteor: { id: '' },
 };
 
 const projCache = new Map<ProjKind, BuiltGeo>();

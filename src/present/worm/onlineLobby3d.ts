@@ -13,13 +13,21 @@ import {
 } from '../../core/worm/campaign';
 import type {
   OnlineMapChoice,
+  OnlineQueueMode,
   OnlineRoomRule,
   RoomConfig,
   RoomSeatInfo,
   RoomStatePayload,
 } from '../../core/net/protocol';
 import { MAP_IDS, getMapDims, getMapSpec, isMapId } from '../../core/worm/maps';
-import { BIOME_NAME, MUTATOR_TEXT } from '../../core/worm/names';
+import { BIOME_NAME, MUTATOR_TEXT, WEAPON_TEXT } from '../../core/worm/names';
+import {
+  getDailyRankedMaps,
+  getDailyRotationRule,
+  getRankInfo,
+  sanitizeLoadout,
+  todayDayKey,
+} from '../../core/worm/ranked';
 import type { NetClient, NetConnState } from '../../platform/net';
 import type { UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
@@ -78,7 +86,7 @@ const KEYPAD_KEYS = [
 
 const MAP_CYCLE: OnlineMapChoice[] = ['random', ...MAP_IDS];
 const RULE_CYCLE: OnlineRoomRule[] = ['classic', 'brawl', 'wego'];
-const TURN_CYCLE: Array<15 | 25 | 35> = [15, 25, 35];
+const TURN_CYCLE: Array<15 | 18 | 20 | 25 | 35> = [15, 20, 25, 35];
 
 function mapChoiceDisplay(cfg: RoomConfig): { title: string; val: string } {
   if (cfg.mapId && isMapId(cfg.mapId)) {
@@ -111,6 +119,7 @@ export class OnlineLobbyView {
   codeInput = '';
   toastText = '';
   toastTimer = 0;
+  selectedQueueMode: OnlineQueueMode = 'ranked';
 
   private qStatusBar: BrawlQuad;
   private qLeftMatch: BrawlQuad;
@@ -159,6 +168,10 @@ export class OnlineLobbyView {
   showToast(msg: string, sec = 2.6): void {
     this.toastText = msg;
     this.toastTimer = sec;
+  }
+
+  setQueueMode(mode: OnlineQueueMode): void {
+    this.selectedQueueMode = mode;
   }
 
   handleKeyDown(key: string): boolean {
@@ -329,11 +342,45 @@ export class OnlineLobbyView {
         }
         if (rh.lx >= 648 && rh.lx < 952) {
           if (isHost) {
-            const tIdx = (TURN_CYCLE.indexOf(room.config.turnSec) + 1) % TURN_CYCLE.length;
             this.cb.onTapSfx?.(1.2);
-            this.net.updateRoom({ config: { fair: true, turnSec: TURN_CYCLE[tIdx] } });
+            const curScav = !!room.config.scavengeMode;
+            if (curScav && room.config.turnSec === 20) {
+              // 吃鸡轻装20s -> 经典19武25s
+              this.net.updateRoom({
+                config: {
+                  fair: true,
+                  scavengeMode: false,
+                  enableGadgets: false,
+                  squadSize: 4,
+                  turnSec: 25,
+                },
+              });
+            } else if (!curScav) {
+              // 经典19武25s -> 极速吃鸡15s
+              this.net.updateRoom({
+                config: {
+                  fair: true,
+                  scavengeMode: true,
+                  enableGadgets: true,
+                  squadSize: 2,
+                  turnSec: 15,
+                },
+              });
+            } else {
+              // 极速吃鸡15s -> 吃鸡轻装20s
+              const nextSec = room.config.turnSec === 15 ? 20 : TURN_CYCLE[(TURN_CYCLE.indexOf(room.config.turnSec) + 1) % TURN_CYCLE.length];
+              this.net.updateRoom({
+                config: {
+                  fair: true,
+                  scavengeMode: true,
+                  enableGadgets: true,
+                  squadSize: 2,
+                  turnSec: nextSec,
+                },
+              });
+            }
           } else {
-            this.showToast('仅房主可修改回合时长', 1.8);
+            this.showToast('仅房主可切换战局军火模式', 1.8);
           }
           return true;
         }
@@ -363,9 +410,21 @@ export class OnlineLobbyView {
       return true;
     }
 
-    // 3. 未进房态 — 左卡【1v1 巅峰快速匹配】
+    // 3. 未进房态 — 左卡【1v1 标准排位 | 今日随机轮换】
     const lm = this.localHit(this.qLeftMatch, px, py, 688, 796);
     if (lm) {
+      // 顶部双页签切换 (ly: 102..160): 左【1v1 标准排位】 | 右【今日随机轮换】
+      if (lm.ly >= 100 && lm.ly <= 162 && lm.lx >= 42 && lm.lx <= 646) {
+        const nextMode: OnlineQueueMode = lm.lx < 344 ? 'ranked' : 'rotate';
+        if (nextMode !== this.selectedQueueMode) {
+          this.selectedQueueMode = nextMode;
+          this.cb.onTapSfx?.(1.24);
+          if (this.net.queueStatus === 'searching') {
+            this.net.leaveQuickQueue();
+          }
+        }
+        return true;
+      }
       // 切换队长按钮区 (ly: 468..536)
       if (lm.ly >= 458 && lm.ly <= 542 && lm.lx >= 168 && lm.lx <= 520) {
         this.cb.onCycleCaptain?.(1);
@@ -380,7 +439,7 @@ export class OnlineLobbyView {
           this.net.leaveQuickQueue();
         } else {
           this.cb.onTapSfx?.(1.36);
-          this.net.joinQuickQueue();
+          this.net.joinQuickQueue(this.selectedQueueMode);
         }
         return true;
       }
@@ -398,7 +457,10 @@ export class OnlineLobbyView {
           biome: 'random',
           rule: save.eventMode === 'brawl' ? 'brawl' : 'classic',
           fair: true,
-          turnSec: 25,
+          turnSec: 20,
+          scavengeMode: true,
+          enableGadgets: true,
+          squadSize: 2,
         };
         this.net.createRoom(defaultCfg);
         return true;
@@ -596,8 +658,16 @@ export class OnlineLobbyView {
     const searching = this.net.queueStatus === 'searching';
     const qSec = this.net.queueElapsedSec;
     const pulseBucket = searching ? Math.floor(time * 4) : 0;
-    const fairSquad = buildFairSquadDeployList(save, 4, 5);
+    const fairSquad = buildFairSquadDeployList(save, 2, 5);
     const sqKey = fairSquad.map((u) => u.heroId).join(',');
+    const isRanked = this.selectedQueueMode === 'ranked';
+    const dayKey = todayDayKey();
+    const rank = getRankInfo(save.rankedRp ?? 0);
+    const dailyMaps = getDailyRankedMaps(dayKey).map((m) => getMapSpec(m).name).join(' · ');
+    const rot = getDailyRotationRule(dayKey);
+    const [loadoutP, loadoutU] = sanitizeLoadout(save.loadoutPrimary, save.loadoutUtility);
+    const pName = WEAPON_TEXT[loadoutP]?.name ?? '火箭筒';
+    const uName = WEAPON_TEXT[loadoutU]?.name ?? '忍者钩索';
 
     this.qLeftMatch.place(
       this.L,
@@ -608,7 +678,7 @@ export class OnlineLobbyView {
       796,
       0.5,
       0.5,
-      `onLeftM|${searching}|${qSec}|${pulseBucket}|${sqKey}|${save.trophies}|${save.captainId}`,
+      `onLeftM2|${this.selectedQueueMode}|${searching}|${qSec}|${pulseBucket}|${sqKey}|${save.rankedRp}|${save.captainId}|${loadoutP}|${loadoutU}|${dayKey}`,
       (ctx) => {
         drawSkewPanel(ctx, 14, 10, 660, 768, {
           skew: -0.04,
@@ -619,61 +689,116 @@ export class OnlineLobbyView {
           borderW: 5.5,
           radius: 16,
           bevel: 9,
-          glowCol: searching ? '#52f7ff' : undefined,
-          glowW: searching ? 8 : 0,
+          glowCol: searching ? '#52f7ff' : isRanked ? rank.tier.colorHex : '#c478ff',
+          glowW: searching ? 8 : 4,
         });
 
-        // 顶部金色标题横幅
-        drawSkewPanel(ctx, 28, 22, 632, 74, {
+        // 顶部标题横幅
+        drawSkewPanel(ctx, 28, 22, 632, 68, {
           skew: -0.14,
-          topCol: BS_ORANGE_TOP,
-          botCol: BS_ORANGE_BOT,
-          lipCol: BS_ORANGE_LIP,
-          lipH: 7,
+          topCol: isRanked ? BS_ORANGE_TOP : BS_PURPLE_TOP,
+          botCol: isRanked ? BS_ORANGE_BOT : BS_PURPLE_BOT,
+          lipCol: isRanked ? BS_ORANGE_LIP : BS_PURPLE_LIP,
+          lipH: 6,
           borderW: 4.8,
           radius: 12,
           bevel: 7,
         });
-        drawBrawlIcon(ctx, 'trophy', 74, 59, 56);
-        drawBrawlText(ctx, '1v1 巅峰快速匹配', 358, 59, {
-          size: 36,
+        drawBrawlIcon(ctx, isRanked ? 'trophy' : 'dice', 74, 56, 52);
+        drawBrawlText(ctx, isRanked ? '1v1 标准天梯排位赛' : `今日轮换 · ${rot.name}`, 360, 56, {
+          size: 33,
           color: '#ffffff',
           botColor: '#fff2bd',
-          strokeW: 9,
+          strokeW: 8.5,
+          maxWidth: 510,
         });
 
-        // 公平竞技说明签
-        drawSkewPanel(ctx, 48, 114, 592, 52, {
-          skew: -0.10,
-          topCol: '#1b508f',
-          botCol: '#0f2f5c',
-          lipCol: '#071836',
+        // 双页签切换胶囊：【1v1 标准排位】 | 【今日随机轮换】
+        drawSkewPanel(ctx, 48, 104, 286, 48, {
+          skew: -0.12,
+          topCol: isRanked ? BS_YELLOW_TOP : '#243a6b',
+          botCol: isRanked ? BS_YELLOW_BOT : '#142245',
+          lipCol: isRanked ? BS_YELLOW_LIP : '#091026',
           lipH: 4,
           borderW: 3.8,
           radius: 9,
           chisel: false,
         });
-        drawBrawlIcon(ctx, 'wing_star', 84, 140, 42);
-        drawBrawlText(ctx, '公平竞技规则：双方全员拉平 Lv.5 ★★ 标准数值', 362, 140, {
-          size: 21,
-          color: '#9ef7ff',
-          strokeW: 5.5,
-          maxWidth: 492,
+        drawBrawlText(ctx, '1v1 标准排位', 191, 128, {
+          size: 22,
+          color: isRanked ? '#ffffff' : '#9ebce8',
+          strokeW: 6,
         });
 
-        // 当前上阵 4 人小队展示框
-        drawBrawlText(ctx, `出战阵容 · 当前奖杯 ${save.trophies}`, 344, 198, {
-          size: 24,
-          color: '#ffe94a',
-          strokeW: 6.5,
+        drawSkewPanel(ctx, 354, 104, 286, 48, {
+          skew: -0.12,
+          topCol: !isRanked ? BS_PURPLE_TOP : '#243a6b',
+          botCol: !isRanked ? BS_PURPLE_BOT : '#142245',
+          lipCol: !isRanked ? BS_PURPLE_LIP : '#091026',
+          lipH: 4,
+          borderW: 3.8,
+          radius: 9,
+          chisel: false,
+        });
+        drawBrawlText(ctx, '今日随机轮换', 497, 128, {
+          size: 22,
+          color: !isRanked ? '#ffffff' : '#9ebce8',
+          strokeW: 6,
         });
 
-        for (let i = 0; i < 4; i++) {
+        // 模式情报栏（排位段位 + 今日 3 图 | 或轮换规则说明）
+        drawSkewPanel(ctx, 48, 166, 592, 64, {
+          skew: -0.08,
+          topCol: '#1b4785',
+          botCol: '#0f2852',
+          lipCol: '#071430',
+          lipH: 4,
+          borderW: 3.8,
+          radius: 9,
+          chisel: false,
+        });
+        if (isRanked) {
+          drawBrawlText(ctx, `${rank.fullLabel} · ${rank.rp} RP  |  2v2轻装 · 2回合海沉 · 6大机关`, 344, 186, {
+            size: 19,
+            color: '#ffe966',
+            strokeW: 5.2,
+            maxWidth: 556,
+          });
+          drawBrawlText(ctx, `今日排位池：${dailyMaps}`, 344, 213, {
+            size: 17,
+            color: '#9ef7ff',
+            strokeW: 4.5,
+            maxWidth: 556,
+          });
+        } else {
+          drawBrawlText(ctx, `${rot.shortTag} · 不掉排位分`, 344, 186, {
+            size: 19,
+            color: '#f2b8ff',
+            strokeW: 5.2,
+            maxWidth: 556,
+          });
+          drawBrawlText(ctx, rot.desc, 344, 213, {
+            size: 17,
+            color: '#c9e8ff',
+            strokeW: 4.5,
+            maxWidth: 556,
+          });
+        }
+
+        // 出战 2 人精英双鸭 + 当前 2 件起手备战展示
+        drawBrawlText(ctx, `出战双鸭阵容 · 备战起手【${pName} + ${uName}】`, 344, 256, {
+          size: 20,
+          color: '#ffffff',
+          strokeW: 5.8,
+          maxWidth: 580,
+        });
+
+        for (let i = 0; i < 2; i++) {
           const unit = fairSquad[i];
-          const cx = 50 + i * 148;
-          const cy = 224;
+          const cx = 148 + i * 212;
+          const cy = 278;
           const isCap = i === 0;
-          drawHeroAvatarCard(ctx, unit.heroId, cx, cy, 136, 174, {
+          drawHeroAvatarCard(ctx, unit.heroId, cx, cy, 178, 166, {
             topCol: isCap ? BS_YELLOW_TOP : BS_SKY_TOP,
             botCol: isCap ? BS_YELLOW_BOT : BS_SKY_BOT,
             lipCol: isCap ? BS_YELLOW_LIP : BS_SKY_LIP,
@@ -682,28 +807,26 @@ export class OnlineLobbyView {
             borderW: 4.2,
             radius: 12,
             skew: -0.05,
-            portraitScale: 0.9,
+            portraitScale: 0.88,
           });
-          if (isCap) {
-            drawSkewBadge(
-              ctx,
-              '队长',
-              cx + 68,
-              cy + 16,
-              76,
-              28,
-              BS_ORANGE_TOP,
-              BS_ORANGE_BOT,
-              BS_ORANGE_LIP,
-              18,
-              -0.14,
-            );
-          }
-          drawBrawlText(ctx, HERO_SPECS[unit.heroId].name, cx + 68, cy + 196, {
+          drawSkewBadge(
+            ctx,
+            isCap ? '1号首发' : '2号副将',
+            cx + 89,
+            cy + 16,
+            96,
+            26,
+            isCap ? BS_ORANGE_TOP : BS_BLUE_TOP,
+            isCap ? BS_ORANGE_BOT : BS_BLUE_BOT,
+            isCap ? BS_ORANGE_LIP : BS_BLUE_LIP,
+            16,
+            -0.14,
+          );
+          drawBrawlText(ctx, HERO_SPECS[unit.heroId].name, cx + 89, cy + 150, {
             size: 19,
             color: '#ffffff',
             strokeW: 5.2,
-            maxWidth: 132,
+            maxWidth: 158,
           });
         }
 
@@ -737,12 +860,12 @@ export class OnlineLobbyView {
           radius: 9,
           chisel: false,
         });
-        drawBrawlIcon(ctx, 'trophy', 102, 569, 36);
-        drawBrawlText(ctx, '胜 +30杯', 174, 569, { size: 21, color: '#8ef5ff', strokeW: 5.5 });
-        drawBrawlIcon(ctx, 'coin', 284, 569, 36);
-        drawBrawlText(ctx, '+95金币', 356, 569, { size: 21, color: '#ffe94a', strokeW: 5.5 });
-        drawBrawlIcon(ctx, 'pass_ticket', 464, 569, 36);
-        drawBrawlText(ctx, '+35战令章', 550, 569, { size: 21, color: '#e4b8ff', strokeW: 5.5 });
+        drawBrawlIcon(ctx, 'trophy', 96, 569, 34);
+        drawBrawlText(ctx, isRanked ? '胜 +32 RP' : '零扣分娱乐', 176, 569, { size: 20, color: '#8ef5ff', strokeW: 5.5 });
+        drawBrawlIcon(ctx, 'coin', 292, 569, 34);
+        drawBrawlText(ctx, '+95金币', 362, 569, { size: 20, color: '#ffe94a', strokeW: 5.5 });
+        drawBrawlIcon(ctx, 'pass_ticket', 468, 569, 34);
+        drawBrawlText(ctx, '+50战令章', 550, 569, { size: 20, color: '#e4b8ff', strokeW: 5.5 });
 
         // 底部匹配主按钮或雷达搜索态
         if (searching) {
@@ -757,13 +880,15 @@ export class OnlineLobbyView {
             bevel: 9,
           });
           const dots = '.'.repeat((pulseBucket % 3) + 1);
-          drawBrawlText(ctx, `正在搜寻对手${dots} (${qSec}s)`, 344, 662, {
-            size: 32,
+          const qModeLabel = this.net.queueMode === 'rotate' ? '轮换对手' : `${rank.tier.name}对手`;
+          drawBrawlText(ctx, `正在搜寻${qModeLabel}${dots} (${qSec}s)`, 344, 662, {
+            size: 30,
             color: '#fff699',
             strokeW: 8,
+            maxWidth: 548,
           });
-          drawBrawlText(ctx, '点击取消匹配 · 满10秒自动接入高阶对手秒开', 344, 712, {
-            size: 20,
+          drawBrawlText(ctx, '点击取消匹配 · 8~10秒无真人自动接入拟真同段位对手秒开', 344, 712, {
+            size: 19,
             color: '#ffe3de',
             strokeW: 5.2,
             maxWidth: 536,
@@ -771,17 +896,17 @@ export class OnlineLobbyView {
         } else {
           drawSkewPanel(ctx, 48, 618, 592, 132, {
             skew: -0.16,
-            topCol: BS_YELLOW_TOP,
-            botCol: BS_YELLOW_BOT,
-            lipCol: BS_YELLOW_LIP,
+            topCol: isRanked ? BS_YELLOW_TOP : BS_PURPLE_TOP,
+            botCol: isRanked ? BS_YELLOW_BOT : BS_PURPLE_BOT,
+            lipCol: isRanked ? BS_YELLOW_LIP : BS_PURPLE_LIP,
             lipH: 13,
             borderW: 5.5,
             radius: 14,
             bevel: 11,
           });
-          drawBrawlIcon(ctx, 'swords', 124, 684, 66);
-          drawBrawlText(ctx, '开始快速匹配!', 376, 684, {
-            size: 44,
+          drawBrawlIcon(ctx, isRanked ? 'swords' : 'dice', 124, 684, 66);
+          drawBrawlText(ctx, isRanked ? '开始排位匹配!' : '开玩今日轮换!', 376, 684, {
+            size: 42,
             color: '#ffffff',
             botColor: '#fff4c2',
             strokeW: 11,
@@ -1157,17 +1282,18 @@ export class OnlineLobbyView {
           BS_PURPLE_LIP,
           isHost,
         );
+        const isScav = !!room.config.scavengeMode;
         this.drawRulePill(
           ctx,
           644,
           658,
           302,
           110,
-          '公平竞技 / 单回合',
-          `100%公平 · ${room.config.turnSec}秒`,
-          BS_BLUE_TOP,
-          BS_BLUE_BOT,
-          BS_BLUE_LIP,
+          isScav ? '军火规则 · 2件轻装+机关' : '军火规则 · 经典19武',
+          isScav ? `吃鸡轻装 · ${room.config.turnSec}秒` : `全军火4v4 · ${room.config.turnSec}秒`,
+          isScav ? BS_GREEN_TOP : BS_BLUE_TOP,
+          isScav ? BS_GREEN_BOT : BS_BLUE_BOT,
+          isScav ? BS_GREEN_LIP : BS_BLUE_LIP,
           isHost,
         );
 

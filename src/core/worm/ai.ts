@@ -108,6 +108,11 @@ export class WormAi {
       return out;
     }
 
+    // 1.5 若脚边刚好有就绪海岛奇观机关，顺手免费触发（绝不浪费开火权！）
+    if (sim.findNearbyReadyGadget(actor)) {
+      out.activateGadget = true;
+    }
+
     // 2. 如需先开喷气包飞跃断崖重定位
     if (plan.useJetFirst && !this.usedJetThisTurn) {
       if (sim.weapon !== 'jetpack') {
@@ -373,6 +378,59 @@ export class WormAi {
     }
 
     const candidates: AiPlan[] = [];
+
+    // 0. 若身旁 3.2m 内有可安全到达的明牌神装或就绪奇观机关，优先微移站位顺手拾取/激活
+    let bonusStandX = actor.x;
+    let bestPoiVal = 0;
+    for (const l of sim.groundLoots) {
+      if (!l.alive) continue;
+      const dx = l.x - actor.x;
+      const dy = Math.abs(l.y - actor.y);
+      if (Math.abs(dx) <= 3.2 && dy <= 1.4) {
+        const v = (l.tier === 'gold' ? 3 : l.tier === 'purple' ? 2 : 1) / (0.6 + Math.abs(dx));
+        if (v > bestPoiVal) {
+          bestPoiVal = v;
+          bonusStandX = l.x;
+        }
+      }
+    }
+    for (const g of sim.gadgets) {
+      if (g.usesLeft <= 0 || g.cooldown > 0) continue;
+      const dx = g.x - actor.x;
+      const dy = Math.abs(g.y - actor.y);
+      if (Math.abs(dx) <= 3.2 && dy <= 1.4) {
+        const v = 2.6 / (0.6 + Math.abs(dx));
+        if (v > bestPoiVal) {
+          bestPoiVal = v;
+          bonusStandX = g.x;
+        }
+      }
+    }
+    // 若对手身处明显高台，优先考虑用猎枪远程打爆地图上的就绪反转机关！
+    if (sim.canUse(actor.team, 'shotgun') && enemies.some((e) => e.y > actor.y + 1.8)) {
+      for (const g of sim.gadgets) {
+        if (g.usesLeft <= 0 || g.cooldown > 0) continue;
+        const dx = g.x - actor.x;
+        const dy = g.y + 0.55 - (actor.y + 0.55);
+        const dist = Math.hypot(dx, dy);
+        if (dist > 2.0 && dist < 24) {
+          const ux = dx / dist;
+          const uy = dy / dist;
+          const ray = sim.terrain.raycast(actor.x + ux * 0.55, actor.y + 0.55 + uy * 0.55, ux, uy, dist - 0.55);
+          if (!ray.hit) {
+            candidates.push({
+              weapon: 'shotgun',
+              facing: dx >= 0 ? 1 : -1,
+              aim: clamp(Math.atan2(dy, Math.abs(dx)), -1.1, 1.35),
+              power: 0.5,
+              standX: bonusStandX,
+              score: 68 + (sim.aiSkill > 0.7 ? 24 : 0),
+            });
+          }
+        }
+      }
+    }
+    void bonusStandX;
     const standOffsets =
       forceShotgun || forbidJet || sim.moveStyle === 'sling' ? [0] : [0, -1.5, 1.5];
     const standPositions: number[] = [];

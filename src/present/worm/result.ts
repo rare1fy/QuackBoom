@@ -1,6 +1,7 @@
 // 《嘎嘎乱炸》A1 荒野乱斗风对局结算面板（WormResult — 三徽章战果卡片 + 胜方 MVP / 敌方首恶分离 + 贝塞尔飞币粒子 + 战败一键强化）
 import { HERO_SPECS, type HeroId } from '../../core/worm/campaign';
 import { CALLOUTS } from '../../core/worm/names';
+import { getRankInfo, type RankedSettleResult } from '../../core/worm/ranked';
 import type { Sim, Worm } from '../../core/worm/sim';
 import type { UiLayer } from '../ui3d/layer';
 import {
@@ -52,7 +53,7 @@ export interface ResultRewardView {
   myTeam?: 0 | 1;
   isOnline?: boolean;
   rematchVoted?: boolean;
-  /** worm-22 公平 IAA 结算按钮（PVP 败局保杯/保连胜、PVP 胜局双倍、PVE 败局复活续战） */
+  /** worm-22 公平 IAA 结算按钮（PVP 败局保分盾[大师+禁用]、胜局双倍星币战令[不翻倍RP]、PVE 败局复活） */
   iaaAction?: {
     kind: 'pvp_shield' | 'pvp_double' | 'pve_revive';
     label: string;
@@ -60,6 +61,9 @@ export interface ResultRewardView {
     used?: boolean;
   } | null;
   dailyChestAwarded?: boolean;
+  /** v3.0 权威排位结算详情（段位徽章 + RP 变化 + 连胜火焰 + 败方勇敢减损） */
+  rankedSettle?: RankedSettleResult | null;
+  queueMode?: 'ranked' | 'rotate' | 'friend' | 'pve';
 }
 
 function resolveFriendlyHeroId(mvp: Worm | null): HeroId {
@@ -169,6 +173,11 @@ export class WormResult {
     const coinsAdded = reward?.coinsAdded ?? 0;
     const trophiesAdded = reward?.trophiesAdded ?? 0;
     const tokensAdded = reward?.tokensAdded ?? 0;
+    const rSettle = reward?.rankedSettle ?? null;
+    const rAfterInfo = rSettle ? getRankInfo(rSettle.rpAfter) : null;
+    const rKey = rSettle
+      ? `${rSettle.rpAfter}:${rSettle.rpDelta}:${rSettle.promoted}:${rSettle.braveSaved}:${rSettle.shieldTriggered}`
+      : '';
 
     if (won && !this.flyTriggered && age > 0.32 && (coinsAdded > 0 || trophiesAdded > 0)) {
       this.flyTriggered = true;
@@ -186,7 +195,7 @@ export class WormResult {
       546,
       0.5,
       0.5,
-      `resA1v6|${sim.winner}|${myTeam}|${isOnline}|${litStars}|${coinsAdded}|${trophiesAdded}|${tokensAdded}|${duckDmg}|${geeseDrowned}|${duckAlive}|${mvp?.name ?? ''}`,
+      `resA1v7|${sim.winner}|${myTeam}|${isOnline}|${litStars}|${coinsAdded}|${trophiesAdded}|${tokensAdded}|${rKey}|${duckDmg}|${geeseDrowned}|${duckAlive}|${mvp?.name ?? ''}`,
       ctx => {
         if (won) {
           drawBrawlFx(ctx, 'loot_confetti', 110, 110, 210, 170, -0.2);
@@ -202,14 +211,14 @@ export class WormResult {
           borderW: 5.5,
           radius: 18,
           bevel: 10,
-          glowCol: won ? '#ffe938' : undefined,
-          glowW: won ? 10 : 0,
+          glowCol: rSettle?.promoted ? '#ffe938' : won ? '#ffe938' : undefined,
+          glowW: rSettle?.promoted ? 14 : won ? 10 : 0,
         });
 
         drawSkewPanel(ctx, 204, 8, 664, 92, {
           skew: -0.14,
-          topCol: won ? BS_BLUE_TOP : lost ? BS_RED_TOP : BS_PURPLE_TOP,
-          botCol: won ? BS_BLUE_BOT : lost ? BS_RED_BOT : BS_PURPLE_BOT,
+          topCol: rSettle?.promoted ? BS_YELLOW_TOP : won ? BS_BLUE_TOP : lost ? BS_RED_TOP : BS_PURPLE_TOP,
+          botCol: rSettle?.promoted ? BS_ORANGE_BOT : won ? BS_BLUE_BOT : lost ? BS_RED_BOT : BS_PURPLE_BOT,
           lipCol: won ? BS_BLUE_LIP : BS_RED_LIP,
           lipH: 9,
           borderW: 5.2,
@@ -217,40 +226,81 @@ export class WormResult {
           bevel: 8,
         });
 
-        const winTitle = won
-          ? isOnline
-            ? '巅峰对决 · 大捷!'
-            : sim.stage
-              ? `第 ${sim.stage.id} 关大捷!`
-              : CALLOUTS.win_red
-          : lost
-            ? isOnline
-              ? '联机惜败 · 再战!'
-              : sim.stage
-                ? '闯关惜败 · 再战!'
-                : CALLOUTS.win_blue
-            : '两败俱伤 · 平局!';
+        const winTitle = rSettle?.promoted && rAfterInfo
+          ? `段位晋级 · ${rAfterInfo.tier.name}!`
+          : won
+            ? reward?.queueMode === 'ranked'
+              ? '排位大捷 · 强势上分!'
+              : reward?.queueMode === 'rotate'
+                ? '轮换乱斗 · 爽快大捷!'
+                : isOnline
+                  ? '巅峰对决 · 大捷!'
+                  : sim.stage
+                    ? `第 ${sim.stage.id} 关大捷!`
+                    : CALLOUTS.win_red
+            : lost
+              ? reward?.queueMode === 'ranked'
+                ? '排位惜败 · 调整备战!'
+                : isOnline
+                  ? '联机惜败 · 再战!'
+                  : sim.stage
+                    ? '闯关惜败 · 再战!'
+                    : CALLOUTS.win_blue
+              : '两败俱伤 · 平局!';
         drawBrawlText(ctx, winTitle, 536, 54, {
-          size: 44,
+          size: 42,
           color: won ? '#ffee42' : '#ffffff',
           botColor: '#ffffff',
           strokeW: 11,
         });
 
-        for (let s = 0; s < 3; s++) {
-          const sx = 356 + (s - 1) * 88;
-          const sz = s === 1 ? 86 : 70;
-          if (s < litStars) {
-            drawBrawlIcon(ctx, 'star', sx, 154, sz);
-          } else {
-            drawEmptyBrawlStar(ctx, sx, 154, sz);
+        if (rSettle && rAfterInfo) {
+          // 排位局醒目段位盾 + RP 变化条 + 连胜/勇敢减损理由
+          const rpSign = rSettle.rpDelta >= 0 ? `+${rSettle.rpDelta}` : `${rSettle.rpDelta}`;
+          drawBrawlText(
+            ctx,
+            `${rAfterInfo.fullLabel}   ${rpSign} RP`,
+            356,
+            138,
+            {
+              size: 32,
+              color: rAfterInfo.tier.accentHex,
+              strokeW: 8.2,
+              maxWidth: 560,
+            },
+          );
+          const subTag = rSettle.streakBonus > 0
+            ? `${rSettle.streakAfter}连胜火焰 (额外 +${rSettle.streakBonus} RP)`
+            : rSettle.shieldTriggered
+              ? '触发大段免费守护盾 · 0 掉段！'
+              : rSettle.braveReasons.length > 0
+                ? `表现补偿：${rSettle.braveReasons.join(' · ')}`
+                : `当前排位分 ${rSettle.rpAfter} RP`;
+          drawBrawlText(ctx, subTag, 356, 174, {
+            size: 18,
+            color: rSettle.rpDelta >= 0 ? '#ffe96b' : '#9eeeff',
+            strokeW: 4.8,
+            maxWidth: 580,
+          });
+        } else {
+          for (let s = 0; s < 3; s++) {
+            const sx = 356 + (s - 1) * 88;
+            const sz = s === 1 ? 86 : 70;
+            if (s < litStars) {
+              drawBrawlIcon(ctx, 'star', sx, 154, sz);
+            } else {
+              drawEmptyBrawlStar(ctx, sx, 154, sz);
+            }
           }
         }
 
-        // 上排：三联局外成长收益胶囊（金币 / 奖杯 / 战令章）
+        // 上排：三联局外成长收益胶囊（星币 / 排位分或生涯杯 / 战令章）
+        const midPillTxt = rSettle
+          ? `${rSettle.rpDelta >= 0 ? '+' : ''}${rSettle.rpDelta}RP`
+          : `+${trophiesAdded}杯`;
         const pills: Array<{ icon: BrawlIconId; txt: string; top: string; bot: string }> = [
           { icon: 'coin', txt: `+${coinsAdded}币`, top: BS_YELLOW_TOP, bot: BS_YELLOW_BOT },
-          { icon: 'trophy', txt: `+${trophiesAdded}杯`, top: BS_SKY_TOP, bot: BS_SKY_BOT },
+          { icon: 'trophy', txt: midPillTxt, top: BS_SKY_TOP, bot: BS_SKY_BOT },
           { icon: 'pass_ticket', txt: `+${tokensAdded}章`, top: BS_PURPLE_TOP, bot: BS_PURPLE_BOT },
         ];
         for (let i = 0; i < pills.length; i++) {

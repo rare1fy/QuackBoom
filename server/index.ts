@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { ClientMsg, ServerMsg } from '../src/core/net/protocol';
+import { todayDayKey } from '../src/core/worm/campaign';
+import { getDailyRankedMaps, getDailyRotationRule } from '../src/core/worm/ranked';
 import { Matchmaker, type ClientSession } from './matchmaker';
 
 export interface QuackServerHandle {
@@ -30,6 +32,7 @@ export async function startQuackServer(opts?: {
   host?: string;
   distHtmlPath?: string;
   botFallbackMs?: number;
+  storePath?: string | null;
 }): Promise<QuackServerHandle> {
   const portReq = opts?.port ?? Number(process.env.PORT ?? 8787);
   const host = opts?.host ?? process.env.HOST ?? '0.0.0.0';
@@ -55,7 +58,7 @@ export async function startQuackServer(opts?: {
     }
   };
 
-  const mm = new Matchmaker({ botFallbackMs });
+  const mm = new Matchmaker({ botFallbackMs, storePath: opts?.storePath });
   mm.startLoop();
   const bootAt = Date.now();
 
@@ -70,12 +73,33 @@ export async function startQuackServer(opts?: {
 
     const urlObj = new URL(req.url ?? '/', 'http://localhost');
     if (urlObj.pathname === '/healthz' || urlObj.pathname === '/api/status') {
+      const dayKey = todayDayKey();
       const body = JSON.stringify({
         ok: true,
         game: 'QuackBoom',
         online: mm.onlineCount(),
         rooms: mm.rooms.size,
         uptimeSec: Math.round((Date.now() - bootAt) / 1000),
+        rankedMapsToday: getDailyRankedMaps(dayKey),
+        rotationToday: getDailyRotationRule(dayKey).id,
+      });
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(body);
+      return;
+    }
+
+    if (urlObj.pathname === '/api/leaderboard') {
+      const dayKey = todayDayKey();
+      const lb = mm.store.getLeaderboard(30);
+      const body = JSON.stringify({
+        ok: true,
+        season: 1,
+        rankedMapsToday: getDailyRankedMaps(dayKey),
+        rotationToday: getDailyRotationRule(dayKey),
+        entries: lb.entries,
       });
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',

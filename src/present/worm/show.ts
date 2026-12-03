@@ -93,8 +93,19 @@ import { AD } from '../../platform/ad';
 import type {
   CarveEntry,
   MatchStartPayload,
+  OnlineQueueMode,
   SimSnapshot,
 } from '../../core/net/protocol';
+import {
+  DAILY_ROTATIONS,
+  calcRankedDelta,
+  getDailyRankedMaps,
+  getDailyRotationRule,
+  getRankedBotProfile,
+  sanitizeLoadout,
+  todayDayKey,
+  type RankedSettleResult,
+} from '../../core/worm/ranked';
 import {
   CHARGE_MIN,
   CHARGE_RATE,
@@ -409,6 +420,7 @@ export class WormShow {
   private pendingToggleLeap = false;
   private pendingCardSlot: number | null = null;
   private pendingEndTurn = false;
+  private pendingActivateGadget = false;
   private retreatGoalX: number | null = null;
 
   private chargeHoldPower = 0;
@@ -433,6 +445,9 @@ export class WormShow {
   private pveReviveUsed = false;
   private lastPvpLostTrophies = 0;
   private lastPvpLostStreak = 0;
+  private lastPvpLostRp = 0;
+  private lastRankedSettle: RankedSettleResult | null = null;
+  private localMatchQueueMode: OnlineQueueMode | null = null;
   private banner = {
     text: '',
     sub: '',
@@ -484,7 +499,23 @@ export class WormShow {
           this.lastReward.rematchVoted = votes[this.onlineMatch.info.myTeam];
         }
       },
-      onMatchOver: (winner, reason) => {
+      onMatchOver: (winner, reason, rankedSettle) => {
+        if (rankedSettle) {
+          this.lastRankedSettle = rankedSettle;
+          this.save.rankedRp = rankedSettle.rpAfter;
+          this.save.rankedPeakRp = Math.max(this.save.rankedPeakRp ?? 0, rankedSettle.rpAfter);
+          this.save.rankedStreak = rankedSettle.streakAfter;
+          this.save.rankedMaxStreak = Math.max(this.save.rankedMaxStreak ?? 0, rankedSettle.streakAfter);
+          this.save.rankedGames = (this.save.rankedGames ?? 0) + 1;
+          if (rankedSettle.rpDelta > 0) this.save.rankedWins = (this.save.rankedWins ?? 0) + 1;
+          if (rankedSettle.shieldConsumedTier) {
+            this.save.rankedShieldUsed = {
+              ...(this.save.rankedShieldUsed ?? {}),
+              [rankedSettle.shieldConsumedTier]: true,
+            };
+          }
+          writeSave(this.save);
+        }
         if (!this.onlineMatch || !this.sim) return;
         if (this.sim.phase !== 'over') {
           this.sim.winner = winner;
@@ -493,6 +524,16 @@ export class WormShow {
         if (reason === 'surrender' && winner === this.onlineMatch.info.myTeam) {
           this.say('对手认输退场 · 大获全胜!', '', 2.2, '#7ef59a');
         }
+      },
+      onRankedProfile: (rp) => {
+        this.save.rankedRp = rp.rp;
+        this.save.rankedPeakRp = Math.max(this.save.rankedPeakRp ?? 0, rp.peakRp);
+        this.save.rankedWins = Math.max(this.save.rankedWins ?? 0, rp.wins);
+        this.save.rankedGames = Math.max(this.save.rankedGames ?? 0, rp.games);
+        this.save.rankedStreak = rp.streak;
+        this.save.rankedMaxStreak = Math.max(this.save.rankedMaxStreak ?? 0, rp.maxStreak);
+        this.save.rankedShieldUsed = { ...(this.save.rankedShieldUsed ?? {}), ...rp.shieldUsedTiers };
+        writeSave(this.save);
       },
       onExternalJoinCode: code => {
         this.onlineMatch = null;
@@ -664,8 +705,36 @@ export class WormShow {
       onQuickMatch: () => {
         this.sfx.equip(1.36);
         this.net.ensureConnected();
-        this.net.joinQuickQueue();
+        this.net.joinQuickQueue(this.save.lobbyPrimaryMode === 'rotate' ? 'rotate' : 'ranked');
       },
+      onStartRankedQueue: (mode: OnlineQueueMode) => {
+        this.save.lobbyPrimaryMode = mode;
+        writeSave(this.save);
+        this.sfx.equip(1.36);
+        this.onlineView.setQueueMode(mode);
+        this.net.ensureConnected();
+        this.net.joinQuickQueue(mode);
+      },
+      onSetLoadout: (primary, utility) => {
+        const [cleanP, cleanU] = sanitizeLoadout(primary, utility);
+        this.save.loadoutPrimary = cleanP;
+        this.save.loadoutUtility = cleanU;
+        writeSave(this.save);
+        this.sfx.equip(1.26);
+        this.net.syncProfile();
+      },
+      onSetPrimaryMode: (mode: OnlineQueueMode) => {
+        this.save.lobbyPrimaryMode = mode;
+        writeSave(this.save);
+        this.onlineView.setQueueMode(mode);
+        this.sfx.uiTap(1.22, 0.38);
+      },
+      onOpenLeaderboard: () => {
+        this.sfx.uiTap(1.18, 0.38);
+        this.net.ensureConnected();
+        this.net.requestLeaderboard();
+      },
+      getLeaderboard: () => this.net.leaderboard,
       onOpenFriendRoom: () => {
         this.sfx.equip(1.28);
         this.net.ensureConnected();
@@ -753,6 +822,10 @@ export class WormShow {
         this.inp.triggerSelectWeapon(w);
         this.hud.toggleCrate(false);
         this.sfx.equip(1.2);
+      },
+      onActivateGadget: () => {
+        this.pendingActivateGadget = true;
+        this.sfx.equip(1.45);
       },
       onCycleOption: () => {
         this.inp.triggerCycleOption();
@@ -1599,6 +1672,83 @@ export class WormShow {
     refreshWormTune();
   }
 
+  /** 启动一场本地可玩的「1v1 标准排位 / 今日轮换」吃鸡轻装实战（离线试玩 & 实机验收直通） */
+  startLocalScavengeMatch(
+    queueMode: OnlineQueueMode = 'ranked',
+    seed = Math.floor(1 + Math.random() * 999999),
+    mapId?: MapId,
+  ): { mapId: MapId; mode: OnlineQueueMode; gadgets: number; loots: number } {
+    PAUSE.on = false;
+    PAUSE.menu = false;
+    this.hud.paused = false;
+    this.onlineMatch = null;
+    this.lastRankedSettle = null;
+    this.localMatchQueueMode = queueMode;
+    this.appScreen = 'play';
+    this.plaza.root.visible = false;
+    this.gallery.hide();
+    this.lobby.setMode('hidden');
+
+    const dayKey = todayDayKey();
+    const myLoadout = sanitizeLoadout(this.save.loadoutPrimary, this.save.loadoutUtility);
+    const botProf = getRankedBotProfile(this.save.rankedRp ?? 0, seed);
+    const rot = getDailyRotationRule(dayKey);
+    const dailyMaps = getDailyRankedMaps(dayKey);
+    const pickedMap: MapId =
+      mapId && isMapId(mapId) ? mapId : dailyMaps[Math.abs(seed) % dailyMaps.length];
+    const isRotate = queueMode === 'rotate';
+    const scavenge = isRotate ? rot.scavengeMode : true;
+    const squadCount = isRotate ? rot.squadSize : 2;
+    const mySquad = buildSquadDeployList(this.save, squadCount);
+
+    this.activeBrawlMutators = isRotate ? [...rot.mutators] : [];
+    this.rebuildWorldForSim(seed, this.botOn ? 'bot' : 'ai', {
+      mapId: pickedMap,
+      biome: getMapSpec(pickedMap).biome,
+      microVariant: true,
+      species: 'duck',
+      moveStyle: 'walk',
+      playRule: isRotate ? rot.playRule : 'classic',
+      mutators: isRotate && rot.mutators.length > 0 ? rot.mutators : undefined,
+      squad: mySquad,
+      squadSize: squadCount,
+      turnSecOverride: (this.save.rankedRp ?? 0) >= 1800 ? 18 : 20,
+      scavengeMode: scavenge,
+      teamLoadouts: [myLoadout, botProf.loadout],
+      gadgetCount: isRotate ? rot.gadgetCount : 3,
+      suddenRoundOverride: isRotate ? rot.suddenRound : 2,
+      enableTopHazard: true,
+      aiSkill: botProf.aiSkill,
+    });
+    this.setWorldArenaVisible(true);
+    this.aimGuide.root.visible = true;
+    this.sfx.setBgm('battle');
+    this.sfx.equip(1.36);
+
+    const mSpec = getMapSpec(this.sim.terrain.mapId);
+    const botCap: HeroId = HERO_IDS[Math.abs(seed) % HERO_IDS.length];
+    const oppRp = Math.max(0, (this.save.rankedRp ?? 0) + ((seed % 7) - 3) * 28);
+    this.hud.triggerVsIntro({
+      modeTitle: isRotate ? `今日轮换 · ${rot.name}` : '1v1 标准天梯排位赛',
+      mapName: mSpec.name,
+      leftNick: this.save.playerName || '暴走肥鸭',
+      leftCaptain: this.save.captainId,
+      leftRp: this.save.rankedRp ?? 0,
+      leftStreak: this.save.rankedStreak ?? 0,
+      rightNick: '嘎嘎天梯猛鹅',
+      rightCaptain: botCap,
+      rightRp: oppRp,
+      rightStreak: seed % 3,
+      gadgets: this.sim.gadgets.map(g => g.kind),
+    });
+    return {
+      mapId: this.sim.terrain.mapId,
+      mode: queueMode,
+      gadgets: this.sim.gadgets.length,
+      loots: this.sim.groundLoots.length,
+    };
+  }
+
   /** 启动或断线重连恢复一场服务器权威联机对战 */
   private startOnlineMatch(
     match: MatchStartPayload,
@@ -1610,6 +1760,8 @@ export class WormShow {
     PAUSE.menu = false;
     this.hud.paused = false;
     this.botOn = false;
+    this.lastRankedSettle = null;
+    this.localMatchQueueMode = match.queueMode === 'ranked' || match.queueMode === 'rotate' ? match.queueMode : null;
     this.onlineMatch = {
       info: match,
       peerOnline: true,
@@ -1639,12 +1791,23 @@ export class WormShow {
       mutators: match.mutators.length > 0 ? match.mutators : undefined,
       squad: match.squad0,
       squad1: match.squad1,
+      squadSize: match.squadSize,
       turnSecOverride: match.turnSec,
+      scavengeMode: match.scavengeMode,
+      teamLoadouts: match.teamLoadouts,
+      gadgetCount: match.gadgetCount,
+      suddenRoundOverride: match.suddenRound,
+      enableTopHazard: match.enableTopHazard,
+      aiSkill: match.aiSkill,
     });
 
     if (carveLog.length > 0) {
       for (const c of carveLog) {
-        if (
+        if (c.op === 'freeze') {
+          this.sim.terrain.freezeSea(c.y);
+        } else if (c.op === 'thaw') {
+          this.sim.terrain.thawSea();
+        } else if (
           c.op === 'girder' &&
           c.angle !== undefined &&
           c.halfLen !== undefined &&
@@ -1692,12 +1855,32 @@ export class WormShow {
     this.pveDropUsed = false;
     this.pveReviveUsed = false;
     this.hud.clearEmoteBubbles();
-    this.say(
-      isSync ? '断线重连 · 重返战场!' : `${myInfo.nick} VS ${oppInfo.nick}`,
-      subTag,
-      2.8,
-      '#7ef59a',
-    );
+    if (!isSync) {
+      const p0 = match.players[0];
+      const p1 = match.players[1];
+      const rotSpec = match.rotationId ? DAILY_ROTATIONS.find(r => r.id === match.rotationId) : null;
+      const modeTitle =
+        match.queueMode === 'ranked'
+          ? '1v1 标准天梯排位赛'
+          : rotSpec
+            ? `今日轮换 · ${rotSpec.name}`
+            : '好友房间对战';
+      this.hud.triggerVsIntro({
+        modeTitle,
+        mapName: `${mSpec.name} (${mDim.sizeLabel})`,
+        leftNick: p0.nick,
+        leftCaptain: p0.captainId,
+        leftRp: p0.rp ?? 0,
+        leftStreak: p0.streak ?? 0,
+        rightNick: p1.nick,
+        rightCaptain: p1.captainId,
+        rightRp: p1.rp ?? 0,
+        rightStreak: p1.streak ?? 0,
+        gadgets: this.sim.gadgets.map(g => g.kind),
+      });
+    } else {
+      this.say('断线重连 · 重返战场!', subTag, 2.8, '#7ef59a');
+    }
   }
 
   /** 接收服务端 20Hz 状态快照与地形爆炸事件 */
@@ -1716,6 +1899,10 @@ export class WormShow {
         this.sim.terrain.carve(ev.x, ev.y, WEAPONS.drill.radius);
       } else if (ev.type === 'girder') {
         this.sim.terrain.addGirder(ev.x, ev.y, ev.angle, ev.halfLen, ev.halfThick);
+      } else if (ev.type === 'seaFreeze') {
+        this.sim.terrain.freezeSea(ev.waterY);
+      } else if (ev.type === 'seaThaw') {
+        this.sim.terrain.thawSea();
       } else if (ev.type === 'firepunch') {
         const facing = ev.dx >= 0 ? 1 : -1;
         const bx = ev.x - facing * 0.45;
@@ -1758,6 +1945,7 @@ export class WormShow {
       !!intent.toggleJet ||
       !!intent.toggleLeap ||
       !!intent.endTurn ||
+      !!intent.activateGadget ||
       intent.aimDirect !== undefined ||
       intent.targetX !== undefined ||
       intent.targetY !== undefined ||
@@ -1874,6 +2062,7 @@ export class WormShow {
     this.pendingToggleLeap = false;
     this.pendingCardSlot = null;
     this.pendingEndTurn = false;
+    this.pendingActivateGadget = false;
     this.retreatGoalX = null;
     this.chargeHoldPower = 0;
     this.oscChargeActive = false;
@@ -2559,6 +2748,10 @@ export class WormShow {
       this.pendingToggleLeap = false;
       it.toggleLeap = true;
     }
+    if (this.pendingActivateGadget || this.inp.gadgetPressed) {
+      this.pendingActivateGadget = false;
+      it.activateGadget = true;
+    }
     if (sim.playRule === 'cards') {
       const slot = this.pendingCardSlot ?? this.inp.pickedCardSlot;
       this.pendingCardSlot = null;
@@ -2573,7 +2766,19 @@ export class WormShow {
     }
 
     if (sim.playRule !== 'cards') {
-      if (this.inp.pickedWeapon && sim.canUse(sim.activeTeam, this.inp.pickedWeapon)) {
+      if (sim.scavengeMode && this.inp.pickedHotbarIdx !== null) {
+        const hb = sim.getTeamHotbar(sim.activeTeam);
+        const slotWep = hb[this.inp.pickedHotbarIdx];
+        if (slotWep && sim.canUse(sim.activeTeam, slotWep)) {
+          it.selectWeapon = slotWep;
+          this.chargeHoldPower = 0;
+          if (this.oscChargeActive) {
+            this.oscChargeActive = false;
+            it.cancelCharge = true;
+          }
+          this.sfx.equip(1.22);
+        }
+      } else if (this.inp.pickedWeapon && sim.canUse(sim.activeTeam, this.inp.pickedWeapon)) {
         it.selectWeapon = this.inp.pickedWeapon;
         this.chargeHoldPower = 0;
         if (this.oscChargeActive) {
@@ -2581,19 +2786,24 @@ export class WormShow {
           it.cancelCharge = true;
         }
       } else if (this.inp.weaponStep !== 0) {
-        const curIdx = Math.max(0, WEAPON_IDS.indexOf(sim.weapon));
-        for (let step = 1; step <= WEAPON_IDS.length; step++) {
-          const idx = (curIdx + this.inp.weaponStep * step + WEAPON_IDS.length * 2) % WEAPON_IDS.length;
-          const cand = WEAPON_IDS[idx];
-          if (sim.canUse(sim.activeTeam, cand)) {
-            it.selectWeapon = cand;
-            this.chargeHoldPower = 0;
-            if (this.oscChargeActive) {
-              this.oscChargeActive = false;
-              it.cancelCharge = true;
+        const list: WeaponId[] = sim.scavengeMode
+          ? sim.getTeamHotbar(sim.activeTeam).filter((w): w is WeaponId => !!w && sim.canUse(sim.activeTeam, w))
+          : [...WEAPON_IDS];
+        if (list.length > 0) {
+          const curIdx = Math.max(0, list.indexOf(sim.weapon));
+          for (let step = 1; step <= list.length; step++) {
+            const idx = (curIdx + this.inp.weaponStep * step + list.length * 2) % list.length;
+            const cand = list[idx];
+            if (sim.canUse(sim.activeTeam, cand)) {
+              it.selectWeapon = cand;
+              this.chargeHoldPower = 0;
+              if (this.oscChargeActive) {
+                this.oscChargeActive = false;
+                it.cancelCharge = true;
+              }
+              this.sfx.equip(1.2);
+              break;
             }
-            this.sfx.equip(1.2);
-            break;
           }
         }
       }
@@ -2848,20 +3058,59 @@ export class WormShow {
       };
     }
 
-    // 联机对战与乱斗模式：记录连胜与败局扣杯，提供公平 IAA（败局保杯/保连胜 · 胜局双倍奖励）
+    // 联机对战 / 排位赛 / 每日轮换 / 乱斗模式结算（严格 100% 公平竞技红线）
+    const qMode: ResultRewardView['queueMode'] =
+      this.onlineMatch?.info.queueMode ?? this.localMatchQueueMode ?? undefined;
+    const isRankedMatch = qMode === 'ranked';
     const bonus = won ? (brawlFull ? (isOnline ? 95 : 85) : 32) : 0;
+    // 职业生涯荣誉之路奖杯仅作正向里程碑成长（与排位段位 RP 彻底解耦）
     const trophiesAdded = won ? (brawlFull ? (isOnline ? 32 : 30) : 12) : 0;
     this.lastPvpLostTrophies = 0;
     this.lastPvpLostStreak = 0;
+    this.lastPvpLostRp = 0;
+
+    // 获取权威排位结算结果（联机用服务端下发，离线排位演示本地试算）
+    let rankedSettle: RankedSettleResult | null = this.lastRankedSettle;
+    if (!rankedSettle && isRankedMatch && !isOnline) {
+      const myWorms = sim.worms.filter(w => w.team === myTeam);
+      const myDmg = myWorms.reduce((sum, w) => sum + w.damageDealt, 0);
+      const oppDead = sim.worms.filter(w => w.team !== myTeam && !w.alive).length;
+      const beforeRp = this.save.rankedRp ?? 0;
+      const calc = calcRankedDelta({
+        rp: beforeRp,
+        oppRp: beforeRp,
+        outcome: sim.winner === 2 ? 'draw' : won ? 'win' : 'loss',
+        streakBefore: this.save.rankedStreak ?? 0,
+        shieldUsedTiers: this.save.rankedShieldUsed ?? {},
+        myDamage: myDmg,
+        myKills: oppDead,
+        gadgetsTriggered: sim.gadgetsTriggeredByTeam[myTeam],
+        roundsPlayed: sim.round,
+      });
+      this.save.rankedRp = calc.rpAfter;
+      this.save.rankedPeakRp = Math.max(this.save.rankedPeakRp ?? 0, calc.rpAfter);
+      this.save.rankedStreak = calc.streakAfter;
+      this.save.rankedMaxStreak = Math.max(this.save.rankedMaxStreak ?? 0, calc.streakAfter);
+      this.save.rankedGames = (this.save.rankedGames ?? 0) + 1;
+      if (won) this.save.rankedWins = (this.save.rankedWins ?? 0) + 1;
+      if (calc.shieldConsumedTier) {
+        this.save.rankedShieldUsed = {
+          ...(this.save.rankedShieldUsed ?? {}),
+          [calc.shieldConsumedTier]: true,
+        };
+      }
+      rankedSettle = calc;
+    }
+
     if (won) {
       this.save.brawlWinsCount = brawlWins + 1;
       if (isOnline) this.save.winStreak = (this.save.winStreak ?? 0) + 1;
-    } else if (isOnline && sim.winner !== 2) {
-      const loss = Math.min(this.save.trophies, 16);
-      this.lastPvpLostTrophies = loss;
+    } else if ((isOnline || isRankedMatch) && sim.winner !== 2) {
       this.lastPvpLostStreak = this.save.winStreak ?? 0;
-      this.save.trophies = Math.max(0, this.save.trophies - loss);
       this.save.winStreak = 0;
+      if (rankedSettle && rankedSettle.rpDelta < 0) {
+        this.lastPvpLostRp = -rankedSettle.rpDelta;
+      }
     }
     this.save.coins += bonus;
     this.save.trophies += trophiesAdded;
@@ -2870,20 +3119,26 @@ export class WormShow {
       this.net.syncProfile();
     }
     let iaaAction: ResultRewardView['iaaAction'] = null;
-    if (isOnline && won && canUseAdDouble(this.save)) {
+    if ((isOnline || isRankedMatch) && won && canUseAdDouble(this.save)) {
       const rem = DAILY_AD_DOUBLE_MAX - (this.save.dailyAdDoubleUsed ?? 0);
+      // 公平竞技红线：广告双倍仅翻倍金币与战令章，绝不翻倍排位 RP 或段位杯！
       iaaAction = {
         kind: 'pvp_double',
-        label: '看广告 · 奖杯 & 金币双倍!',
-        subLabel: `额外 +${bonus + matchLoot}币 +${trophiesAdded}杯 (今日剩 ${rem}/${DAILY_AD_DOUBLE_MAX} 次)`,
+        label: '看广告 · 金币 & 战令章双倍!',
+        subLabel: `额外 +${bonus + matchLoot}币 +${tokensAdded}章 (绝不翻倍排位分 · 剩 ${rem}/${DAILY_AD_DOUBLE_MAX})`,
       };
-    } else if (isOnline && !won && sim.winner !== 2 && canUseAdShield(this.save)) {
+    } else if (
+      (isOnline || isRankedMatch) &&
+      !won &&
+      sim.winner !== 2 &&
+      this.lastPvpLostRp > 0 &&
+      canUseAdShield(this.save)
+    ) {
       const rem = DAILY_AD_SHIELD_MAX - (this.save.dailyAdShieldUsed ?? 0);
-      const streakNote = this.lastPvpLostStreak >= 2 ? `并保住 ${this.lastPvpLostStreak} 连胜!` : '返还本局全部段位杯!';
       iaaAction = {
         kind: 'pvp_shield',
-        label: '看广告 · 本局保杯护航!',
-        subLabel: `${streakNote} (今日剩 ${rem}/${DAILY_AD_SHIELD_MAX} 次)`,
+        label: '看广告 · 本局排位保星护航!',
+        subLabel: `返还本局 -${this.lastPvpLostRp} RP (大师以上禁用 · 今日剩 ${rem}/${DAILY_AD_SHIELD_MAX} 次)`,
       };
     }
     return {
@@ -2898,39 +3153,49 @@ export class WormShow {
       rematchVoted: this.onlineMatch ? this.onlineMatch.rematchVotes[myTeam] : false,
       iaaAction,
       dailyChestAwarded,
+      rankedSettle,
+      queueMode: qMode,
     };
   }
 
-  /** 执行结算页公平 IAA 激励操作：PVP 保杯/保连胜、PVP 双倍奖励、PVE 复活 1 只肥鸭继续打 */
+  /** 执行结算页公平 IAA 激励操作：大师以下败局保星、胜局金币战令双倍（绝不加 RP）、PVE 复活 1 只肥鸭 */
   private handleResultIaaAction(): void {
     const rw = this.lastReward;
     const iaa = rw?.iaaAction;
     if (!rw || !iaa || iaa.used) return;
     if (iaa.kind === 'pvp_shield') {
-      AD.showRewarded('pvp_shield', '排位保杯 · 守护连胜', '返还本局扣除奖杯并恢复连胜火苗').then(res => {
+      if (!canUseAdShield(this.save)) return;
+      AD.showRewarded('pvp_shield', '排位保星护航', '返还本局扣除的排位分（大师及以上禁用）').then(res => {
         if (!res.completed || !this.lastReward?.iaaAction) return;
         syncDailyCounters(this.save);
         this.save.dailyAdShieldUsed = (this.save.dailyAdShieldUsed ?? 0) + 1;
-        this.save.trophies += this.lastPvpLostTrophies;
-        this.save.winStreak = this.lastPvpLostStreak;
+        this.save.rankedRp = (this.save.rankedRp ?? 0) + this.lastPvpLostRp;
+        if (this.lastReward.rankedSettle) {
+          this.lastReward.rankedSettle.rpAfter += this.lastPvpLostRp;
+          this.lastReward.rankedSettle.rpDelta = 0;
+          this.lastReward.rankedSettle.braveReasons = [
+            ...this.lastReward.rankedSettle.braveReasons,
+            '广告保星返还',
+          ];
+        }
         this.lastReward.iaaAction.used = true;
-        this.lastReward.iaaAction.subLabel = '奖杯与连胜已全额保护!';
+        this.lastReward.iaaAction.subLabel = '本局排位分已全额返还!';
         writeSave(this.save);
         this.net.syncProfile();
         this.sfx.uiReward(true);
-        this.say('排位保杯成功!', '本局未掉杯，继续冲击高段位!', 2.0, '#7ef59a');
+        this.say('排位保星成功!', '本局未扣排位分，继续冲击更高段位!', 2.0, '#7ef59a');
       });
     } else if (iaa.kind === 'pvp_double') {
-      AD.showRewarded('pvp_double', '胜场奖励双倍领取', '本局奖杯与金币收益立即翻倍').then(res => {
+      AD.showRewarded('pvp_double', '金币 & 战令章双倍领取', '本局金币与战令章立即翻倍（公平竞技绝不翻倍排位分）').then(res => {
         if (!res.completed || !this.lastReward?.iaaAction) return;
         syncDailyCounters(this.save);
         this.save.dailyAdDoubleUsed = (this.save.dailyAdDoubleUsed ?? 0) + 1;
         this.save.coins += this.lastReward.coinsAdded;
-        this.save.trophies += this.lastReward.trophiesAdded ?? 0;
+        this.save.passTokens += this.lastReward.tokensAdded ?? 0;
         this.lastReward.coinsAdded *= 2;
-        this.lastReward.trophiesAdded = (this.lastReward.trophiesAdded ?? 0) * 2;
+        this.lastReward.tokensAdded = (this.lastReward.tokensAdded ?? 0) * 2;
         this.lastReward.iaaAction.used = true;
-        this.lastReward.iaaAction.subLabel = '双倍奖励已全部入账!';
+        this.lastReward.iaaAction.subLabel = '双倍金币与战令章已入账!';
         writeSave(this.save);
         this.net.syncProfile();
         this.sfx.uiReward(true);
@@ -3263,6 +3528,7 @@ export class WormShow {
           firstIntent.toggleJet = false;
           firstIntent.toggleLeap = false;
           firstIntent.endTurn = false;
+          firstIntent.activateGadget = false;
           firstIntent.tapMoveX = undefined;
           firstIntent.pickCardIdx = undefined;
           firstIntent.selectWeapon = undefined;
@@ -4390,6 +4656,94 @@ export class WormShow {
           break;
         }
 
+        case 'loot': {
+          const p = V3(e.x, e.y + 0.45, 0.4);
+          if (e.action === 'pick') {
+            if (e.kind === 'heal') {
+              fxHeal(p);
+              const sp = popPix('+35', p.clone().add(V3(0, 0.72, 0.15)), {
+                color: '#7ef59a',
+                outline: '#0d2212',
+                h: 0.52,
+                life: 1.1,
+                rise: 1.05,
+              });
+              sp.renderOrder = 45;
+              this.sfx.crate('heal', true, e.x, e.y);
+            } else {
+              const col = e.tier === 'gold' ? 0xffd538 : e.tier === 'purple' ? 0xc864ff : 0x52c4ff;
+              fxRing(p, col, 1.6, { billboard: true, life: 0.36, width: 0.22, bright: 2.4 });
+              fxSparks(p, col, 16, 5.4, { life: 0.45, hot: true });
+              const wName = e.weapon ? WEAPON_TEXT[e.weapon]?.name ?? '军火' : '军火';
+              const sp = popPix(`+${wName}`, p.clone().add(V3(0, 0.75, 0.15)), {
+                color: e.tier === 'gold' ? '#ffe052' : e.tier === 'purple' ? '#ebb0ff' : '#8ef0ff',
+                outline: '#160d09',
+                h: 0.5,
+                life: 1.3,
+                rise: 1.0,
+              });
+              sp.renderOrder = 46;
+              this.sfx.crate('ammo', true, e.x, e.y);
+            }
+          } else if (e.action === 'sunk') {
+            fxRing(V3(e.x, sim.waterY + 0.12, 0.35), 0x70d2ff, 1.2, { billboard: true, life: 0.35, width: 0.16, bright: 1.8 });
+            this.sfx.splash(e.x, sim.waterY);
+          }
+          break;
+        }
+
+        case 'gadget': {
+          const p = V3(e.x, e.y + 0.7, 0.45);
+          const colMap: Record<string, number> = {
+            freeze_sea: 0x6ce8ff,
+            meteor_altar: 0xff6b2c,
+            airstrike_radar: 0xff3b30,
+            toxic_valve: 0xb6ff2c,
+            geyser: 0x38ffd8,
+            storm_tower: 0xa266ff,
+          };
+          const cHex = colMap[e.kind] ?? 0xffe052;
+          shake(0.36 * TUNE.shake, 26, 22);
+          fxRing(p, cHex, 2.8, { billboard: true, life: 0.52, width: 0.28, bright: 2.8 });
+          fxSparks(p, cHex, 22, 8.2, { dir: V3(0, 1, 0), dirK: 1.1, life: 0.55, hot: true });
+          this.sfx.equip(1.48);
+          this.platform.vibrate('heavy');
+          break;
+        }
+
+        case 'seaFreeze': {
+          shake(0.42 * TUNE.shake, 22, 18);
+          fxRing(V3(this.camX, e.waterY + 0.3, 0.4), 0x74f0ff, 5.5, { billboard: true, life: 0.65, width: 0.35, bright: 2.6 });
+          this.sfx.waterRise();
+          break;
+        }
+
+        case 'seaThaw': {
+          shake(0.24 * TUNE.shake);
+          this.sfx.splash(this.camX, sim.waterY);
+          break;
+        }
+
+        case 'toxic': {
+          const ids = e.hurtWormIds ?? [];
+          for (const wid of ids) {
+            const w = sim.worms.find(item => item.id === wid);
+            if (!w) continue;
+            const p = V3(w.x, w.y + 0.5, 0.42);
+            fxSparks(p, 0x9bff2c, 12, 4.2, { life: 0.42, hot: true });
+            const sp = popPix('-18 毒雾', p.clone().add(V3(0, 0.65, 0.15)), {
+              color: '#c8ff4a',
+              outline: '#162406',
+              h: 0.48,
+              life: 1.25,
+              rise: 0.95,
+            });
+            sp.renderOrder = 46;
+            this.sfx.hurt(w.x, w.y, 18);
+          }
+          break;
+        }
+
         case 'turn': {
           this.panActive = false;
           this.slingDragging = false;
@@ -4471,8 +4825,15 @@ export class WormShow {
     const bw = Math.round((b.small ? 340 : 496) * k);
     const bh = Math.round((b.sub ? 68 : 46) * k);
     const combatU = Math.min(L.w / 1536, L.h / (L.w / Math.max(1, L.h) > 1.6 ? 856 : 1024));
-    const minTopY = Math.round((this.sim?.mutators.size ? 188 : 150) * combatU + bh * 0.54);
-    const by = Math.max(Math.round(L.h * (this.sim?.mutators.size ? 0.235 : 0.195)), minTopY);
+    const hasHazardPill =
+      !!this.sim &&
+      (this.sim.iceRoundsLeft > 0 ||
+        this.sim.stormRoundsLeft > 0 ||
+        this.sim.ceilingHazardY <= this.sim.terrain.worldH + 0.4 ||
+        (this.sim.scavengeMode && this.sim.round === 1));
+    const baseTop = (this.sim?.mutators.size ? 188 : 150) + (hasHazardPill ? 44 : 0);
+    const minTopY = Math.round(baseTop * combatU + bh * 0.54);
+    const by = Math.max(Math.round(L.h * (hasHazardPill ? 0.25 : this.sim?.mutators.size ? 0.235 : 0.195)), minTopY);
 
     this.qBanner.update(
       L,
@@ -4709,6 +5070,50 @@ export class WormShow {
         return this.startChaosBrawl(
           muts && muts.every(m => MUTATOR_IDS.includes(m)) ? muts : undefined,
         );
+      },
+      startRankedDemo: (queueMode: OnlineQueueMode = 'ranked', seed = 2026, mapId?: MapId) => {
+        return this.startLocalScavengeMatch(queueMode, seed, mapId);
+      },
+      openLoadout: (open = true) => {
+        if (this.appScreen !== 'lobby') this.openLobby(false, 'home');
+        this.lobby.setMode('home');
+        this.lobby.loadoutModalOpen = open;
+        this.lobby.rankModalOpen = false;
+        return this.lobby.loadoutModalOpen;
+      },
+      openLeaderboard: (open = true) => {
+        if (this.appScreen !== 'lobby') this.openLobby(false, 'home');
+        this.lobby.setMode('home');
+        this.lobby.rankModalOpen = open;
+        this.lobby.loadoutModalOpen = false;
+        if (open) {
+          this.net.ensureConnected();
+          this.net.requestLeaderboard();
+        }
+        return this.lobby.rankModalOpen;
+      },
+      triggerGadget: (idx = 0) => {
+        const s = this.sim;
+        const g = s.gadgets[idx];
+        const aw = s.activeWorm;
+        if (!g || !aw) return null;
+        aw.x = g.x;
+        aw.y = g.y + 0.5;
+        const it = emptyIntent();
+        it.activateGadget = true;
+        const evs = s.step(1 / 60, it);
+        this.handleEvents(evs);
+        if (s.terrain.version !== this.lastTerrainVer) {
+          this.lastTerrainVer = s.terrain.version;
+          this.arenaView.rebuildTerrain(s.terrain);
+        }
+        this.arenaView.sync(s, clock.time, this.camX, this.camY);
+        return {
+          kind: g.kind,
+          usesLeft: g.usesLeft,
+          iceRoundsLeft: s.iceRoundsLeft,
+          ceilingHazardY: s.ceilingHazardY,
+        };
       },
       upgrade: (kind: 'atk' | 'hp' = 'atk') => {
         const ok = this.tryUpgradeCamp(kind);

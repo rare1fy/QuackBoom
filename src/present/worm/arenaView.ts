@@ -19,7 +19,9 @@ import {
 } from '../look/pbr';
 import { getSharedMicroNoiseTex, PERF } from '../look/perf';
 import { getDuckovModel } from './duckovModels';
-import { CELL, type BiomeId } from '../../core/worm/data';
+import { buildWeaponMesh } from './weapons3d';
+import { CELL, type BiomeId, type WeaponId } from '../../core/worm/data';
+import { GADGET_SPECS, LOOT_TIER_COLORS } from '../../core/worm/ranked';
 import type { Terrain } from '../../core/worm/terrain';
 import type { Sim } from '../../core/worm/sim';
 
@@ -1908,6 +1910,7 @@ function buildExtrudedSdfTerrainMesh(
     const m = fmat[iy * fnx + ix] || 2;
     const sc = sampleScorch(wx, wy);
     if (m === 4) { _pR = 0.30; _pM = 0.72; return; }
+    if (m === 5) { _pR = 0.14; _pM = 0.12; return; }
     if (sc > 0.35) { _pR = isMagma ? 0.26 : 0.84; _pM = isMagma ? 0.22 : 0.04; return; }
     if (wy < terrain.initialWaterY + 0.95) { _pR = 0.22; _pM = 0.12; return; }
     if (m === 1) {
@@ -1935,7 +1938,7 @@ function buildExtrudedSdfTerrainMesh(
   /** 连续平滑表层盖帽权重（0=中层岩土, 1=雪帽/草皮/金沙表层）：彻底消除斜坡底缘的格点锯齿阶梯！ */
   const capBlendAt = (wx: number, wy: number, ix: number, iy: number, sc: number): number => {
     const m = fmat[iy * fnx + ix] || 2;
-    if (m === 4 || sc >= 0.25) return 0;
+    if (m === 4 || m === 5 || sc >= 0.25) return 0;
     // 仅在 3×3 邻域确实存在原生表层(m=1)时才沿连续 SDF 平滑外推，绝不误把弹坑壁/洞顶染回草皮！
     let nearCap = m === 1;
     if (!nearCap) {
@@ -1961,6 +1964,7 @@ function buildExtrudedSdfTerrainMesh(
     const iy = Math.max(0, Math.min(fny - 1, Math.round(wy / fstep)));
     const m = fmat[iy * fnx + ix] || 2;
     if (m === 4) return 0.96;
+    if (m === 5) return 1.02;
     const capT = capBlendAt(wx, wy, ix, iy, sc);
     let baseZ = 0.85 + 0.19 * capT;
     if (sc > 0.04) baseZ *= 1 - sc * 0.14;
@@ -1980,6 +1984,10 @@ function buildExtrudedSdfTerrainMesh(
     if (m === 4) {
       const stripe = Math.floor((wx + wy) * 1.9) & 1;
       subHex = isTopRibbon ? 0x8ea9c4 : stripe ? 0x5c7996 : 0x4b647d;
+    } else if (m === 5) {
+      // 【极寒海面冰层】：晶莹剔透冰蓝斜纹，在任何海域上一眼辨认！
+      const facet = Math.floor((wx * 1.35 + wy * 0.8)) & 1;
+      subHex = isTopRibbon ? 0xdcfbff : facet ? 0x8ae6ff : 0x61c8f5;
     } else if (m === 3) {
       if (
         look.magmaVein &&
@@ -2002,7 +2010,7 @@ function buildExtrudedSdfTerrainMesh(
     }
 
     let blockTone = 1.0;
-    if (m !== 4 && sc < 0.25) {
+    if (m !== 4 && m !== 5 && sc < 0.25) {
       const rowIdx = Math.floor(wy / 1.05);
       const colIdx = Math.floor((wx + halfW + (rowIdx & 1 ? 1.05 : 0)) / 2.1);
       const bandShade = rowIdx % 3 === 0 ? 1.05 : rowIdx % 3 === 1 ? 0.94 : 0.84;
@@ -2665,6 +2673,132 @@ export function buildArenaView(sim: Sim): ArenaView {
   const cratePool = new Map<number, { grp: THREE.Group; chute: THREE.Mesh; kind: 'heal' | 'ammo' }>();
   const graveList: Array<{ grp: THREE.Group; spawnT: number }> = [];
 
+  // 6.5 v3.0 明牌地面 3D 武器（品质光柱 + 光环 + 悬浮旋转真武器）与 6 大海岛奇观机关 + 高空毒雾带
+  const MAX_LOOTS = 20;
+  const lootBeamGeo = new THREE.CylinderGeometry(0.24, 0.34, 2.35, 10, 1, true);
+  lootBeamGeo.translate(0, 1.18, 0);
+  const lootBeamMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.28,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const lootBeamInst = new THREE.InstancedMesh(lootBeamGeo, lootBeamMat, MAX_LOOTS);
+  lootBeamInst.count = 0;
+  lootBeamInst.renderOrder = 8;
+  lootBeamInst.frustumCulled = false;
+  lootBeamInst.setColorAt(0, new THREE.Color(1, 1, 1));
+  propsGroup.add(lootBeamInst);
+
+  const lootRingGeo = new THREE.RingGeometry(0.28, 0.48, 16);
+  lootRingGeo.rotateX(-Math.PI / 2);
+  const lootRingMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const lootRingInst = new THREE.InstancedMesh(lootRingGeo, lootRingMat, MAX_LOOTS);
+  lootRingInst.count = 0;
+  lootRingInst.renderOrder = 7;
+  lootRingInst.frustumCulled = false;
+  lootRingInst.setColorAt(0, new THREE.Color(1, 1, 1));
+  propsGroup.add(lootRingInst);
+
+  const lootWeaponPool = new Map<
+    number,
+    { grp: THREE.Group; key: string }
+  >();
+
+  const MAX_GADGETS = 6;
+  const gadgetBaseGeo = new THREE.CylinderGeometry(0.42, 0.56, 0.42, 8);
+  gadgetBaseGeo.translate(0, 0.21, 0);
+  const gadgetBaseMat = new THREE.MeshStandardMaterial({
+    color: 0x39485c,
+    roughness: 0.38,
+    metalness: 0.65,
+  });
+  const gadgetBaseInst = new THREE.InstancedMesh(gadgetBaseGeo, gadgetBaseMat, MAX_GADGETS);
+  gadgetBaseInst.count = 0;
+  gadgetBaseInst.castShadow = true;
+  gadgetBaseInst.receiveShadow = true;
+  gadgetBaseInst.frustumCulled = false;
+  propsGroup.add(gadgetBaseInst);
+
+  const gadgetCoreGeo = new THREE.OctahedronGeometry(0.32, 0);
+  const gadgetCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    toneMapped: false,
+  });
+  const gadgetCoreInst = new THREE.InstancedMesh(gadgetCoreGeo, gadgetCoreMat, MAX_GADGETS);
+  gadgetCoreInst.count = 0;
+  gadgetCoreInst.renderOrder = 9;
+  gadgetCoreInst.frustumCulled = false;
+  gadgetCoreInst.setColorAt(0, new THREE.Color(1, 1, 1));
+  propsGroup.add(gadgetCoreInst);
+
+  const geyserColGeo = new THREE.CylinderGeometry(0.75, 0.42, 11.5, 10, 1, true);
+  geyserColGeo.translate(0, 5.75, 0);
+  const geyserColMat = new THREE.MeshBasicMaterial({
+    color: 0xffb866,
+    transparent: true,
+    opacity: 0.24,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const geyserColInst = new THREE.InstancedMesh(geyserColGeo, geyserColMat, MAX_GADGETS);
+  geyserColInst.count = 0;
+  geyserColInst.renderOrder = 8;
+  geyserColInst.frustumCulled = false;
+  propsGroup.add(geyserColInst);
+
+  // 高空毒雾压顶幕布（第 3 回合起下压制裁山顶老六，2 极简 Draw Call）
+  const toxicCurtainGeo = new THREE.PlaneGeometry(180, 22);
+  toxicCurtainGeo.translate(0, 11, 0);
+  const toxicCurtainMat = new THREE.MeshBasicMaterial({
+    color: 0x4ae052,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const toxicCurtainMesh = new THREE.Mesh(toxicCurtainGeo, toxicCurtainMat);
+  toxicCurtainMesh.position.set(0, 40, 1.35);
+  toxicCurtainMesh.visible = false;
+  toxicCurtainMesh.renderOrder = 10;
+  root.add(toxicCurtainMesh);
+
+  const toxicLineGeo = new THREE.PlaneGeometry(180, 0.22);
+  const toxicLineMat = new THREE.MeshBasicMaterial({
+    color: 0xa8ff54,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const toxicLineMesh = new THREE.Mesh(toxicLineGeo, toxicLineMat);
+  toxicLineMesh.position.set(0, 40, 1.42);
+  toxicLineMesh.visible = false;
+  toxicLineMesh.renderOrder = 11;
+  root.add(toxicLineMesh);
+  ownGeos.push(
+    lootBeamGeo,
+    lootRingGeo,
+    gadgetBaseGeo,
+    gadgetCoreGeo,
+    geyserColGeo,
+    toxicCurtainGeo,
+    toxicLineGeo,
+  );
+
   const MAX_SHADOWS = 32;
   const shadowGeo = new THREE.PlaneGeometry(1, 1);
   shadowGeo.rotateX(-Math.PI / 2);
@@ -3239,6 +3373,137 @@ float waterCausticFine(vec2 p, float t) {
       item.grp.scale.set(1, Math.max(0.05, pop), 1);
     }
 
+    // 7.5 同步 v3.0 明牌地面 3D 武器（品质光柱 + 光环 + 悬浮旋转模型）
+    let lCount = 0;
+    const seenLoots = new Set<number>();
+    for (const l of curSim.groundLoots) {
+      if (!l.alive || lCount >= MAX_LOOTS) continue;
+      seenLoots.add(l.id);
+      const tc = LOOT_TIER_COLORS[l.tier];
+      _col.setHex(tc.num);
+      const pulse = 0.88 + Math.sin(time * 4.2 + l.id * 1.3) * 0.14;
+      _quat.identity();
+      _pos.set(l.x, l.y + 0.04, 0.06);
+      _scl.set(pulse, 0.92 + Math.sin(time * 3.1 + l.id) * 0.12, pulse);
+      _m4.compose(_pos, _quat, _scl);
+      lootBeamInst.setMatrixAt(lCount, _m4);
+      lootBeamInst.setColorAt(lCount, _col);
+
+      _scl.set(pulse * 1.05, 1, pulse * 1.05);
+      _m4.compose(_pos, _quat, _scl);
+      lootRingInst.setMatrixAt(lCount, _m4);
+      lootRingInst.setColorAt(lCount, _col);
+      lCount++;
+
+      const key = l.kind === 'heal' ? 'heal' : (l.weapon ?? 'bazooka');
+      let wEntry = lootWeaponPool.get(l.id);
+      if (!wEntry || wEntry.key !== key) {
+        if (wEntry) propsGroup.remove(wEntry.grp);
+        const grp = new THREE.Group();
+        if (l.kind === 'heal') {
+          const box = new THREE.Mesh(healBoxGeo, healPart ? getSoftPropMat() : getLowPolyMat());
+          box.scale.setScalar(0.75);
+          grp.add(box);
+        } else {
+          const wm = buildWeaponMesh((l.weapon ?? 'bazooka') as WeaponId);
+          wm.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = false;
+          });
+          wm.scale.setScalar(0.82);
+          grp.add(wm);
+        }
+        lootWeaponPool.set(l.id, (wEntry = { grp, key }));
+        propsGroup.add(grp);
+      }
+      wEntry.grp.visible = true;
+      wEntry.grp.position.set(l.x, l.y + 0.72 + Math.sin(time * 3.4 + l.id * 0.9) * 0.14, 0.12);
+      wEntry.grp.rotation.set(0.14, time * 2.1 + l.id, Math.sin(time * 2.2 + l.id) * 0.08);
+    }
+    lootBeamInst.count = lCount;
+    lootBeamInst.visible = lCount > 0;
+    lootRingInst.count = lCount;
+    lootRingInst.visible = lCount > 0;
+    if (lCount > 0) {
+      lootBeamInst.instanceMatrix.needsUpdate = true;
+      lootRingInst.instanceMatrix.needsUpdate = true;
+      if (lootBeamInst.instanceColor) lootBeamInst.instanceColor.needsUpdate = true;
+      if (lootRingInst.instanceColor) lootRingInst.instanceColor.needsUpdate = true;
+    }
+    for (const [id, entry] of lootWeaponPool) {
+      if (!seenLoots.has(id)) {
+        propsGroup.remove(entry.grp);
+        lootWeaponPool.delete(id);
+      }
+    }
+
+    // 7.6 同步 6 大海岛奇观机关（底座 + 发光水晶核心 + 活跃地热升空气柱）
+    let gCount = 0;
+    let gyCount = 0;
+    for (const g of curSim.gadgets) {
+      if (gCount >= MAX_GADGETS) break;
+      const spec = GADGET_SPECS[g.kind];
+      const ready = g.usesLeft > 0 && g.cooldown <= 0;
+      _quat.identity();
+      _pos.set(g.x, g.y, -0.06);
+      _scl.set(1, 1, 1);
+      _m4.compose(_pos, _quat, _scl);
+      gadgetBaseInst.setMatrixAt(gCount, _m4);
+
+      const spin = ready ? time * 2.8 + g.id : 0.4;
+      const bob = ready ? Math.sin(time * 4.5 + g.id) * 0.12 : 0;
+      _euler.set(0.25, spin, 0);
+      _quat.setFromEuler(_euler);
+      _pos.set(g.x, g.y + 0.78 + bob, -0.06);
+      const coreScale = ready ? 1.08 + Math.sin(time * 6.0 + g.id) * 0.1 : 0.62;
+      _scl.setScalar(coreScale);
+      _m4.compose(_pos, _quat, _scl);
+      gadgetCoreInst.setMatrixAt(gCount, _m4);
+      if (ready) {
+        _col.setHex(spec.colorNum);
+      } else if (g.activeRounds > 0) {
+        _col.setHex(spec.colorNum).multiplyScalar(1.35);
+      } else {
+        _col.setHex(0x4a5568);
+      }
+      gadgetCoreInst.setColorAt(gCount, _col);
+      gCount++;
+
+      if (g.kind === 'geyser' && g.activeRounds > 0 && gyCount < MAX_GADGETS) {
+        _quat.identity();
+        _pos.set(g.x, g.y + 0.1, -0.04);
+        const wPulse = 0.9 + Math.sin(time * 12 + g.id) * 0.16;
+        _scl.set(wPulse, 1, wPulse);
+        _m4.compose(_pos, _quat, _scl);
+        geyserColInst.setMatrixAt(gyCount++, _m4);
+      }
+    }
+    gadgetBaseInst.count = gCount;
+    gadgetBaseInst.visible = gCount > 0;
+    gadgetCoreInst.count = gCount;
+    gadgetCoreInst.visible = gCount > 0;
+    geyserColInst.count = gyCount;
+    geyserColInst.visible = gyCount > 0;
+    if (gCount > 0) {
+      gadgetBaseInst.instanceMatrix.needsUpdate = true;
+      gadgetCoreInst.instanceMatrix.needsUpdate = true;
+      if (gadgetCoreInst.instanceColor) gadgetCoreInst.instanceColor.needsUpdate = true;
+    }
+    if (gyCount > 0) {
+      geyserColInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // 7.7 同步第 3 回合起【高空毒雾】压顶云带与预警激光线
+    const toxicOn = curSim.ceilingHazardY <= curSim.terrain.worldH + 0.4;
+    toxicCurtainMesh.visible = toxicOn;
+    toxicLineMesh.visible = toxicOn;
+    if (toxicOn) {
+      const waveY = curSim.ceilingHazardY + Math.sin(time * 2.4) * 0.12;
+      toxicCurtainMesh.position.set(camX * 0.5, waveY, 1.35);
+      toxicCurtainMat.opacity = 0.18 + Math.sin(time * 3.1) * 0.04;
+      toxicLineMesh.position.set(camX * 0.5, waveY, 1.42);
+      toxicLineMat.opacity = 0.65 + Math.sin(time * 6.5) * 0.25;
+    }
+
     // 8. 同步贴地软接触 AO 阴影（单 InstancedMesh = 1 DC）
     let shCount = 0;
     _quat.identity();
@@ -3296,6 +3561,14 @@ float waterCausticFine(vec2 p, float t) {
     foamUnitGeo.dispose();
     foamMat.dispose();
     mineLampMat.dispose();
+    lootBeamMat.dispose();
+    lootRingMat.dispose();
+    gadgetBaseMat.dispose();
+    gadgetCoreMat.dispose();
+    geyserColMat.dispose();
+    toxicCurtainMat.dispose();
+    toxicLineMat.dispose();
+    lootWeaponPool.clear();
     for (const g of ownGeos) g.dispose();
     shadowGeo.dispose();
     shadowMat.dispose();

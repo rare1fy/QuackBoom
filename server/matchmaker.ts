@@ -7,16 +7,39 @@ import {
   buildSquadFromHeroOrder,
   computeHeroStats,
   rollCommanderName,
+  todayDayKey,
   type HeroId,
   type SquadDeployUnit,
 } from '../src/core/worm/campaign';
-import type { ClientMsg, RoomConfig, ServerMsg } from '../src/core/net/protocol';
-import { GameRoom, createBotParticipant, type PlayerParticipant } from './room';
+import { MUTATOR_IDS, type MutatorId, type WeaponId } from '../src/core/worm/data';
+import {
+  getDailyRankedMaps,
+  getDailyRotationRule,
+  getRankInfo,
+  getRankedBotProfile,
+  sanitizeLoadout,
+  type RankedSettleResult,
+} from '../src/core/worm/ranked';
+import { Rng } from '../src/core/worm/rng';
+import type {
+  ClientMsg,
+  OnlineQueueMode,
+  RoomConfig,
+  ServerMsg,
+} from '../src/core/net/protocol';
+import {
+  GameRoom,
+  createBotParticipant,
+  type PlayerParticipant,
+  type RoomMatchMeta,
+} from './room';
+import { RankedStore } from './store';
 
 export interface ClientSession extends PlayerParticipant {
   token: string;
   roomCode: string | null;
   queuedAt: number | null;
+  queueMode: OnlineQueueMode;
   lastQueueBroadcastSec: number;
   disconnectedAt: number | null;
   sendFn: (msg: ServerMsg) => void;
@@ -89,11 +112,14 @@ export interface MatchmakerOpts {
   botFallbackMs?: number;
   /** 断线会话保留毫秒数（默认 75000ms） */
   reconnectGraceMs?: number;
+  /** 排位档案 JSON 持久化路径（传 null 则纯内存运行，供单测使用） */
+  storePath?: string | null;
 }
 
 export class Matchmaker {
   readonly sessions = new Map<string, ClientSession>();
   readonly rooms = new Map<string, GameRoom>();
+  readonly store: RankedStore;
   readonly botFallbackMs: number;
   readonly reconnectGraceMs: number;
 
@@ -103,6 +129,7 @@ export class Matchmaker {
   constructor(opts?: MatchmakerOpts) {
     this.botFallbackMs = opts?.botFallbackMs ?? 10_000;
     this.reconnectGraceMs = opts?.reconnectGraceMs ?? 75_000;
+    this.store = new RankedStore(opts?.storePath);
   }
 
   startLoop(): void {
@@ -138,6 +165,9 @@ export class Matchmaker {
       typeof msg.trophies === 'number' && msg.trophies >= 0
         ? Math.min(99999, Math.floor(msg.trophies))
         : 0;
+    const hintRp =
+      typeof msg.rp === 'number' && msg.rp >= 0 ? Math.min(99999, Math.floor(msg.rp)) : 0;
+    const loadout = sanitizeLoadout(msg.loadout?.[0], msg.loadout?.[1]);
 
     // 尝试恢复已有断线会话
     if (msg.playerId && msg.token) {
@@ -150,14 +180,21 @@ export class Matchmaker {
         existing.nick = sanitizeNick(msg.nick);
         existing.captainId = cap;
         existing.trophies = trophies;
+        existing.loadout = loadout;
         existing.squadFair = fair;
         existing.squadRaw = raw;
+        const acc = this.store.ensureAccount(existing.playerId, existing.nick, cap, hintRp);
+        existing.rp = acc.rp;
+        existing.mmr = acc.mmr;
+        existing.streak = acc.streak;
+        existing.lossStreak = acc.lossStreak;
 
         existing.send({
           t: 'welcome',
           playerId: existing.playerId,
           token: existing.token,
           onlineCount: this.onlineCount(),
+          rankedProfile: this.store.toProfileSync(acc),
         });
 
         if (existing.roomCode) {
@@ -172,14 +209,24 @@ export class Matchmaker {
       }
     }
 
-    const playerId = `p_${crypto.randomBytes(6).toString('hex')}`;
+    const playerId =
+      msg.playerId && typeof msg.playerId === 'string' && /^p_[0-9a-f]{8,16}$/.test(msg.playerId)
+        ? msg.playerId
+        : `p_${crypto.randomBytes(6).toString('hex')}`;
     const token = crypto.randomBytes(12).toString('hex');
+    const nick = sanitizeNick(msg.nick);
+    const acc = this.store.ensureAccount(playerId, nick, cap, hintRp);
     const session: ClientSession = {
       playerId,
       token,
-      nick: sanitizeNick(msg.nick),
+      nick,
       captainId: cap,
       trophies,
+      rp: acc.rp,
+      mmr: acc.mmr,
+      streak: acc.streak,
+      lossStreak: acc.lossStreak,
+      loadout,
       squadFair: fair,
       squadRaw: raw,
       isBot: false,
@@ -187,6 +234,7 @@ export class Matchmaker {
       ready: false,
       roomCode: null,
       queuedAt: null,
+      queueMode: 'ranked',
       lastQueueBroadcastSec: -1,
       disconnectedAt: null,
       sendFn,
@@ -199,6 +247,7 @@ export class Matchmaker {
       playerId,
       token,
       onlineCount: this.onlineCount(),
+      rankedProfile: this.store.toProfileSync(acc),
     });
     return session;
   }
@@ -242,8 +291,12 @@ export class Matchmaker {
           typeof msg.trophies === 'number' && msg.trophies >= 0
             ? Math.min(99999, Math.floor(msg.trophies))
             : session.trophies;
+        if (msg.loadout) {
+          session.loadout = sanitizeLoadout(msg.loadout[0], msg.loadout[1]);
+        }
         session.squadFair = sanitizeFairSquad(msg.squadFair, cap);
         session.squadRaw = sanitizeRawSquad(msg.squadRaw, session.squadFair);
+        this.store.ensureAccount(session.playerId, session.nick, cap, session.rp ?? 0);
         if (session.roomCode) {
           const room = this.rooms.get(session.roomCode);
           if (room && room.status === 'waiting') {
@@ -253,13 +306,24 @@ export class Matchmaker {
         break;
       }
 
+      case 'get_leaderboard': {
+        const lb = this.store.getLeaderboard(20, session.playerId);
+        session.send({ t: 'leaderboard', entries: lb.entries, myRank: lb.myRank });
+        break;
+      }
+
       case 'queue_join': {
         if (session.roomCode) {
           this.leaveCurrentRoom(session);
         }
+        if (msg.loadout) {
+          session.loadout = sanitizeLoadout(msg.loadout[0], msg.loadout[1]);
+        }
+        const qMode: OnlineQueueMode = msg.queueMode === 'rotate' ? 'rotate' : 'ranked';
+        session.queueMode = qMode;
         session.queuedAt = now;
         session.lastQueueBroadcastSec = 0;
-        session.send({ t: 'queue_state', status: 'searching', elapsedSec: 0 });
+        session.send({ t: 'queue_state', status: 'searching', elapsedSec: 0, queueMode: qMode });
         this.tryMatchQueue(now);
         break;
       }
@@ -267,7 +331,7 @@ export class Matchmaker {
       case 'queue_leave': {
         session.queuedAt = null;
         session.lastQueueBroadcastSec = -1;
-        session.send({ t: 'queue_state', status: 'idle', elapsedSec: 0 });
+        session.send({ t: 'queue_state', status: 'idle', elapsedSec: 0, queueMode: session.queueMode });
         break;
       }
 
@@ -415,18 +479,114 @@ export class Matchmaker {
     return String(1000 + (this.rooms.size % 8999));
   }
 
-  private spawnQuickMatchRoom(pA: PlayerParticipant, pB: PlayerParticipant): GameRoom {
+  private spawnQuickMatchRoom(
+    pA: PlayerParticipant,
+    pB: PlayerParticipant,
+    queueMode: OnlineQueueMode = 'ranked',
+  ): GameRoom {
     const code = this.allocateRoomCode();
     const swap = Math.random() < 0.5;
     const first = swap ? pB : pA;
     const second = swap ? pA : pB;
-    const quickCfg: Partial<RoomConfig> = {
-      biome: 'random',
-      rule: 'classic',
-      fair: true,
-      turnSec: 25,
-    };
-    const room = new GameRoom(code, first, true, quickCfg);
+    const dayKey = todayDayKey();
+    const avgRp = Math.round(((first.rp ?? 0) + (second.rp ?? 0)) * 0.5);
+
+    let quickCfg: Partial<RoomConfig>;
+    let meta: RoomMatchMeta;
+
+    if (queueMode === 'rotate') {
+      const rot = getDailyRotationRule(dayKey);
+      const rng = new Rng((Date.now() ^ code.charCodeAt(0)) | 0);
+      let muts: MutatorId[] = [...rot.mutators];
+      if (rot.rollRandomMutators) {
+        const pool = MUTATOR_IDS.filter((m) => m !== 'wego');
+        rng.shuffle(pool);
+        muts = pool.slice(0, 3);
+      }
+      quickCfg = {
+        biome: 'random',
+        mapId: 'random',
+        rule: rot.playRule === 'wego' ? 'wego' : 'classic',
+        fair: true,
+        turnSec: 20,
+        scavengeMode: rot.scavengeMode,
+        enableGadgets: rot.gadgetCount > 0,
+        squadSize: rot.squadSize,
+      };
+      meta = {
+        queueMode: 'rotate',
+        rotationId: rot.id,
+        forcedPlayRule: rot.playRule,
+        forcedMutators: muts,
+        suddenRound: rot.suddenRound,
+        enableTopHazard: rot.scavengeMode,
+        gadgetCount: rot.gadgetCount,
+        aiSkill: getRankedBotProfile(avgRp, Date.now()).aiSkill,
+      };
+    } else {
+      // 主推：1v1 标准天梯排位赛（每日 3 图轮换 + 2v2 王牌双鸭 + 吃鸡轻装 2 件 + 2 轮沉岛 + 3 轮高空毒雾 + 2 座奇观机关）
+      const dailyMaps = getDailyRankedMaps(dayKey);
+      const pickMap = dailyMaps[Math.floor(Math.random() * dailyMaps.length)];
+      const rankTier = getRankInfo(avgRp).tier;
+      const botProf = getRankedBotProfile(avgRp, Date.now());
+      quickCfg = {
+        biome: 'random',
+        mapId: pickMap,
+        rule: 'classic',
+        fair: true,
+        turnSec: rankTier.turnSec,
+        scavengeMode: true,
+        enableGadgets: true,
+        squadSize: 2,
+      };
+      meta = {
+        queueMode: 'ranked',
+        suddenRound: 2,
+        enableTopHazard: true,
+        gadgetCount: 2,
+        aiSkill: botProf.aiSkill,
+        onSettled: (rm, sim) => {
+          const out: [RankedSettleResult | undefined, RankedSettleResult | undefined] = [
+            undefined,
+            undefined,
+          ];
+          const dmgByTeam = [0, 0];
+          const killsByTeam = [0, 0];
+          for (const w of sim.worms) {
+            dmgByTeam[w.team] += w.damageDealt;
+            killsByTeam[w.team] += w.kills;
+          }
+          for (const team of [0, 1] as const) {
+            const seat = rm.seats[team];
+            const opp = rm.seats[team === 0 ? 1 : 0];
+            if (!seat || seat.isBot) continue;
+            const outcome: 'win' | 'loss' | 'draw' =
+              sim.winner === 2 ? 'draw' : sim.winner === team ? 'win' : 'loss';
+            const res = this.store.recordRankedMatch(seat.playerId, opp?.rp ?? seat.rp ?? 0, outcome, {
+              myDamage: dmgByTeam[team],
+              oppDamage: dmgByTeam[team === 0 ? 1 : 0],
+              myKills: killsByTeam[team],
+              gadgetsTriggered: sim.gadgetsTriggeredByTeam[team],
+              roundsPlayed: sim.round,
+            });
+            if (res) {
+              out[team] = res;
+              const sess = this.sessions.get(seat.playerId);
+              const acc = this.store.accounts.get(seat.playerId);
+              if (sess && acc) {
+                sess.rp = acc.rp;
+                sess.mmr = acc.mmr;
+                sess.streak = acc.streak;
+                sess.lossStreak = acc.lossStreak;
+              }
+            }
+          }
+          return out;
+        },
+      };
+    }
+
+    const room = new GameRoom(code, first, true, quickCfg, meta);
     room.seats[1] = second;
     second.ready = true;
     this.rooms.set(code, room);
@@ -444,31 +604,74 @@ export class Matchmaker {
   }
 
   tryMatchQueue(now = Date.now()): void {
-    const waiting: ClientSession[] = [];
-    for (const s of this.sessions.values()) {
-      if (s.online && s.queuedAt !== null && !s.roomCode) {
-        waiting.push(s);
+    for (const qMode of ['ranked', 'rotate'] as const) {
+      const waiting: ClientSession[] = [];
+      for (const s of this.sessions.values()) {
+        if (s.online && s.queuedAt !== null && !s.roomCode && s.queueMode === qMode) {
+          waiting.push(s);
+        }
       }
-    }
-    waiting.sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0));
+      waiting.sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0));
 
-    while (waiting.length >= 2) {
-      const a = waiting.shift()!;
-      const b = waiting.shift()!;
-      this.spawnQuickMatchRoom(a, b);
-    }
+      // 弹性扩圈匹配：0~4s ±150 MMR -> 4~8s ±320 MMR -> 8s+ 放宽匹配真人
+      const matched = new Set<string>();
+      for (let i = 0; i < waiting.length; i++) {
+        const a = waiting[i];
+        if (matched.has(a.playerId)) continue;
+        const waitA = now - (a.queuedAt ?? now);
+        const mmrWindowA =
+          qMode === 'rotate' ? 9999 : waitA < 4000 ? 150 : waitA < 8000 ? 320 : 650;
+        let bestIdx = -1;
+        let bestDiff = Infinity;
+        for (let j = i + 1; j < waiting.length; j++) {
+          const b = waiting[j];
+          if (matched.has(b.playerId)) continue;
+          const waitB = now - (b.queuedAt ?? now);
+          const mmrWindowB =
+            qMode === 'rotate' ? 9999 : waitB < 4000 ? 150 : waitB < 8000 ? 320 : 650;
+          const diff = Math.abs((a.mmr ?? 200) - (b.mmr ?? 200));
+          if (diff <= Math.max(mmrWindowA, mmrWindowB) && diff < bestDiff) {
+            bestDiff = diff;
+            bestIdx = j;
+          }
+        }
+        if (bestIdx >= 0) {
+          const b = waiting[bestIdx];
+          matched.add(a.playerId);
+          matched.add(b.playerId);
+          this.spawnQuickMatchRoom(a, b, qMode);
+        }
+      }
 
-    // 剩余单人：更新读秒，若超过 botFallbackMs（默认 10s）自动派拟真 AI 补位秒开
-    for (const solo of waiting) {
-      const elapsedMs = now - (solo.queuedAt ?? now);
-      if (elapsedMs >= this.botFallbackMs) {
-        const bot = createBotParticipant((now ^ solo.playerId.charCodeAt(2)) | 0, solo.trophies);
-        this.spawnQuickMatchRoom(solo, bot);
-      } else {
-        const sec = Math.floor(elapsedMs / 1000);
-        if (sec !== solo.lastQueueBroadcastSec) {
-          solo.lastQueueBroadcastSec = sec;
-          solo.send({ t: 'queue_state', status: 'searching', elapsedSec: sec });
+      // 剩余未配对单人：更新读秒，超过 botFallbackMs（默认 10s）自动派段位拟真 AI 补位秒开
+      for (const solo of waiting) {
+        if (matched.has(solo.playerId)) continue;
+        const elapsedMs = now - (solo.queuedAt ?? now);
+        if (elapsedMs >= this.botFallbackMs) {
+          const soloRp = solo.rp ?? 0;
+          const info = getRankInfo(soloRp);
+          // 黄金及以下遭遇 3 连败开启温和护航（钻石及以上禁用，保硬核竞技公信力！）
+          const pityOffset =
+            qMode === 'ranked' && info.tier.allowPityMatch && (solo.lossStreak ?? 0) >= 3
+              ? -120
+              : 0;
+          const bot = createBotParticipant(
+            (now ^ solo.playerId.charCodeAt(2)) | 0,
+            solo.trophies,
+            Math.max(0, soloRp + pityOffset),
+          );
+          this.spawnQuickMatchRoom(solo, bot, qMode);
+        } else {
+          const sec = Math.floor(elapsedMs / 1000);
+          if (sec !== solo.lastQueueBroadcastSec) {
+            solo.lastQueueBroadcastSec = sec;
+            solo.send({
+              t: 'queue_state',
+              status: 'searching',
+              elapsedSec: sec,
+              queueMode: qMode,
+            });
+          }
         }
       }
     }

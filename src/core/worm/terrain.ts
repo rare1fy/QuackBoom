@@ -396,12 +396,15 @@ export class Terrain {
   cells: Uint8Array;
   /** fnx×fny 连续有符号距离场：> 0 为实体内部，<= 0 为空气 */
   sdf: Float32Array;
-  /** fnx×fny 材质场：1=表层草盖/积雪/钢板/沙顶/黑曜壳，2=中层岩土，3=深层基岩 */
+  /** fnx×fny 材质场：1=表层草盖/积雪/钢板/沙顶/黑曜壳，2=中层岩土，3=深层基岩，4=战术钢梁，5=极寒海面冰层 */
   fmat: Uint8Array;
   /** fnx×fny 爆炸烧灼度场（0..1，用于渲染弹坑边缘焦黑炭化与余烬层） */
   scorch: Float32Array;
   /** fnx×fny 凹陷洞窟/建筑背墙掩码（0=透空，1=深邃凹陷背墙，纯视觉不参与碰撞） */
   backwall: Uint8Array;
+  /** 当前海面是否被【极寒冰封泵】冻结为实体可站立冰层 */
+  iceFrozen: boolean;
+  iceY: number;
   version: number;
 
   // 可复用 BFS 临时缓冲（消除每次爆炸挖坑分配 400KB+ 临时数组导致的移动端 GC 抖动）
@@ -453,6 +456,8 @@ export class Terrain {
     this.bfsVisited = new Uint8Array(this.fnx * this.fny);
     this.bfsQueue = new Int32Array(this.fnx * this.fny);
     this.bfsComp = new Int32Array(this.fnx * this.fny);
+    this.iceFrozen = false;
+    this.iceY = 0;
     this.version = 1;
 
     const rng = new Rng(this.seed ^ 0x4f1bbcdc);
@@ -1272,6 +1277,93 @@ export class Terrain {
     const gy1 = Math.ceil((iy1 * fstep) / CELL) + 1;
     this.syncCoarseCells(gx0, gx1, gy0, gy1);
     this.version++;
+  }
+
+  /** 【极寒冰封泵】：沿当前水位冻结全海面为实体厚冰层（写入 SDF，fmat=5，可行走微溜冰且可被炮火炸穿冰窟窿！） */
+  freezeSea(waterY: number, thick = 1.35): void {
+    const { fnx, fny, fstep, halfW } = this;
+    const yBot = Math.max(0.15, waterY - thick * 0.42);
+    const yTop = Math.min(this.worldH - 2.0, waterY + thick * 0.58);
+    const midY = (yBot + yTop) * 0.5;
+    const halfH = Math.max(0.28, (yTop - yBot) * 0.5);
+    const spanHalfX = halfW - 0.55;
+
+    const iy0 = Math.max(1, Math.floor((yBot - SDF_CAP) / fstep));
+    const iy1 = Math.min(fny - 2, Math.ceil((yTop + SDF_CAP) / fstep));
+
+    for (let iy = iy0; iy <= iy1; iy++) {
+      const wy = iy * fstep;
+      const dy = Math.abs(wy - midY) - halfH;
+      const row = iy * fnx;
+      for (let ix = 1; ix < fnx - 1; ix++) {
+        const wx = -halfW + ix * fstep;
+        const dx = Math.abs(wx) - spanHalfX;
+        const out = Math.hypot(Math.max(dx, 0), Math.max(dy, 0));
+        const inside = Math.min(Math.max(dx, dy), 0);
+        let d = -(out + inside);
+        if (Math.abs(d) < 1e-4) d = 1e-4;
+        const idx = row + ix;
+        // 仅填充原本的海面空气区，绝不覆盖已有岛礁岩石
+        if (d > this.sdf[idx] && this.sdf[idx] <= 0.12) {
+          this.sdf[idx] = Math.min(SDF_CAP, d);
+          if (d > -fstep * 1.2) {
+            this.fmat[idx] = 5;
+            this.scorch[idx] = 0;
+          }
+        }
+      }
+    }
+
+    this.iceFrozen = true;
+    this.iceY = yTop;
+    const gy0 = Math.floor((iy0 * fstep) / CELL) - 1;
+    const gy1 = Math.ceil((iy1 * fstep) / CELL) + 1;
+    this.syncCoarseCells(0, this.gw - 1, gy0, gy1);
+    this.version++;
+  }
+
+  /** 海面冰层解冻：清除全部 fmat===5 冰体并返回冰渣粒子坐标 */
+  thawSea(): Array<{ x: number; y: number; mat: number }> {
+    const chips: Array<{ x: number; y: number; mat: number }> = [];
+    if (!this.iceFrozen) return chips;
+    const { fnx, fny, fstep, halfW } = this;
+    let minIy = fny;
+    let maxIy = 0;
+    let count = 0;
+    for (let iy = 1; iy < fny - 1; iy++) {
+      const row = iy * fnx;
+      for (let ix = 1; ix < fnx - 1; ix++) {
+        const idx = row + ix;
+        if (this.fmat[idx] === 5) {
+          if (iy < minIy) minIy = iy;
+          if (iy > maxIy) maxIy = iy;
+          if (this.sdf[idx] > 0 && count % 18 === 0 && chips.length < 64) {
+            chips.push({ x: -halfW + ix * fstep, y: iy * fstep, mat: 5 });
+          }
+          count++;
+          this.sdf[idx] = -SDF_CAP;
+          this.fmat[idx] = 0;
+          this.scorch[idx] = 0;
+        }
+      }
+    }
+    this.iceFrozen = false;
+    this.iceY = 0;
+    if (minIy <= maxIy) {
+      const gy0 = Math.floor((minIy * fstep) / CELL) - 1;
+      const gy1 = Math.ceil((maxIy * fstep) / CELL) + 1;
+      this.syncCoarseCells(0, this.gw - 1, gy0, gy1);
+      this.version++;
+    }
+    return chips;
+  }
+
+  /** 检测 (wx, wy) 脚下是否为极寒海面冰层（驱动低摩擦滑冰物理） */
+  isIceAt(wx: number, wy: number): boolean {
+    if (!this.iceFrozen) return false;
+    const ix = clamp(Math.round((wx + this.halfW) / this.fstep), 0, this.fnx - 1);
+    const iy = clamp(Math.round((wy - 0.14) / this.fstep), 0, this.fny - 1);
+    return this.fmat[iy * this.fnx + ix] === 5;
   }
 
   /** 校验定点传送目标点 (tx, ty) 是否在安全空域内（不入海、不越界、不嵌入实体岩壁） */

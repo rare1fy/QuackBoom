@@ -39,9 +39,21 @@ import {
   type EmoteId,
   type GraveId,
 } from '../../core/worm/cosmetics';
-import { MUTATOR_IDS, type MutatorId } from '../../core/worm/data';
+import { MUTATOR_IDS, type MutatorId, type WeaponId } from '../../core/worm/data';
 import { getMapDims, getMapSpec } from '../../core/worm/maps';
-import { BIOME_NAME, MUTATOR_TEXT } from '../../core/worm/names';
+import { BIOME_NAME, MUTATOR_TEXT, WEAPON_TEXT } from '../../core/worm/names';
+import {
+  LOADOUT_PRIMARY_POOL,
+  LOADOUT_UTILITY_POOL,
+  RANK_TIER_ORDER,
+  RANK_TIERS,
+  getDailyRankedMaps,
+  getDailyRotationRule,
+  getRankInfo,
+  sanitizeLoadout,
+  todayDayKey,
+} from '../../core/worm/ranked';
+import type { LeaderboardEntry, OnlineQueueMode } from '../../core/net/protocol';
 import { ACTOR_ROUND, cycleActorRoundMode, cycleRenderLook, getActorRoundLabel, RENDER_LOOK } from '../look/pbr';
 import { PERF } from '../look/perf';
 import type { UiLayer } from '../ui3d/layer';
@@ -129,6 +141,11 @@ export interface LobbyActions {
   onTrialEmoteAd?: () => void;
   onDailyAdChest?: () => void;
   onQuickMatch?: () => void;
+  onStartRankedQueue?: (mode: OnlineQueueMode) => void;
+  onSetLoadout?: (primary: WeaponId, utility: WeaponId) => void;
+  onSetPrimaryMode?: (mode: OnlineQueueMode) => void;
+  onOpenLeaderboard?: () => void;
+  getLeaderboard?: () => LeaderboardEntry[];
   onOpenFriendRoom?: () => void;
   onClaimJourney?: () => boolean | void;
   onClaimQuest?: (qid: QuestId) => boolean | void;
@@ -172,6 +189,8 @@ export class WormLobby {
   wardrobeBubbleEmote: EmoteId | null = null;
   wardrobeBubbleTimer = 0;
   chestOddsOpen = false;
+  loadoutModalOpen = false;
+  rankModalOpen = false;
   rolledMutators: MutatorId[] = ['twin', 'roast', 'swap'];
 
   private vp: UiViewport = makeUiViewport(1536, 1024);
@@ -205,6 +224,11 @@ export class WormLobby {
   private qTrialEmoteBtn: BrawlQuad;
   private qQuickFriendBtn: BrawlQuad;
   private qQuickPveBtn: BrawlQuad;
+  private qRankBadge: BrawlQuad;
+  private qLoadoutBar: BrawlQuad;
+  private qModeSwitchBtn: BrawlQuad;
+  private qLoadoutModal: BrawlQuad;
+  private qRankModal: BrawlQuad;
 
   // B1 个性装扮厅组件（三页签：鸭鹅外观 | 嘲讽表情 | 阵亡墓碑 · 0 数值养成）
   private qBrLeftTop: BrawlQuad;
@@ -315,6 +339,11 @@ export class WormLobby {
     this.qTrialEmoteBtn = new BrawlQuad(host, 26);
     this.qQuickFriendBtn = new BrawlQuad(host, 25);
     this.qQuickPveBtn = new BrawlQuad(host, 25);
+    this.qRankBadge = new BrawlQuad(host, 25);
+    this.qLoadoutBar = new BrawlQuad(host, 25);
+    this.qModeSwitchBtn = new BrawlQuad(host, 26);
+    this.qLoadoutModal = new BrawlQuad(host, 34);
+    this.qRankModal = new BrawlQuad(host, 34);
 
     this.qBrLeftTop = new BrawlQuad(host, 24);
     this.qBrLeftBot = new BrawlQuad(host, 24);
@@ -399,6 +428,11 @@ export class WormLobby {
       this.qTrialEmoteBtn,
       this.qQuickFriendBtn,
       this.qQuickPveBtn,
+      this.qRankBadge,
+      this.qLoadoutBar,
+      this.qModeSwitchBtn,
+      this.qLoadoutModal,
+      this.qRankModal,
       this.qBrLeftTop,
       this.qBrLeftBot,
       this.qBrDossier,
@@ -435,6 +469,8 @@ export class WormLobby {
     this.mode = m;
     this.draggingHero = false;
     this.dragPid = null;
+    this.loadoutModalOpen = false;
+    this.rankModalOpen = false;
     this.hideAllQuads();
     if (m === 'chest') {
       this.chestPopSp.v = 0;
@@ -530,6 +566,66 @@ export class WormLobby {
     }
 
     if (this.mode === 'home') {
+      // 顶层弹窗优先拦截点击：备战自定义抽屉 & 天梯榜弹窗
+      if (this.loadoutModalOpen) {
+        if (this.qLoadoutModal.hit(x, y, 2)) {
+          const lx = ((x - (this.qLoadoutModal.cx - this.qLoadoutModal.w * 0.5)) / Math.max(1, this.qLoadoutModal.w)) * 1000;
+          const ly = ((y - (this.qLoadoutModal.cy - this.qLoadoutModal.h * 0.5)) / Math.max(1, this.qLoadoutModal.h)) * 720;
+          const [curP, curU] = sanitizeLoadout(save.loadoutPrimary, save.loadoutUtility);
+          // 右上关闭钮或底部完成按钮
+          if ((lx >= 904 && ly <= 88) || (lx >= 728 && ly >= 624)) {
+            this.loadoutModalOpen = false;
+            return true;
+          }
+          // 第 1 行主武器（4 选 1，x: 42..958, y: 128..338）
+          if (ly >= 122 && ly <= 342 && lx >= 38 && lx <= 962) {
+            const idx = Math.floor((lx - 42) / 232);
+            if (idx >= 0 && idx < LOADOUT_PRIMARY_POOL.length) {
+              this.actions.onSetLoadout?.(LOADOUT_PRIMARY_POOL[idx], curU);
+              return true;
+            }
+          }
+          // 第 2 行位移/工事辅具（6 选 1，x: 42..958, y: 400..596）
+          if (ly >= 396 && ly <= 602 && lx >= 38 && lx <= 962) {
+            const idx = Math.floor((lx - 42) / 154);
+            if (idx >= 0 && idx < LOADOUT_UTILITY_POOL.length) {
+              this.actions.onSetLoadout?.(curP, LOADOUT_UTILITY_POOL[idx]);
+              return true;
+            }
+          }
+          return true;
+        }
+        this.loadoutModalOpen = false;
+        return true;
+      }
+
+      if (this.rankModalOpen) {
+        if (this.qRankModal.hit(x, y, 2)) {
+          const lx = ((x - (this.qRankModal.cx - this.qRankModal.w * 0.5)) / Math.max(1, this.qRankModal.w)) * 1020;
+          const ly = ((y - (this.qRankModal.cy - this.qRankModal.h * 0.5)) / Math.max(1, this.qRankModal.h)) * 756;
+          if ((lx >= 924 && ly <= 88) || (lx >= 746 && ly >= 664)) {
+            this.rankModalOpen = false;
+          }
+          return true;
+        }
+        this.rankModalOpen = false;
+        return true;
+      }
+
+      if (this.qRankBadge.hit(x, y, 4)) {
+        this.rankModalOpen = true;
+        this.actions.onOpenLeaderboard?.();
+        return true;
+      }
+      if (this.qLoadoutBar.hit(x, y, 4)) {
+        this.loadoutModalOpen = true;
+        return true;
+      }
+      if (this.qModeSwitchBtn.hit(x, y, 4)) {
+        const nextMode: OnlineQueueMode = save.lobbyPrimaryMode === 'rotate' ? 'ranked' : 'rotate';
+        this.actions.onSetPrimaryMode?.(nextMode);
+        return true;
+      }
       if (this.qDailyWins.hit(x, y, 4)) {
         if (save.chests > 0 && this.actions.onBeginChestSession?.()) {
           this.setMode('chest');
@@ -607,13 +703,20 @@ export class WormLobby {
       }
       if (this.qEventMini.hit(x, y)) {
         this.evMiniSp.kick(12);
+        const targetMode: OnlineQueueMode = save.lobbyPrimaryMode === 'rotate' ? 'rotate' : 'ranked';
+        this.onlineView?.setQueueMode(targetMode);
         this.setMode('online');
         this.actions.onOpenOnline?.();
         return true;
       }
       if (this.qPlayBig.hit(x, y)) {
         this.playSp.kick(14);
-        if (this.actions.onQuickMatch) {
+        const targetMode: OnlineQueueMode = save.lobbyPrimaryMode === 'rotate' ? 'rotate' : 'ranked';
+        if (this.actions.onStartRankedQueue) {
+          this.onlineView?.setQueueMode(targetMode);
+          this.setMode('online');
+          this.actions.onStartRankedQueue(targetMode);
+        } else if (this.actions.onQuickMatch) {
           this.setMode('online');
           this.actions.onQuickMatch();
         } else {
@@ -1243,6 +1346,79 @@ export class WormLobby {
       { hitRect: [6, 10, 202, 84] },
     );
 
+    // 1.6 左上排位段位盾牌 + 天梯榜入口（置于荣誉之路正下方 y:168..258，零重叠）
+    const rank = getRankInfo(save.rankedRp ?? 0);
+    const dayKey = todayDayKey();
+    const dailyRot = getDailyRotationRule(dayKey);
+    const [loadoutP, loadoutU] = sanitizeLoadout(save.loadoutPrimary, save.loadoutUtility);
+    this.qRankBadge.place(
+      L,
+      vp,
+      16,
+      166,
+      322,
+      92,
+      0,
+      0,
+      `rankBadgeA1|${rank.rp}|${save.rankedStreak ?? 0}`,
+      ctx => {
+        drawSkewPanel(ctx, 8, 8, 306, 74, {
+          skew: -0.18,
+          topCol: '#1f3668',
+          botCol: '#0f1d3d',
+          lipCol: '#070e22',
+          lipH: 7,
+          borderW: 4.5,
+          radius: 10,
+          bevel: 6,
+          glowCol: rank.tier.colorHex,
+          glowW: 4,
+        });
+        // 段位色徽章盾
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(48, 20);
+        ctx.lineTo(74, 28);
+        ctx.lineTo(70, 56);
+        ctx.lineTo(48, 70);
+        ctx.lineTo(26, 56);
+        ctx.lineTo(22, 28);
+        ctx.closePath();
+        ctx.fillStyle = rank.tier.colorHex;
+        ctx.fill();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = BS_INK;
+        ctx.stroke();
+        ctx.restore();
+        drawBrawlIcon(ctx, 'trophy', 48, 44, 34);
+        drawBrawlText(ctx, rank.fullLabel, 168, 32, {
+          size: 22,
+          color: '#ffffff',
+          strokeW: 6,
+          maxWidth: 162,
+        });
+        drawBrawlText(ctx, `${rank.rp} RP`, 132, 62, {
+          size: 22,
+          color: '#ffe94a',
+          strokeW: 5.8,
+        });
+        drawSkewBadge(
+          ctx,
+          '天梯榜',
+          248,
+          60,
+          92,
+          28,
+          BS_SKY_TOP,
+          BS_SKY_BOT,
+          BS_SKY_LIP,
+          16,
+          -0.14,
+        );
+      },
+      { hitRect: [6, 6, 310, 78] },
+    );
+
     // 2. 右上角：静音快捷钮 + 单一金币胶囊 + 图鉴钮 + 模型质感秒切（彻底去宝石 + 右侧严格留空 x>1255 微信胶囊安全区）
     this.drawTopCurrenciesA1(save, true, 948, 26, 1, 0, dt);
     this.drawLookPresetPill(928, 96, 1, 0, dt);
@@ -1483,7 +1659,114 @@ export class WormLobby {
       offsetY: rDep * 4,
     });
 
-    // 5. 右下联机 C 位核心区（严格对齐 concept_a1_lobby_pvp.jpg：免费试嘲 + 1v1经典匹配卡 + 好友开黑/单人闯关 + 联机开战!）
+    // 4.5 备战极简 2 件起手自定义胶囊（主炮 + 辅具，点击展开自定义抽屉）
+    const pWepName = WEAPON_TEXT[loadoutP]?.name ?? '火箭筒';
+    const uWepName = WEAPON_TEXT[loadoutU]?.name ?? '忍者钩索';
+    this.qLoadoutBar.place(
+      L,
+      vp,
+      484,
+      792,
+      540,
+      102,
+      0.5,
+      1,
+      `loadoutBarA1|${loadoutP}|${loadoutU}`,
+      ctx => {
+        drawSkewPanel(ctx, 14, 10, 512, 80, {
+          skew: -0.14,
+          topCol: '#1f4488',
+          botCol: '#112652',
+          lipCol: '#07122b',
+          lipH: 8,
+          borderW: 4.8,
+          radius: 12,
+          bevel: 6,
+        });
+        // 主武器小槽
+        drawSkewPanel(ctx, 28, 18, 66, 60, {
+          skew: -0.06,
+          topCol: '#3876e8',
+          botCol: '#1b4399',
+          lipH: 3,
+          borderW: 3,
+          radius: 8,
+          chisel: false,
+        });
+        drawWeaponIcon(ctx, loadoutP, 61, 48, 52);
+        // 辅具小槽
+        drawSkewPanel(ctx, 102, 18, 66, 60, {
+          skew: -0.06,
+          topCol: '#249980',
+          botCol: '#105c4d',
+          lipH: 3,
+          borderW: 3,
+          radius: 8,
+          chisel: false,
+        });
+        drawWeaponIcon(ctx, loadoutU, 135, 48, 52);
+        drawBrawlText(ctx, '吃鸡起手备战 (2件)', 296, 34, {
+          size: 18,
+          color: '#9ee8ff',
+          strokeW: 5,
+          maxWidth: 236,
+        });
+        drawBrawlText(ctx, `${pWepName} + ${uWepName}`, 296, 64, {
+          size: 24,
+          color: '#ffe94a',
+          strokeW: 6.2,
+          maxWidth: 236,
+        });
+        drawSkewBadge(
+          ctx,
+          '定制',
+          466,
+          50,
+          82,
+          44,
+          BS_YELLOW_TOP,
+          BS_YELLOW_BOT,
+          BS_YELLOW_LIP,
+          21,
+          -0.14,
+        );
+      },
+      { hitRect: [12, 8, 516, 86] },
+    );
+
+    // 5. 右下联机 C 位核心区（切模式 + 免费试嘲 + 1v1排位/今日轮换主卡 + 好友开黑/单人闯关 + 开战巨钮）
+    const isRotateMode = save.lobbyPrimaryMode === 'rotate';
+    this.qModeSwitchBtn.place(
+      L,
+      vp,
+      1066,
+      548,
+      162,
+      74,
+      1,
+      1,
+      `modeSwA1|${isRotateMode}`,
+      ctx => {
+        drawSkewPanel(ctx, 10, 8, 144, 54, {
+          skew: -0.18,
+          topCol: isRotateMode ? BS_ORANGE_TOP : BS_PURPLE_TOP,
+          botCol: isRotateMode ? BS_ORANGE_BOT : BS_PURPLE_BOT,
+          lipCol: isRotateMode ? BS_ORANGE_LIP : BS_PURPLE_LIP,
+          lipH: 6,
+          borderW: 4.5,
+          radius: 10,
+          bevel: 6,
+        });
+        drawBrawlText(ctx, isRotateMode ? '切标准排位' : '切今日轮换', 82, 35, {
+          size: 21,
+          color: '#ffffff',
+          strokeW: 6,
+          maxWidth: 126,
+        });
+      },
+      { hitRect: [8, 6, 148, 62] },
+    );
+
     const hasTrial = !!save.trialEmoteId;
     this.qTrialEmoteBtn.place(
       L,
@@ -1518,6 +1801,7 @@ export class WormLobby {
     );
 
     const evPress = this.evMiniSp.step(0, dt);
+    const dailyMapNames = getDailyRankedMaps(dayKey).map(m => getMapSpec(m).name).join('/');
     this.qEventMini.place(
       L,
       vp,
@@ -1527,31 +1811,35 @@ export class WormLobby {
       140,
       1,
       1,
-      `pvpCardA1v22|${save.winStreak ?? 0}`,
+      `pvpCardA1v32|${isRotateMode}|${rank.rp}|${save.rankedStreak ?? 0}|${dayKey}`,
       ctx => {
         drawSkewPanel(ctx, 18, 8, 418, 114, {
           skew: -0.20,
-          topCol: BS_BLUE_TOP,
-          botCol: BS_BLUE_BOT,
-          lipCol: BS_BLUE_LIP,
+          topCol: isRotateMode ? BS_PURPLE_TOP : BS_BLUE_TOP,
+          botCol: isRotateMode ? BS_PURPLE_BOT : BS_BLUE_BOT,
+          lipCol: isRotateMode ? BS_PURPLE_LIP : BS_BLUE_LIP,
           lipH: 11,
           borderW: 5.2,
           radius: 12,
           bevel: 10,
         });
-        drawBrawlText(ctx, '1v1 经典匹配', 232, 46, {
-          size: 38,
+        drawBrawlText(ctx, isRotateMode ? `轮换 · ${dailyRot.name}` : '1v1 标准排位赛', 232, 46, {
+          size: isRotateMode ? 32 : 36,
           color: '#ffffff',
           botColor: '#e8f6ff',
-          strokeW: 9.5,
+          strokeW: 9,
           shadowY: 4.2,
+          maxWidth: 382,
         });
-        const streakTxt = (save.winStreak ?? 0) >= 2 ? ` · ${save.winStreak}连胜火热` : '';
-        drawBrawlText(ctx, `公平百战 · 14武器全开${streakTxt}`, 226, 92, {
-          size: 21,
+        const streakTxt = (save.rankedStreak ?? 0) >= 2 ? ` · ${save.rankedStreak}连胜` : '';
+        const subLine = isRotateMode
+          ? `零扣分娱乐 · ${dailyRot.shortTag}`
+          : `${rank.fullLabel}${streakTxt} · 今日图:${dailyMapNames}`;
+        drawBrawlText(ctx, subLine, 226, 92, {
+          size: 19,
           color: '#ffe94a',
-          strokeW: 5.8,
-          maxWidth: 368,
+          strokeW: 5.4,
+          maxWidth: 382,
         });
       },
       { scale: 1 - evPress * 0.04, offsetY: evPress * 4, hitRect: [14, 6, 426, 126] },
@@ -1621,7 +1909,6 @@ export class WormLobby {
 
     const pPress = this.playSp.step(0, dt);
     const pulse = 1 + Math.sin(time * 4.2) * 0.012;
-    // 移动端/低端档暂停大按钮逐帧扫光重绘（省下每帧 1.3MB CanvasTexture 重画上传，保留 GPU 丝滑呼吸缩放与顶部高光！）
     const sweepCycle = PERF.tier === 'ultra' ? (time * 0.42) % 1 : 1;
     const sweepPhase = sweepCycle < 0.36 ? sweepCycle / 0.36 : 0;
     const sweepBucket = PERF.tier === 'ultra' ? Math.round(sweepPhase * 8) : 0;
@@ -1635,13 +1922,13 @@ export class WormLobby {
       178,
       1,
       1,
-      `playBigA1v22|${sweepBucket}`,
+      `playBigA1v32|${isRotateMode}|${sweepBucket}`,
       ctx => {
         drawSkewPanel(ctx, 22, 10, 434, 146, {
           skew: -0.22,
-          topCol: '#ffee3b',
-          botCol: '#ffa600',
-          lipCol: '#c46000',
+          topCol: isRotateMode ? '#d46bff' : '#ffee3b',
+          botCol: isRotateMode ? '#8a1ef5' : '#ffa600',
+          lipCol: isRotateMode ? '#4a0c94' : '#c46000',
           lipH: 16,
           borderW: 6.0,
           radius: 14,
@@ -1651,8 +1938,8 @@ export class WormLobby {
         if (sweepPhase > 0) {
           drawSweepSheen(ctx, 22, 10, 434, 146, sweepPhase, -0.22, 0.36);
         }
-        drawBrawlText(ctx, '联机开战!', 242, 84, {
-          size: 66,
+        drawBrawlText(ctx, isRotateMode ? '开玩轮换!' : '排位开战!', 242, 84, {
+          size: 64,
           slant: -0.14,
           tracking: -2.0,
           fatten: 2.0,
@@ -1665,6 +1952,330 @@ export class WormLobby {
         });
       },
       { scale: pulse * (1 - pPress * 0.05), offsetY: pPress * 6, hitRect: [18, 8, 442, 162] },
+    );
+
+    // 6. 顶层弹出抽屉：备战 2 件自定义 | 天梯排位排行榜
+    if (this.loadoutModalOpen) {
+      this.drawLoadoutModal(save);
+    } else if (this.rankModalOpen) {
+      this.drawRankModal(save);
+    }
+  }
+
+  private drawLoadoutModal(save: SaveData): void {
+    const [loadoutP, loadoutU] = sanitizeLoadout(save.loadoutPrimary, save.loadoutUtility);
+    const primDesc: Record<string, string> = {
+      bazooka: '吃风抛物线 · 稳健压制',
+      grenade: '弹跳绕掩体 · 洞穴克星',
+      shotgun: '两连直射 · 远程点机关',
+      bat: '贴脸击飞 · 一棒送下海',
+    };
+    const utilDesc: Record<string, string> = {
+      rope: '荡绳跨岛夺空投',
+      jetpack: '喷气低位抢高台',
+      girder: '架钢梁防毒雾',
+      parachute: '抗摔安全控落点',
+      blowtorch: '平地横钻造掩体',
+      drill: '竖钻躲毒避空袭',
+    };
+    this.qLoadoutModal.place(
+      this.L,
+      this.vp,
+      268,
+      152,
+      1000,
+      720,
+      0.5,
+      0.5,
+      `loadoutModal|${loadoutP}|${loadoutU}`,
+      ctx => {
+        drawSkewPanel(ctx, 10, 10, 980, 696, {
+          skew: -0.02,
+          topCol: '#1b3570',
+          botCol: '#0d1a3d',
+          lipCol: '#050b1c',
+          lipH: 12,
+          borderW: 5.5,
+          radius: 18,
+          bevel: 10,
+          glowCol: '#4de4ff',
+          glowW: 6,
+        });
+        drawBrawlText(ctx, '极简吃鸡备战 · 自定义 2 件起手', 460, 56, {
+          size: 36,
+          color: '#ffe94a',
+          strokeW: 9,
+        });
+        // 右上关闭 X
+        drawSkewBadge(ctx, '关闭', 936, 52, 88, 42, BS_RED_TOP, BS_RED_BOT, BS_RED_LIP, 20, -0.12);
+
+        // 第一行：无限主武器 4 选 1
+        drawBrawlText(ctx, '1. 基础主武器（无限弹药 · 4选1）', 50, 104, {
+          size: 23,
+          align: 'left',
+          color: '#9ee8ff',
+          strokeW: 6,
+        });
+        for (let i = 0; i < LOADOUT_PRIMARY_POOL.length; i++) {
+          const wid = LOADOUT_PRIMARY_POOL[i];
+          const sel = loadoutP === wid;
+          const x = 42 + i * 232;
+          const y = 128;
+          drawSkewPanel(ctx, x, y, 218, 206, {
+            skew: -0.04,
+            topCol: sel ? BS_YELLOW_TOP : '#24478c',
+            botCol: sel ? BS_YELLOW_BOT : '#132654',
+            lipCol: sel ? BS_YELLOW_LIP : '#091430',
+            lipH: 8,
+            borderW: sel ? 5.2 : 4,
+            radius: 14,
+            bevel: 7,
+            glowCol: sel ? '#fff280' : undefined,
+          });
+          drawWeaponIcon(ctx, wid, x + 109, y + 72, 92);
+          drawBrawlText(ctx, WEAPON_TEXT[wid]?.name ?? wid, x + 109, y + 140, {
+            size: 24,
+            color: '#ffffff',
+            strokeW: 6.5,
+          });
+          drawBrawlText(ctx, primDesc[wid] ?? '', x + 109, y + 174, {
+            size: 16,
+            color: sel ? '#fff8d4' : '#b8dcff',
+            strokeW: 4.5,
+            maxWidth: 196,
+          });
+          if (sel) {
+            drawVectorCheck(ctx, x + 188, y + 26, 22, '#ffffff');
+          }
+        }
+
+        // 第二行：辅助位移/工事 6 选 1
+        drawBrawlText(ctx, '2. 辅助位移 / 工事道具（每局限次 · 6选1）', 50, 374, {
+          size: 23,
+          align: 'left',
+          color: '#8affc4',
+          strokeW: 6,
+        });
+        for (let i = 0; i < LOADOUT_UTILITY_POOL.length; i++) {
+          const wid = LOADOUT_UTILITY_POOL[i];
+          const sel = loadoutU === wid;
+          const x = 42 + i * 154;
+          const y = 398;
+          drawSkewPanel(ctx, x, y, 144, 194, {
+            skew: -0.04,
+            topCol: sel ? BS_GREEN_TOP : '#1e4266',
+            botCol: sel ? BS_GREEN_BOT : '#0f233b',
+            lipCol: sel ? BS_GREEN_LIP : '#081221',
+            lipH: 7,
+            borderW: sel ? 5 : 3.8,
+            radius: 12,
+            bevel: 6,
+            glowCol: sel ? '#8effb4' : undefined,
+          });
+          drawWeaponIcon(ctx, wid, x + 72, y + 66, 76);
+          drawBrawlText(ctx, WEAPON_TEXT[wid]?.name ?? wid, x + 72, y + 128, {
+            size: 20,
+            color: '#ffffff',
+            strokeW: 5.5,
+            maxWidth: 132,
+          });
+          drawBrawlText(ctx, utilDesc[wid] ?? '', x + 72, y + 162, {
+            size: 14,
+            color: sel ? '#eafff0' : '#a8d4f0',
+            strokeW: 4,
+            maxWidth: 130,
+          });
+          if (sel) {
+            drawVectorCheck(ctx, x + 118, y + 22, 18, '#ffffff');
+          }
+        }
+
+        // 底部说明 + 完成按钮
+        drawBrawlText(
+          ctx,
+          '吃鸡轻装哲学：其余17件重武与回血全靠地图明牌捡取与空投争夺 · 100% 公平竞技',
+          380,
+          658,
+          {
+            size: 18,
+            color: '#cde8ff',
+            strokeW: 5,
+            maxWidth: 660,
+          },
+        );
+        drawSkewPanel(ctx, 738, 622, 224, 62, {
+          skew: -0.14,
+          topCol: BS_GREEN_TOP,
+          botCol: BS_GREEN_BOT,
+          lipCol: BS_GREEN_LIP,
+          lipH: 7,
+          borderW: 4.6,
+          radius: 12,
+          bevel: 7,
+        });
+        drawBrawlText(ctx, '完成备战', 850, 653, {
+          size: 28,
+          color: '#ffffff',
+          strokeW: 7.5,
+        });
+      },
+    );
+  }
+
+  private drawRankModal(save: SaveData): void {
+    const rank = getRankInfo(save.rankedRp ?? 0);
+    const entries = this.actions.getLeaderboard?.() ?? [];
+    const sig = entries.map(e => `${e.playerId}:${e.rp}`).join(',');
+    this.qRankModal.place(
+      this.L,
+      this.vp,
+      258,
+      134,
+      1020,
+      756,
+      0.5,
+      0.5,
+      `rankModal|${rank.rp}|${save.rankedWins ?? 0}|${save.rankedGames ?? 0}|${sig}`,
+      ctx => {
+        drawSkewPanel(ctx, 10, 10, 1000, 732, {
+          skew: -0.02,
+          topCol: '#1b3570',
+          botCol: '#0d1a3d',
+          lipCol: '#050b1c',
+          lipH: 12,
+          borderW: 5.5,
+          radius: 18,
+          bevel: 10,
+          glowCol: rank.tier.colorHex,
+          glowW: 6,
+        });
+        drawBrawlIcon(ctx, 'trophy', 74, 58, 54);
+        drawBrawlText(ctx, 'S1 赛季 · 1v1 天梯排位榜', 460, 58, {
+          size: 38,
+          color: '#ffe94a',
+          strokeW: 9.5,
+        });
+        drawSkewBadge(ctx, '关闭', 952, 54, 88, 42, BS_RED_TOP, BS_RED_BOT, BS_RED_LIP, 20, -0.12);
+
+        // 左栏：我的段位卡片 + 7 大段位阶梯
+        drawSkewPanel(ctx, 36, 106, 356, 608, {
+          skew: -0.02,
+          topCol: '#142754',
+          botCol: '#0a1430',
+          lipH: 6,
+          borderW: 4,
+          radius: 14,
+          chisel: false,
+        });
+        drawBrawlText(ctx, '我的当前段位', 214, 140, { size: 21, color: '#9ee8ff', strokeW: 5.5 });
+        drawBrawlText(ctx, rank.fullLabel, 214, 184, {
+          size: 34,
+          color: rank.tier.colorHex,
+          strokeW: 8.5,
+          maxWidth: 320,
+        });
+        drawBrawlText(ctx, `${rank.rp} RP  ·  最高 ${Math.max(rank.rp, save.rankedPeakRp ?? 0)} RP`, 214, 224, {
+          size: 20,
+          color: '#ffe966',
+          strokeW: 5.5,
+        });
+        const games = save.rankedGames ?? 0;
+        const wins = save.rankedWins ?? 0;
+        const wr = games > 0 ? Math.round((wins / games) * 100) : 0;
+        drawBrawlText(ctx, `胜场 ${wins}/${games} (${wr}%)  ·  最高连胜 ${save.rankedMaxStreak ?? 0}`, 214, 256, {
+          size: 18,
+          color: '#d8f0ff',
+          strokeW: 4.8,
+        });
+        // 7 大段位进度表
+        for (let i = 0; i < RANK_TIER_ORDER.length; i++) {
+          const tid = RANK_TIER_ORDER[i];
+          const t = RANK_TIERS[tid];
+          const cur = t.id === rank.tier.id;
+          const ry = 290 + i * 54;
+          drawSkewPanel(ctx, 56, ry, 316, 44, {
+            skew: -0.08,
+            topCol: cur ? '#2858b0' : '#162447',
+            botCol: cur ? '#153478' : '#0d1630',
+            lipH: 3,
+            borderW: cur ? 3.8 : 2.5,
+            radius: 8,
+            chisel: false,
+          });
+          ctx.fillStyle = t.colorHex;
+          ctx.fillRect(68, ry + 11, 14, 22);
+          drawBrawlText(ctx, t.name, 152, ry + 22, {
+            size: 20,
+            color: cur ? '#ffe94a' : '#dcecff',
+            strokeW: 5,
+          });
+          drawBrawlText(ctx, `${t.minRp}+ RP`, 308, ry + 22, {
+            size: 17,
+            color: '#9ec8ff',
+            strokeW: 4.5,
+          });
+        }
+        drawBrawlText(ctx, '大师起禁用广告保分 · 100% 实力登顶', 214, 686, {
+          size: 16,
+          color: '#ffb8a8',
+          strokeW: 4.5,
+        });
+
+        // 右栏：全服 TOP 8 排位天梯榜
+        drawSkewPanel(ctx, 412, 106, 576, 540, {
+          skew: -0.02,
+          topCol: '#142754',
+          botCol: '#0a1430',
+          lipH: 6,
+          borderW: 4,
+          radius: 14,
+          chisel: false,
+        });
+        drawBrawlText(ctx, '全服实时排位 TOP 8', 700, 140, {
+          size: 24,
+          color: '#ffffff',
+          strokeW: 6.5,
+        });
+        if (entries.length === 0) {
+          drawBrawlText(ctx, '等待联机服返回榜单数据，或先开一局排位上榜!', 700, 360, {
+            size: 22,
+            color: '#a8d4ff',
+            strokeW: 5.5,
+            maxWidth: 510,
+          });
+        } else {
+          const maxShow = Math.min(8, entries.length);
+          for (let i = 0; i < maxShow; i++) {
+            const e = entries[i];
+            const ey = 168 + i * 58;
+            const eRank = getRankInfo(e.rp);
+            const medalCol = i === 0 ? '#ffd838' : i === 1 ? '#dce6f2' : i === 2 ? '#e0914c' : '#80a8d8';
+            drawSkewPanel(ctx, 430, ey, 540, 48, {
+              skew: -0.06,
+              topCol: i < 3 ? '#234585' : '#172952',
+              botCol: '#0f1b38',
+              lipH: 3,
+              borderW: 3,
+              radius: 9,
+              chisel: false,
+            });
+            drawBrawlText(ctx, `#${e.rank}`, 468, ey + 24, { size: 22, color: medalCol, strokeW: 5.5 });
+            drawBrawlText(ctx, e.nick, 608, ey + 24, { size: 21, color: '#ffffff', strokeW: 5.5, maxWidth: 200 });
+            drawBrawlText(ctx, eRank.fullLabel, 790, ey + 24, { size: 18, color: eRank.tier.colorHex, strokeW: 5, maxWidth: 136 });
+            drawBrawlText(ctx, `${e.rp} RP`, 916, ey + 24, { size: 20, color: '#ffe94a', strokeW: 5.5 });
+          }
+        }
+        drawSkewPanel(ctx, 756, 660, 224, 58, {
+          skew: -0.14,
+          topCol: BS_GREEN_TOP,
+          botCol: BS_GREEN_BOT,
+          lipCol: BS_GREEN_LIP,
+          lipH: 6,
+          borderW: 4.5,
+          radius: 12,
+        });
+        drawBrawlText(ctx, '返回大厅', 868, 689, { size: 26, color: '#ffffff', strokeW: 7 });
+      },
     );
   }
 

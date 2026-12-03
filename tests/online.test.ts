@@ -125,7 +125,7 @@ describe('QuackBoom Authoritative Multiplayer Server (worm-19)', () => {
   });
 
   it('serves /healthz and completes 4-digit room creation, anti-peek charge, crater sync, and reconnect', async () => {
-    srv = await startQuackServer({ host: '127.0.0.1', port: 0, botFallbackMs: 5000 });
+    srv = await startQuackServer({ host: '127.0.0.1', port: 0, botFallbackMs: 5000, storePath: null });
 
     const healthRes = await fetch(`http://127.0.0.1:${srv.port}/healthz`);
     expect(healthRes.status).toBe(200);
@@ -337,7 +337,7 @@ describe('QuackBoom Authoritative Multiplayer Server (worm-19)', () => {
   });
 
   it('syncs authoritative steel girders via carveLog and preserves exact SDF parity on reconnect', async () => {
-    srv = await startQuackServer({ host: '127.0.0.1', port: 0, botFallbackMs: 5000 });
+    srv = await startQuackServer({ host: '127.0.0.1', port: 0, botFallbackMs: 5000, storePath: null });
     const a = await connectTestClient(srv.port, '钢梁建筑师');
     const b = await connectTestClient(srv.port, '拆迁爆破鹅');
     openClients.push(a.client, b.client);

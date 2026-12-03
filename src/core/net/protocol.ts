@@ -10,10 +10,18 @@ import type {
   WeaponId,
 } from '../worm/data';
 import type { MapId } from '../worm/maps';
+import type {
+  DailyRotationId,
+  IslandGadgetKind,
+  LootTier,
+  RankTierId,
+  RankedSettleResult,
+} from '../worm/ranked';
 import type { Phase, ProjKind, TurnIntent, WormEv } from '../worm/sim';
 
 export const PROTOCOL_VER = 1;
 
+export type OnlineQueueMode = 'ranked' | 'rotate';
 export type OnlineRoomRule = 'classic' | 'brawl' | 'wego';
 export type OnlineBiomeChoice = 'random' | BiomeId;
 export type OnlineMapChoice = 'random' | MapId;
@@ -24,7 +32,13 @@ export interface RoomConfig {
   mapId?: OnlineMapChoice;
   rule: OnlineRoomRule;
   fair: boolean;
-  turnSec: 15 | 25 | 35;
+  turnSec: 15 | 18 | 20 | 25 | 35;
+  /** 是否开启吃鸡轻装模式（2 件自定义 + 明牌捡枪 + 2 轮下沉/3 轮毒雾）；关闭即传统 19 武经典百战 */
+  scavengeMode?: boolean;
+  /** 是否在地图中生成低位奇观反转机关 */
+  enableGadgets?: boolean;
+  /** 每队出战鹅鸭数（排位默认 2 王牌鸭，好友房可选 2/3/4） */
+  squadSize?: 2 | 3 | 4;
 }
 
 export function defaultRoomConfig(): RoomConfig {
@@ -34,6 +48,9 @@ export function defaultRoomConfig(): RoomConfig {
     rule: 'classic',
     fair: true,
     turnSec: 25,
+    scavengeMode: false,
+    enableGadgets: false,
+    squadSize: 4,
   };
 }
 
@@ -42,6 +59,9 @@ export interface RoomSeatInfo {
   nick: string;
   captainId: HeroId;
   trophies: number;
+  rp?: number;
+  streak?: number;
+  loadout?: [WeaponId, WeaponId];
   ready: boolean;
   isBot: boolean;
   online: boolean;
@@ -61,12 +81,17 @@ export interface MatchPlayerInfo {
   nick: string;
   captainId: HeroId;
   trophies: number;
+  rp?: number;
+  streak?: number;
+  loadout?: [WeaponId, WeaponId];
   isBot: boolean;
 }
 
 export interface MatchStartPayload {
   roomCode: string;
   isQuickMatch: boolean;
+  queueMode?: 'ranked' | 'rotate' | 'friend';
+  rotationId?: DailyRotationId;
   myTeam: 0 | 1;
   seed: number;
   biome: BiomeId;
@@ -76,19 +101,28 @@ export interface MatchStartPayload {
   mutators: MutatorId[];
   fair: boolean;
   turnSec: number;
+  scavengeMode?: boolean;
+  teamLoadouts?: [[WeaponId, WeaponId], [WeaponId, WeaponId]];
+  suddenRound?: number;
+  enableTopHazard?: boolean;
+  gadgetCount?: number;
+  squadSize?: number;
+  aiSkill?: number;
   players: [MatchPlayerInfo, MatchPlayerInfo];
   squad0: SquadDeployUnit[];
   squad1: SquadDeployUnit[];
 }
 
 export interface CarveEntry {
-  op?: 'carve' | 'girder';
+  op?: 'carve' | 'girder' | 'freeze' | 'thaw';
   x: number;
   y: number;
   r: number;
   angle?: number;
   halfLen?: number;
   halfThick?: number;
+  waterY?: number;
+  thick?: number;
 }
 
 export interface WormSnap {
@@ -194,6 +228,31 @@ export interface FireSnap {
   maxLife: number;
 }
 
+export interface GroundLootSnap {
+  id: number;
+  kind: 'weapon' | 'heal';
+  weapon?: WeaponId;
+  healHp?: number;
+  ammoGrant: number;
+  tier: LootTier;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  alive: boolean;
+}
+
+export interface IslandGadgetSnap {
+  id: number;
+  kind: IslandGadgetKind;
+  x: number;
+  y: number;
+  cooldown: number;
+  activeRounds: number;
+  usesLeft: number;
+  lastTeam: -1 | 0 | 1;
+}
+
 export interface SimSnapshot {
   phase: Phase;
   activeId: number;
@@ -216,6 +275,12 @@ export interface SimSnapshot {
   wind: number;
   waterY: number;
   waterTargetY: number;
+  ceilingHazardY?: number;
+  iceRoundsLeft?: number;
+  stormRoundsLeft?: number;
+  teamLoadouts?: [[WeaponId, WeaponId], [WeaponId, WeaponId]];
+  teamPickupSlots?: [WeaponId[], WeaponId[]];
+  gadgetsTriggeredByTeam?: [number, number];
   winner: -1 | 0 | 1 | 2;
   matchTime: number;
   rouletteWeapon: WeaponId;
@@ -227,7 +292,31 @@ export interface SimSnapshot {
   barrels: BarrelSnap[];
   mines: MineSnap[];
   crates: CrateSnap[];
+  groundLoots?: GroundLootSnap[];
+  gadgets?: IslandGadgetSnap[];
   graves: GraveSnap[];
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  playerId: string;
+  nick: string;
+  captainId: HeroId;
+  rp: number;
+  peakRp: number;
+  wins: number;
+  games: number;
+  streak: number;
+}
+
+export interface RankedProfileSync {
+  rp: number;
+  peakRp: number;
+  wins: number;
+  games: number;
+  streak: number;
+  maxStreak: number;
+  shieldUsedTiers: Partial<Record<RankTierId, boolean>>;
 }
 
 // ================================================================ 客户端 -> 服务端消息
@@ -241,13 +330,27 @@ export type ClientMsg =
       nick: string;
       captainId: HeroId;
       trophies: number;
+      rp?: number;
+      streak?: number;
+      loadout?: [WeaponId, WeaponId];
       squadFair: SquadDeployUnit[];
       squadRaw: SquadDeployUnit[];
     }
   | { t: 'ping'; cTime: number }
-  | { t: 'sync_profile'; nick: string; captainId: HeroId; trophies: number; squadFair: SquadDeployUnit[]; squadRaw: SquadDeployUnit[] }
-  | { t: 'queue_join' }
+  | {
+      t: 'sync_profile';
+      nick: string;
+      captainId: HeroId;
+      trophies: number;
+      rp?: number;
+      streak?: number;
+      loadout?: [WeaponId, WeaponId];
+      squadFair: SquadDeployUnit[];
+      squadRaw: SquadDeployUnit[];
+    }
+  | { t: 'queue_join'; queueMode?: OnlineQueueMode; loadout?: [WeaponId, WeaponId] }
   | { t: 'queue_leave' }
+  | { t: 'get_leaderboard' }
   | { t: 'room_create'; config?: Partial<RoomConfig> }
   | { t: 'room_join'; code: string }
   | { t: 'room_leave' }
@@ -273,9 +376,11 @@ export type ServerMsg =
       playerId: string;
       token: string;
       onlineCount: number;
+      rankedProfile?: RankedProfileSync;
     }
   | { t: 'pong'; cTime: number; sTime: number; onlineCount: number }
-  | { t: 'queue_state'; status: 'searching' | 'idle'; elapsedSec: number }
+  | { t: 'queue_state'; status: 'searching' | 'idle'; elapsedSec: number; queueMode?: OnlineQueueMode }
+  | { t: 'leaderboard'; entries: LeaderboardEntry[]; myRank?: number }
   | { t: 'room_state'; room: RoomStatePayload | null }
   | {
       t: 'room_error';
@@ -300,4 +405,5 @@ export type ServerMsg =
       t: 'match_over';
       winner: -1 | 0 | 1 | 2;
       reason: 'wipe' | 'surrender' | 'disconnect';
+      rankedSettle?: RankedSettleResult;
     };

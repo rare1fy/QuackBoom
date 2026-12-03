@@ -15,6 +15,7 @@ import {
   type BiomeId,
   type MutatorId,
   type PlayRule,
+  type WeaponId,
 } from '../src/core/worm/data';
 import {
   MAP_IDS,
@@ -23,6 +24,12 @@ import {
   pickMapForSeed,
   type MapId,
 } from '../src/core/worm/maps';
+import {
+  getRankedBotProfile,
+  sanitizeLoadout,
+  type DailyRotationId,
+  type RankedSettleResult,
+} from '../src/core/worm/ranked';
 import { Rng } from '../src/core/worm/rng';
 import { Sim, emptyIntent, type TurnIntent, type WormEv } from '../src/core/worm/sim';
 import {
@@ -41,6 +48,11 @@ export interface PlayerParticipant {
   nick: string;
   captainId: HeroId;
   trophies: number;
+  rp?: number;
+  mmr?: number;
+  streak?: number;
+  lossStreak?: number;
+  loadout?: [WeaponId, WeaponId];
   squadFair: SquadDeployUnit[];
   squadRaw: SquadDeployUnit[];
   isBot: boolean;
@@ -57,16 +69,27 @@ const BOT_POOL_HEROES: HeroId[][] = [
   ['squeaky', 'snowball', 'mallard', 'white_boss'],
 ];
 
-export function createBotParticipant(seed: number, refTrophies = 80): PlayerParticipant {
+export function createBotParticipant(
+  seed: number,
+  refTrophies = 80,
+  refRp = 120,
+): PlayerParticipant {
   const rng = new Rng(seed ^ 0x9e3779b9);
   const lineup = BOT_POOL_HEROES[rng.int(0, BOT_POOL_HEROES.length - 1)];
   const captainId = lineup[0];
   const squadFair = buildSquadFromHeroOrder(lineup, 4, 5);
+  const botRp = Math.max(0, Math.floor(refRp + rng.int(-55, 65)));
+  const prof = getRankedBotProfile(botRp, seed);
   return {
     playerId: `bot_${Math.abs(seed % 1000000)}`,
     nick: rollCommanderName(seed),
     captainId,
     trophies: Math.max(0, refTrophies + rng.int(-35, 55)),
+    rp: botRp,
+    mmr: Math.max(120, botRp + 180),
+    streak: rng.chance(0.28) ? rng.int(2, 4) : 0,
+    lossStreak: 0,
+    loadout: prof.loadout,
     squadFair,
     squadRaw: squadFair,
     isBot: true,
@@ -113,7 +136,24 @@ export function mergeTurnIntent(
     toggleLeap: !!(prev.toggleLeap || inc.toggleLeap),
     pickCardIdx: inc.pickCardIdx ?? prev.pickCardIdx,
     endTurn: !!(prev.endTurn || inc.endTurn),
+    activateGadget: !!(prev.activateGadget || inc.activateGadget),
   };
+}
+
+export interface RoomMatchMeta {
+  queueMode?: 'ranked' | 'rotate' | 'friend';
+  rotationId?: DailyRotationId;
+  forcedPlayRule?: PlayRule;
+  forcedMutators?: MutatorId[];
+  suddenRound?: number;
+  enableTopHazard?: boolean;
+  gadgetCount?: number;
+  aiSkill?: number;
+  onSettled?: (
+    room: GameRoom,
+    sim: Sim,
+    reason: 'wipe' | 'surrender' | 'disconnect',
+  ) => [RankedSettleResult | undefined, RankedSettleResult | undefined];
 }
 
 function rollThreeMutators(seed: number): MutatorId[] {
@@ -127,6 +167,7 @@ function rollThreeMutators(seed: number): MutatorId[] {
 export class GameRoom {
   readonly code: string;
   readonly isQuickMatch: boolean;
+  readonly matchMeta: RoomMatchMeta;
   hostId: string;
   config: RoomConfig;
   rolledMutators: MutatorId[];
@@ -152,9 +193,11 @@ export class GameRoom {
     host: PlayerParticipant,
     isQuickMatch = false,
     initCfg?: Partial<RoomConfig>,
+    matchMeta?: RoomMatchMeta,
   ) {
     this.code = code;
     this.isQuickMatch = isQuickMatch;
+    this.matchMeta = matchMeta ?? { queueMode: isQuickMatch ? 'ranked' : 'friend' };
     this.hostId = host.playerId;
     this.config = { ...defaultRoomConfig(), ...initCfg };
     this.rolledMutators = rollThreeMutators(Date.now() ^ code.charCodeAt(0));
@@ -191,6 +234,9 @@ export class GameRoom {
       nick: p.nick,
       captainId: p.captainId,
       trophies: p.trophies,
+      rp: p.rp ?? 0,
+      streak: p.streak ?? 0,
+      loadout: p.loadout,
       ready: p.ready || p.playerId === this.hostId || p.isBot,
       isBot: p.isBot,
       online: p.online,
@@ -375,10 +421,25 @@ export class GameRoom {
       }
       if (
         msg.config.turnSec === 15 ||
+        msg.config.turnSec === 18 ||
+        msg.config.turnSec === 20 ||
         msg.config.turnSec === 25 ||
         msg.config.turnSec === 35
       ) {
         this.config.turnSec = msg.config.turnSec;
+      }
+      if (typeof msg.config.scavengeMode === 'boolean') {
+        this.config.scavengeMode = msg.config.scavengeMode;
+      }
+      if (typeof msg.config.enableGadgets === 'boolean') {
+        this.config.enableGadgets = msg.config.enableGadgets;
+      }
+      if (
+        msg.config.squadSize === 2 ||
+        msg.config.squadSize === 3 ||
+        msg.config.squadSize === 4
+      ) {
+        this.config.squadSize = msg.config.squadSize;
       }
     }
 
@@ -432,13 +493,26 @@ export class GameRoom {
       biome = getMapSpec(mapId).biome;
     }
     const microVariant = true;
-    const playRule: PlayRule = this.config.rule === 'wego' ? 'wego' : 'classic';
+    const queueMode = this.matchMeta.queueMode ?? (this.isQuickMatch ? 'ranked' : 'friend');
+    const playRule: PlayRule =
+      this.matchMeta.forcedPlayRule ?? (this.config.rule === 'wego' ? 'wego' : 'classic');
     const mutators: MutatorId[] =
-      this.config.rule === 'brawl'
-        ? [...this.rolledMutators]
-        : this.config.rule === 'wego'
-          ? ['wego']
-          : [];
+      this.matchMeta.forcedMutators
+        ? [...this.matchMeta.forcedMutators]
+        : this.config.rule === 'brawl'
+          ? [...this.rolledMutators]
+          : this.config.rule === 'wego'
+            ? ['wego']
+            : [];
+
+    const scavengeMode = this.config.scavengeMode ?? true;
+    const gadgetCount =
+      this.matchMeta.gadgetCount ?? (this.config.enableGadgets === false ? 0 : 2);
+    const squadSize = this.config.squadSize ?? (queueMode === 'ranked' ? 2 : 2);
+    const suddenRound = this.matchMeta.suddenRound ?? (scavengeMode ? 2 : 4);
+    const enableTopHazard = this.matchMeta.enableTopHazard ?? scavengeMode;
+    const load0 = sanitizeLoadout(s0.loadout?.[0], s0.loadout?.[1]);
+    const load1 = sanitizeLoadout(s1.loadout?.[0], s1.loadout?.[1]);
 
     const squad0 = (this.config.fair ? s0.squadFair : s0.squadRaw).slice(0, 4);
     const squad1 = (this.config.fair ? s1.squadFair : s1.squadRaw).slice(0, 4);
@@ -458,6 +532,14 @@ export class GameRoom {
       squad: safeSq0,
       squad1: safeSq1,
       turnSecOverride: this.config.turnSec,
+      scavengeMode,
+      teamLoadouts: [load0, load1],
+      suddenRoundOverride: suddenRound,
+      enableTopHazard,
+      gadgetCount,
+      squadSize,
+      aiSkill: this.matchMeta.aiSkill,
+      isRanked: queueMode === 'ranked',
     });
 
     this.status = 'playing';
@@ -476,12 +558,17 @@ export class GameRoom {
       nick: p.nick,
       captainId: p.captainId,
       trophies: p.trophies,
+      rp: p.rp ?? 0,
+      streak: p.streak ?? 0,
+      loadout: sanitizeLoadout(p.loadout?.[0], p.loadout?.[1]),
       isBot: p.isBot,
     });
 
     this.matchBase = {
       roomCode: this.code,
       isQuickMatch: this.isQuickMatch,
+      queueMode,
+      rotationId: this.matchMeta.rotationId,
       seed,
       biome,
       mapId,
@@ -490,6 +577,13 @@ export class GameRoom {
       mutators,
       fair: this.config.fair,
       turnSec: this.config.turnSec,
+      scavengeMode,
+      teamLoadouts: [load0, load1],
+      suddenRound,
+      enableTopHazard,
+      gadgetCount,
+      squadSize,
+      aiSkill: this.matchMeta.aiSkill,
       players: [pInfo(s0), pInfo(s1)],
       squad0: safeSq0,
       squad1: safeSq1,
@@ -713,6 +807,19 @@ export class GameRoom {
             });
           }
           allEvs.push(ev);
+        } else if (ev.type === 'seaFreeze') {
+          this.carveLog.push({
+            op: 'freeze',
+            x: 0,
+            y: 0,
+            r: 0,
+            waterY: ev.waterY,
+            thick: ev.thick,
+          });
+          allEvs.push(ev);
+        } else if (ev.type === 'seaThaw') {
+          this.carveLog.push({ op: 'thaw', x: 0, y: 0, r: 0 });
+          allEvs.push({ ...ev, chips: [] });
         } else {
           allEvs.push(ev);
         }
@@ -741,6 +848,9 @@ export class GameRoom {
     if (this.status === 'settled' || !this.sim) return;
     this.status = 'settled';
     this.lastActiveAt = Date.now();
+    const settles = this.matchMeta.onSettled
+      ? this.matchMeta.onSettled(this, this.sim, reason)
+      : ([undefined, undefined] as [RankedSettleResult | undefined, RankedSettleResult | undefined]);
     for (const team of [0, 1] as const) {
       const seat = this.seats[team];
       if (seat && !seat.isBot && seat.online) {
@@ -754,6 +864,7 @@ export class GameRoom {
           t: 'match_over',
           winner: this.sim.winner,
           reason,
+          rankedSettle: settles[team],
         });
       }
     }

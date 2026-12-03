@@ -29,6 +29,12 @@ import {
   MUTATOR_TEXT,
   WEAPON_TEXT,
 } from '../../core/worm/names';
+import { getMapSpec } from '../../core/worm/maps';
+import {
+  GADGET_SPECS,
+  getRankInfo,
+  type IslandGadgetKind,
+} from '../../core/worm/ranked';
 import { V3 } from '../engine/world';
 import { RENDER_LOOK } from '../look/pbr';
 import { cycleQualityTier, getQualityLabel, PERF } from '../look/perf';
@@ -110,6 +116,21 @@ export interface HudActions {
   onRequestPveAirdropAd?: () => void;
   onFocusWorldPos?: (wx: number, wy: number) => void;
   onRecenterActive?: () => void;
+  onActivateGadget?: () => void;
+}
+
+export interface VsIntroData {
+  modeTitle: string;
+  mapName: string;
+  leftNick: string;
+  leftCaptain: HeroId;
+  leftRp: number;
+  leftStreak: number;
+  rightNick: string;
+  rightCaptain: HeroId;
+  rightRp: number;
+  rightStreak: number;
+  gadgets: IslandGadgetKind[];
 }
 
 export interface StickTouchState {
@@ -523,6 +544,11 @@ export class WormHud {
   private qEmoteBubbles: [BrawlQuad, BrawlQuad];
   private qRadar: BrawlQuad;
   private qActiveRecall: BrawlQuad;
+  private qGadgetBtn: BrawlQuad;
+  private qHazardPill: BrawlQuad;
+  private qVsBanner: BrawlQuad;
+  private vsIntroData: VsIntroData | null = null;
+  private vsIntroRemain = 0;
   private radarPid: number | null = null;
   emoteWheelOpen = false;
   private emoteCooldownEndMs = 0;
@@ -598,6 +624,9 @@ export class WormHud {
     this.qEmoteBubbles = [new BrawlQuad(host, 29), new BrawlQuad(host, 29)];
     this.qRadar = new BrawlQuad(host, 24);
     this.qActiveRecall = new BrawlQuad(host, 26);
+    this.qGadgetBtn = new BrawlQuad(host, 27);
+    this.qHazardPill = new BrawlQuad(host, 24);
+    this.qVsBanner = new BrawlQuad(host, 34);
 
     // 遮罩层置于 31，军火库弹窗 32，暂停弹窗 33，彻底杜绝遮罩倒盖内容
     this.qPauseScrim = new BrawlQuad(host, 31);
@@ -638,6 +667,9 @@ export class WormHud {
       ...this.qEmoteBubbles,
       this.qRadar,
       this.qActiveRecall,
+      this.qGadgetBtn,
+      this.qHazardPill,
+      this.qVsBanner,
       this.qCancelZone,
       this.qPauseScrim,
       this.qPauseModal,
@@ -650,6 +682,12 @@ export class WormHud {
 
   hideAllText(): void {
     this.hideAll();
+  }
+
+  /** 触发开局 3 秒 Supercell 斜切 VS 对决名片（排位/每日轮换/联机对局亮相） */
+  triggerVsIntro(data: VsIntroData, durationSec = 2.85): void {
+    this.vsIntroData = data;
+    this.vsIntroRemain = durationSec;
   }
 
   /** 在指定角色头顶弹出体素卡通嘲讽漫画气泡（2.1s 自动淡出，支持我方/对手/AI 同时弹出） */
@@ -817,27 +855,47 @@ export class WormHud {
 
     const sim = this.lastSim;
 
-    // 军火库大弹窗打开时：点击卡片切枪、点击右上叉或外部暗幕收起弹窗，拦截拖拽防误平移战场（4 分类 × 5 列 = 19 武器/道具）
+    // 军火库弹窗打开时：吃鸡轻装模式为极简 5 格大图标栏（2 随身 + 3 拾取），经典模式为 4×5 全 19 武
     if (this.crateOpen && sim?.playRule !== 'cards') {
       if (type !== 'down') return true;
       if (this.qRackModal.hit(x, y)) {
         const mu = Math.max(0.01, baseVp.u);
         const lx = (x - (this.qRackModal.cx - this.qRackModal.w * 0.5)) / mu;
         const ly = (y - (this.qRackModal.cy - this.qRackModal.h * 0.5)) / mu;
-        if (Math.hypot(lx - 1088, ly - 48) <= 44) {
-          this.toggleCrate(false);
-          return true;
-        }
-        if (lx >= 122 && lx <= 1110 && ly >= 88 && ly <= 776) {
-          const col = Math.max(0, Math.min(4, Math.floor((lx - 126) / (186 + 12))));
-          const row = Math.max(0, Math.min(WEAPON_ROWS.length - 1, Math.floor((ly - 92) / (160 + 12))));
-          const picked = WEAPON_ROWS[row]?.items[col];
-          if (picked) {
-            const left = sim ? sim.ammoLeft(sim.activeTeam, picked) : -1;
-            const inf = WEAPONS[picked].ammo < 0 || left < 0;
-            if (!sim || (sim.canUse(sim.activeTeam, picked) && (inf || left > 0))) {
-              this.actions.onSelectWeapon?.(picked);
-              this.toggleCrate(false);
+        if (sim?.scavengeMode) {
+          if (Math.hypot(lx - 1020, ly - 46) <= 44) {
+            this.toggleCrate(false);
+            return true;
+          }
+          if (lx >= 44 && lx <= 1036 && ly >= 96 && ly <= 316) {
+            const col = Math.max(0, Math.min(4, Math.floor((lx - 48) / (186 + 14))));
+            const hotbar = sim.getTeamHotbar(sim.activeTeam);
+            const picked = hotbar[col];
+            if (picked) {
+              const left = sim.ammoLeft(sim.activeTeam, picked);
+              const inf = left < 0;
+              if (sim.canUse(sim.activeTeam, picked) && (inf || left > 0)) {
+                this.actions.onSelectWeapon?.(picked);
+                this.toggleCrate(false);
+              }
+            }
+          }
+        } else {
+          if (Math.hypot(lx - 1088, ly - 48) <= 44) {
+            this.toggleCrate(false);
+            return true;
+          }
+          if (lx >= 122 && lx <= 1110 && ly >= 88 && ly <= 776) {
+            const col = Math.max(0, Math.min(4, Math.floor((lx - 126) / (186 + 12))));
+            const row = Math.max(0, Math.min(WEAPON_ROWS.length - 1, Math.floor((ly - 92) / (160 + 12))));
+            const picked = WEAPON_ROWS[row]?.items[col];
+            if (picked) {
+              const left = sim ? sim.ammoLeft(sim.activeTeam, picked) : -1;
+              const inf = WEAPONS[picked].ammo < 0 || left < 0;
+              if (!sim || (sim.canUse(sim.activeTeam, picked) && (inf || left > 0))) {
+                this.actions.onSelectWeapon?.(picked);
+                this.toggleCrate(false);
+              }
             }
           }
         }
@@ -1082,6 +1140,12 @@ export class WormHud {
     if (this.qOptBtn.mesh.visible && this.qOptBtn.hit(x, y, 8)) {
       this.optSp.kick(12);
       this.actions.onCycleOption?.();
+      return true;
+    }
+
+    // 靠近奇观机关浮动大按钮【启动机关（免费不占开火）】
+    if (!this.overviewOn && this.qGadgetBtn.mesh.visible && this.qGadgetBtn.hit(x, y, 8)) {
+      this.actions.onActivateGadget?.();
       return true;
     }
 
@@ -2353,7 +2417,7 @@ export class WormHud {
       }
     }
 
-    // 5. 居中全尺寸 4 分类 × 5 列（19 武具 + 战术卡）百战天虫军火库弹窗
+    // 5. 居中军火库弹窗：吃鸡轻装模式为极简 5 格大图标栏（2 随身 + 3 拾取），经典模式为 4×5 全 19 武
     const rackV = this.rackSp.step(this.crateOpen && !this.paused ? 1 : 0, dt);
     if (rackV > 0.04 && sim.playRule !== 'cards' && !this.paused) {
       const baseVp = makeUiViewport(vp.w, vp.h);
@@ -2371,6 +2435,121 @@ export class WormHud {
         { scale: Math.ceil(Math.max(vp.w, vp.h) / 30) + 2 },
       );
 
+      if (sim.scavengeMode) {
+        const hotbar = sim.getTeamHotbar(sim.activeTeam);
+        this.qRackModal.place(
+          L,
+          baseVp,
+          228,
+          318,
+          1080,
+          368,
+          0.5,
+          0.5,
+          `c1ScavRackV32|${assetVer}|${curW}|${hotbar.map(w => `${w}:${sim.ammoLeft(sim.activeTeam, w)}`).join(',')}`,
+          ctx => {
+            drawSkewPanel(ctx, 14, 18, 1052, 336, {
+              skew: -0.025,
+              topCol: BS_NAVY_TOP,
+              botCol: BS_NAVY_BOT,
+              lipCol: BS_NAVY_LIP,
+              lipH: 11,
+              borderW: 5.2,
+              radius: 18,
+              bevel: 10,
+            });
+            drawSkewPanel(ctx, 240, 2, 600, 62, {
+              skew: -0.14,
+              topCol: BS_BLUE_TOP,
+              botCol: BS_BLUE_BOT,
+              lipCol: BS_BLUE_LIP,
+              lipH: 7,
+              borderW: 4.5,
+              bevel: 7,
+            });
+            drawBrawlText(ctx, '吃鸡轻装栏 · 2随身 + 3拾取位', 540, 33, {
+              size: 25,
+              color: '#ffe94a',
+              strokeW: 6.5,
+            });
+            drawArenaCircleBtn(ctx, 1020, 46, 26, BS_RED_TOP, BS_RED_BOT, {
+              rimCol: 'rgba(255, 200, 200, 0.65)',
+              borderW: 4.0,
+            });
+            drawVectorCross(ctx, 1020, 46, 10, '#ffffff', 4.5);
+
+            const cellW = 186;
+            const cellH = 216;
+            const gapX = 14;
+            for (let i = 0; i < 5; i++) {
+              const x0 = 48 + i * (cellW + gapX);
+              const y0 = 96;
+              const wid = hotbar[i];
+              const isBase = i < 2;
+              const slotTag = i === 0 ? '随身主炮' : i === 1 ? '随身辅具' : `拾取槽 ${i - 1}`;
+              if (!wid) {
+                drawSkewPanel(ctx, x0, y0, cellW, cellH, {
+                  skew: -0.04,
+                  topCol: '#243047',
+                  botCol: '#151d2e',
+                  lipCol: '#090e1a',
+                  lipH: 6,
+                  borderW: 3.2,
+                  radius: 14,
+                });
+                drawBrawlText(ctx, slotTag, x0 + cellW * 0.5, y0 + 28, {
+                  size: 16,
+                  color: '#88a4cc',
+                  strokeW: 4.0,
+                });
+                drawBrawlText(ctx, '空位', x0 + cellW * 0.5, y0 + 104, {
+                  size: 28,
+                  color: '#62789c',
+                  strokeW: 5.5,
+                });
+                drawBrawlText(ctx, '走图捡明牌神装', x0 + cellW * 0.5, y0 + 168, {
+                  size: 14,
+                  color: '#7da8d6',
+                  strokeW: 3.6,
+                });
+                continue;
+              }
+              const sel = wid === curW;
+              const left = sim.ammoLeft(sim.activeTeam, wid);
+              const inf = left < 0;
+              const ok = sim.canUse(sim.activeTeam, wid) && (inf || left > 0);
+              drawSkewPanel(ctx, x0, y0, cellW, cellH, {
+                skew: -0.04,
+                topCol: !ok ? '#3d465c' : sel ? '#ffca28' : isBase ? '#2965d4' : '#6c34d4',
+                botCol: !ok ? '#232938' : sel ? '#cc6e06' : isBase ? '#133070' : '#3a1680',
+                lipCol: '#091430',
+                lipH: 7,
+                borderW: sel ? 5.0 : 3.6,
+                radius: 14,
+                glowCol: sel ? '#ffe938' : isBase ? '#6ce8ff' : '#d470ff',
+              });
+              drawBrawlText(ctx, slotTag, x0 + cellW * 0.5, y0 + 22, {
+                size: 14.5,
+                color: isBase ? '#ffe97a' : '#e6b8ff',
+                strokeW: 3.8,
+              });
+              drawWeaponIcon(ctx, wid, x0 + cellW * 0.5, y0 + 88, 92, !ok);
+              drawBrawlText(ctx, WEAPON_TEXT[wid].name, x0 + cellW * 0.5, y0 + 154, {
+                size: 20,
+                color: '#ffffff',
+                strokeW: 5.4,
+                maxWidth: cellW - 14,
+              });
+              drawBrawlText(ctx, inf ? '弹药 ∞' : `剩余 ×${Math.max(0, left)}`, x0 + cellW * 0.5, y0 + 188, {
+                size: 17,
+                color: sel ? '#fff8c4' : '#9ef9ff',
+                strokeW: 4.5,
+              });
+            }
+          },
+          { scale: Math.max(0.1, rackV) },
+        );
+      } else {
       this.qRackModal.place(
         L,
         baseVp,
@@ -2565,6 +2744,7 @@ export class WormHud {
         },
         { scale: Math.max(0.1, rackV) },
       );
+      }
     }
 
     // 6. 左下角：C1 半透明青光圆形走位摇杆（平时水平定速走位；喷气/钩绳/钢梁/传送自动解锁四向）
@@ -2944,8 +3124,8 @@ export class WormHud {
         },
       );
 
-      // PVE 模式专属公平 IAA 战术胶囊（绝不在联机 PVP 中显示！）
-      if (ctrl.isPveMode) {
+      // PVE 模式专属公平 IAA 战术胶囊（仅单人闯关可见，绝不在排位/吃鸡/联机 PVP 中显示！）
+      if (ctrl.isPveMode && !!sim.stage && !sim.isRanked && !sim.scavengeMode) {
         const aimOn = !!ctrl.pveAimUnlocked;
         this.qPveAimBtn.place(
           L,
@@ -3219,6 +3399,9 @@ export class WormHud {
     } else {
       this.quitConfirmArmed = false;
     }
+
+    // 10~12. v3.0 机关免费启动钮、环境危机条与开局 3s 斜切 VS 横幅
+    this.drawRankedOverlays(sim, dt, time, humanTurn, aw);
   }
 
   /** 绘制角色身旁的 C1 全息仰角量角器 + 弧形力度槽 + 「上次 XX%」记忆线 */
@@ -3634,6 +3817,205 @@ export class WormHud {
         });
       },
     );
+  }
+
+  private drawRankedOverlays(
+    sim: Sim,
+    dt: number,
+    time: number,
+    humanTurn: boolean,
+    aw: Worm | null | undefined,
+  ): void {
+    const L = this.L;
+    const vp = this.vp;
+    // 10. v3.0 靠近奇观机关时弹出醒目免费【启动机关】浮动按钮
+    const nearGadget =
+      !this.paused && !this.overviewOn && !this.crateOpen && humanTurn && sim.phase === 'turn' && aw
+        ? sim.findNearbyReadyGadget(aw)
+        : null;
+    if (nearGadget) {
+      const gSpec = GADGET_SPECS[nearGadget.kind];
+      const gPulse = 1 + Math.sin(time * 7.5) * 0.04;
+      this.qGadgetBtn.place(
+        L,
+        vp,
+        528,
+        792,
+        480,
+        84,
+        0.5,
+        1,
+        `c1GadgetBtn|${nearGadget.id}|${nearGadget.kind}|${nearGadget.usesLeft}`,
+        ctx => {
+          drawSkewPanel(ctx, 10, 8, 460, 68, {
+            skew: -0.14,
+            topCol: gSpec.colorHex,
+            botCol: '#132852',
+            lipCol: '#09142b',
+            lipH: 7,
+            borderW: 4.5,
+            glowCol: gSpec.colorHex,
+            glowW: 8,
+          });
+          drawBrawlText(ctx, `启动机关 · ${gSpec.shortLabel} [T]`, 240, 36, {
+            size: 24,
+            color: '#ffffff',
+            strokeW: 6.8,
+          });
+          drawBrawlText(ctx, '免费触发 · 不占开火权', 240, 60, {
+            size: 13.5,
+            color: '#fff4a8',
+            strokeW: 3.8,
+          });
+        },
+        { scale: gPulse },
+      );
+    } else {
+      this.qGadgetBtn.hide();
+    }
+
+    // 11. 顶栏下方紧凑环境危机胶囊（海面冰封 / 高空毒雾 / 狂风失重 / 2轮沉岛提示）
+    let hazText = '';
+    let hazCol = '#68eeff';
+    if (sim.iceRoundsLeft > 0) {
+      hazText = `海面冰封中 · 剩 ${sim.iceRoundsLeft} 轮解冻`;
+      hazCol = '#68eeff';
+    } else if (sim.ceilingHazardY <= sim.terrain.worldH + 0.4) {
+      hazText = `高空毒雾压顶 · 高度 ${Math.round(sim.ceilingHazardY)}m（洞顶/钢梁可挡）`;
+      hazCol = '#7ef558';
+    } else if (sim.stormRoundsLeft > 0) {
+      hazText = `狂风失重场 · 剩 ${sim.stormRoundsLeft} 轮`;
+      hazCol = '#cc7eff';
+    } else if (sim.scavengeMode && sim.round === 1) {
+      hazText = '第2轮海岛下沉 · 第3轮高空毒雾 · 低位藏神装机关';
+      hazCol = '#ffd83d';
+    }
+    if (hazText && !this.paused && !(this.vsIntroData && this.vsIntroRemain > 0)) {
+      const hazY = sim.mutators.size > 0 ? 186 : 152;
+      this.qHazardPill.place(
+        L,
+        vp,
+        468,
+        hazY,
+        600,
+        36,
+        0.5,
+        0,
+        `c1HazPill|${hazText}`,
+        ctx => {
+          ctx.beginPath();
+          ctx.roundRect(8, 3, 584, 30, 15);
+          ctx.fillStyle = 'rgba(7, 18, 42, 0.78)';
+          ctx.fill();
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = hazCol;
+          ctx.stroke();
+          drawBrawlText(ctx, hazText, 300, 18.5, {
+            size: 16,
+            color: hazCol,
+            strokeW: 4.5,
+            maxWidth: 556,
+          });
+        },
+      );
+    } else {
+      this.qHazardPill.hide();
+    }
+
+    // 12. 开局 3 秒 Supercell 斜切 VS 对决名片横幅（不阻塞操作，丝滑淡出）
+    if (this.vsIntroData && this.vsIntroRemain > 0) {
+      this.vsIntroRemain = Math.max(0, this.vsIntroRemain - dt);
+      const vData = this.vsIntroData;
+      const alpha = this.vsIntroRemain < 0.45 ? this.vsIntroRemain / 0.45 : 1;
+      const baseVp = makeUiViewport(vp.w, vp.h);
+      const lRank = getRankInfo(vData.leftRp);
+      const rRank = getRankInfo(vData.rightRp);
+      const gNames = vData.gadgets.map(k => GADGET_SPECS[k].shortLabel).join(' · ');
+      this.qVsBanner.place(
+        L,
+        baseVp,
+        148,
+        248,
+        1240,
+        360,
+        0.5,
+        0.5,
+        `c1VsV32|${vData.modeTitle}|${vData.leftNick}|${vData.rightNick}|${vData.leftRp}|${vData.rightRp}|${vData.mapName}`,
+        ctx => {
+          drawSkewPanel(ctx, 20, 44, 530, 224, {
+            skew: -0.14,
+            topCol: '#1f78e8',
+            botCol: '#0d3478',
+            lipCol: '#061a42',
+            lipH: 10,
+            borderW: 5.5,
+            glowCol: '#5ce4ff',
+            glowW: 10,
+          });
+          drawHeroPortrait(ctx, vData.leftCaptain, 126, 152, 168);
+          drawBrawlText(ctx, vData.leftNick, 358, 108, { size: 30, color: '#ffffff', strokeW: 8, maxWidth: 290 });
+          drawBrawlText(ctx, lRank.fullLabel, 358, 156, { size: 22, color: lRank.tier.accentHex, strokeW: 6 });
+          drawBrawlText(
+            ctx,
+            vData.leftStreak >= 2 ? `${vData.leftStreak} 连胜火力全开` : `${vData.leftRp} 排位分`,
+            358,
+            198,
+            { size: 18, color: vData.leftStreak >= 2 ? '#ffe94a' : '#b8e0ff', strokeW: 4.8 },
+          );
+
+          drawSkewPanel(ctx, 690, 44, 530, 224, {
+            skew: -0.14,
+            topCol: '#e03b4b',
+            botCol: '#7a1222',
+            lipCol: '#420710',
+            lipH: 10,
+            borderW: 5.5,
+            glowCol: '#ff7080',
+            glowW: 10,
+          });
+          drawHeroPortrait(ctx, vData.rightCaptain, 1114, 152, 168);
+          drawBrawlText(ctx, vData.rightNick, 882, 108, { size: 30, color: '#ffffff', strokeW: 8, maxWidth: 290 });
+          drawBrawlText(ctx, rRank.fullLabel, 882, 156, { size: 22, color: rRank.tier.accentHex, strokeW: 6 });
+          drawBrawlText(
+            ctx,
+            vData.rightStreak >= 2 ? `${vData.rightStreak} 连胜强敌` : `${vData.rightRp} 排位分`,
+            882,
+            198,
+            { size: 18, color: vData.rightStreak >= 2 ? '#ffe94a' : '#ffd0d6', strokeW: 4.8 },
+          );
+
+          drawBrawlText(ctx, 'VS', 620, 154, {
+            size: 74,
+            color: '#ffe938',
+            botColor: '#ff7a18',
+            strokeW: 15,
+          });
+
+          drawSkewPanel(ctx, 280, 282, 680, 56, {
+            skew: -0.12,
+            topCol: '#1b2b52',
+            botCol: '#0d1630',
+            lipCol: '#050a18',
+            lipH: 5,
+            borderW: 3.6,
+          });
+          drawBrawlText(
+            ctx,
+            `${vData.modeTitle} · ${vData.mapName}${gNames ? ` · 机关：${gNames}` : ''}`,
+            620,
+            310,
+            { size: 20, color: '#ffe97a', strokeW: 5.4, maxWidth: 640 },
+          );
+        },
+        { alpha, scale: 0.96 + 0.04 * alpha },
+      );
+      if (this.vsIntroRemain <= 0) {
+        this.vsIntroData = null;
+        this.qVsBanner.hide();
+      }
+    } else {
+      this.qVsBanner.hide();
+    }
   }
 
   private drawWormBrawlBars(

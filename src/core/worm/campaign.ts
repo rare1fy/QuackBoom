@@ -17,6 +17,11 @@ import {
 } from './cosmetics';
 import { WEAPON_IDS, type BiomeId, type BirdKind, type MutatorId, type WeaponId } from './data';
 import type { MapId } from './maps';
+import {
+  isAdShieldAllowedForRp,
+  sanitizeLoadout,
+  type RankTierId,
+} from './ranked';
 import { Rng } from './rng';
 
 export interface EnemyGooseSpec {
@@ -723,6 +728,17 @@ export interface SaveData {
   winStreak?: number;
   /** 好友开黑房高级整活规则包（三词条/双盲）解锁截止时间戳 ms */
   friendBrawlUnlockUntil?: number;
+  // ---- worm-32 v3.0 正式系统：独立排位分 RP（与生涯 trophies 彻底解耦）+ 极简 2 件备战 ----
+  rankedRp: number;
+  rankedPeakRp: number;
+  rankedWins: number;
+  rankedGames: number;
+  rankedStreak: number;
+  rankedMaxStreak: number;
+  rankedShieldUsed: Partial<Record<RankTierId, boolean>>;
+  loadoutPrimary: WeaponId;
+  loadoutUtility: WeaponId;
+  lobbyPrimaryMode: 'ranked' | 'rotate' | 'campaign' | 'friend';
 }
 
 export const COMMANDER_PREFIXES = [
@@ -829,6 +845,7 @@ export function unlockFriendBrawlFor30Min(s: SaveData): void {
 
 export function canUseAdShield(s: SaveData): boolean {
   syncDailyCounters(s);
+  if (!isAdShieldAllowedForRp(s.rankedRp ?? 0)) return false;
   return (s.dailyAdShieldUsed ?? 0) < DAILY_AD_SHIELD_MAX;
 }
 
@@ -903,6 +920,16 @@ export function defaultSave(): SaveData {
     dailyAdDoubleUsed: 0,
     winStreak: 0,
     friendBrawlUnlockUntil: 0,
+    rankedRp: 0,
+    rankedPeakRp: 0,
+    rankedWins: 0,
+    rankedGames: 0,
+    rankedStreak: 0,
+    rankedMaxStreak: 0,
+    rankedShieldUsed: {},
+    loadoutPrimary: 'bazooka',
+    loadoutUtility: 'rope',
+    lobbyPrimaryMode: 'ranked',
   };
 }
 
@@ -1018,6 +1045,30 @@ function parseSaveJson(raw: string, def: SaveData): SaveData {
     winStreak: typeof p.winStreak === 'number' ? Math.max(0, Math.floor(p.winStreak)) : 0,
     friendBrawlUnlockUntil:
       typeof p.friendBrawlUnlockUntil === 'number' ? Math.max(0, Math.floor(p.friendBrawlUnlockUntil)) : 0,
+    rankedRp:
+      typeof p.rankedRp === 'number' && p.rankedRp >= 0
+        ? Math.floor(p.rankedRp)
+        : 0,
+    rankedPeakRp:
+      typeof p.rankedPeakRp === 'number' && p.rankedPeakRp >= 0
+        ? Math.floor(p.rankedPeakRp)
+        : typeof p.rankedRp === 'number' && p.rankedRp >= 0
+          ? Math.floor(p.rankedRp)
+          : 0,
+    rankedWins: typeof p.rankedWins === 'number' ? Math.max(0, Math.floor(p.rankedWins)) : 0,
+    rankedGames: typeof p.rankedGames === 'number' ? Math.max(0, Math.floor(p.rankedGames)) : 0,
+    rankedStreak: typeof p.rankedStreak === 'number' ? Math.max(0, Math.floor(p.rankedStreak)) : 0,
+    rankedMaxStreak: typeof p.rankedMaxStreak === 'number' ? Math.max(0, Math.floor(p.rankedMaxStreak)) : 0,
+    rankedShieldUsed:
+      p.rankedShieldUsed && typeof p.rankedShieldUsed === 'object' ? { ...p.rankedShieldUsed } : {},
+    loadoutPrimary: sanitizeLoadout(p.loadoutPrimary, p.loadoutUtility)[0],
+    loadoutUtility: sanitizeLoadout(p.loadoutPrimary, p.loadoutUtility)[1],
+    lobbyPrimaryMode:
+      p.lobbyPrimaryMode === 'rotate' ||
+      p.lobbyPrimaryMode === 'campaign' ||
+      p.lobbyPrimaryMode === 'friend'
+        ? p.lobbyPrimaryMode
+        : 'ranked',
   };
   syncDailyCounters(saved);
   return saved;

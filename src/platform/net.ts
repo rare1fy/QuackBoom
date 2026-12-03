@@ -3,13 +3,16 @@
 // - 内置断线会话凭证持久化、自动重连、RTT 延迟探测、网页复制链接与微信好友卡片一键进房
 import {
   PROTOCOL_VER,
+  type CarveEntry,
   type ClientMsg,
+  type LeaderboardEntry,
   type MatchStartPayload,
+  type OnlineQueueMode,
+  type RankedProfileSync,
   type RoomConfig,
   type RoomStatePayload,
   type ServerMsg,
   type SimSnapshot,
-  type CarveEntry,
 } from '../core/net/protocol';
 import {
   buildFairSquadDeployList,
@@ -17,6 +20,7 @@ import {
   type SaveData,
 } from '../core/worm/campaign';
 import type { EmoteId } from '../core/worm/cosmetics';
+import { sanitizeLoadout, type RankedSettleResult } from '../core/worm/ranked';
 import type { TurnIntent, WormEv } from '../core/worm/sim';
 import { G } from './index';
 
@@ -139,7 +143,10 @@ export interface NetCallbacks {
   onMatchOver?: (
     winner: -1 | 0 | 1 | 2,
     reason: 'wipe' | 'surrender' | 'disconnect',
+    rankedSettle?: RankedSettleResult,
   ) => void;
+  onRankedProfile?: (profile: RankedProfileSync) => void;
+  onLeaderboard?: (entries: LeaderboardEntry[], myRank?: number) => void;
   onExternalJoinCode?: (code: string) => void;
 }
 
@@ -149,8 +156,11 @@ export class NetClient {
   onlineCount = 1;
   pingMs = 24;
   queueStatus: 'idle' | 'searching' = 'idle';
+  queueMode: OnlineQueueMode = 'ranked';
   queueElapsedSec = 0;
   room: RoomStatePayload | null = null;
+  leaderboard: LeaderboardEntry[] = [];
+  myLeaderboardRank: number | undefined = undefined;
   lastError = '';
 
   private wsUrl = '';
@@ -350,6 +360,9 @@ export class NetClient {
       nick: save.playerName || '暴走肥鸭',
       captainId: save.captainId,
       trophies: save.trophies,
+      rp: save.rankedRp ?? 0,
+      streak: save.rankedStreak ?? 0,
+      loadout: sanitizeLoadout(save.loadoutPrimary, save.loadoutUtility),
       squadFair: buildFairSquadDeployList(save, 4, 5),
       squadRaw: buildSquadDeployList(save, 4),
     });
@@ -405,6 +418,9 @@ export class NetClient {
         this.onlineCount = msg.onlineCount;
         this.lastError = '';
         saveStoredSession({ playerId: msg.playerId, token: msg.token });
+        if (msg.rankedProfile) {
+          this.cb.onRankedProfile?.(msg.rankedProfile);
+        }
         this.send({ t: 'ping', cTime: Date.now() });
         if (this.pendingActionAfterWelcome) {
           const fn = this.pendingActionAfterWelcome;
@@ -425,7 +441,16 @@ export class NetClient {
 
       case 'queue_state': {
         this.queueStatus = msg.status;
+        if (msg.queueMode) this.queueMode = msg.queueMode;
         this.queueElapsedSec = msg.elapsedSec;
+        this.cb.onStateChange?.();
+        break;
+      }
+
+      case 'leaderboard': {
+        this.leaderboard = msg.entries ?? [];
+        this.myLeaderboardRank = msg.myRank;
+        this.cb.onLeaderboard?.(this.leaderboard, this.myLeaderboardRank);
         this.cb.onStateChange?.();
         break;
       }
@@ -477,7 +502,7 @@ export class NetClient {
       }
 
       case 'match_over': {
-        this.cb.onMatchOver?.(msg.winner, msg.reason);
+        this.cb.onMatchOver?.(msg.winner, msg.reason, msg.rankedSettle);
         break;
       }
     }
@@ -509,15 +534,30 @@ export class NetClient {
       nick: save.playerName || '暴走肥鸭',
       captainId: save.captainId,
       trophies: save.trophies,
+      rp: save.rankedRp ?? 0,
+      streak: save.rankedStreak ?? 0,
+      loadout: sanitizeLoadout(save.loadoutPrimary, save.loadoutUtility),
       squadFair: buildFairSquadDeployList(save, 4, 5),
       squadRaw: buildSquadDeployList(save, 4),
     });
   }
 
-  joinQuickQueue(): void {
+  joinQuickQueue(mode: OnlineQueueMode = 'ranked'): void {
+    this.queueMode = mode;
     this.runWhenOnline(() => {
+      const save = this.getSave();
       this.syncProfile();
-      this.send({ t: 'queue_join' });
+      this.send({
+        t: 'queue_join',
+        queueMode: mode,
+        loadout: sanitizeLoadout(save.loadoutPrimary, save.loadoutUtility),
+      });
+    });
+  }
+
+  requestLeaderboard(): void {
+    this.runWhenOnline(() => {
+      this.send({ t: 'get_leaderboard' });
     });
   }
 
