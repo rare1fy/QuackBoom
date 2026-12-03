@@ -362,13 +362,13 @@ export class WormResult {
           const bx = 64 + i * 204;
           drawSkewPanel(ctx, bx, 280, 192, 132, {
             skew: -0.06,
-            topCol: '#1b2c59',
-            botCol: '#101a38',
-            lipCol: '#080e21',
+            topCol: '#0d4657',
+            botCol: '#072e3a',
+            lipCol: '#041d26',
             lipH: 6,
-            borderW: 4.2,
+            borderW: 3.8,
             radius: 12,
-            chisel: false,
+            stickerRim: false,
           });
           drawSkewPanel(ctx, bx + 12, 372, 168, 30, {
             skew: -0.1,
@@ -505,14 +505,13 @@ export class WormResult {
           ctx => {
             drawSkewPanel(ctx, 12, 8, 620, 82, {
               skew: -0.14,
-              topCol: used ? '#3e4e6e' : iaa.kind === 'pvp_double' ? BS_ORANGE_TOP : BS_GREEN_TOP,
-              botCol: used ? '#24304a' : iaa.kind === 'pvp_double' ? BS_ORANGE_BOT : BS_GREEN_BOT,
-              lipCol: used ? '#121a2b' : iaa.kind === 'pvp_double' ? BS_ORANGE_LIP : BS_GREEN_LIP,
+              topCol: used ? '#345863' : iaa.kind === 'pvp_double' ? BS_ORANGE_TOP : BS_GREEN_TOP,
+              botCol: used ? '#1e3840' : iaa.kind === 'pvp_double' ? BS_ORANGE_BOT : BS_GREEN_BOT,
+              lipCol: used ? '#102229' : iaa.kind === 'pvp_double' ? BS_ORANGE_LIP : BS_GREEN_LIP,
               lipH: 9,
               borderW: 5,
               radius: 12,
-              bevel: 8,
-              glowCol: used ? undefined : '#ffe938',
+              glowCol: used ? undefined : '#ffe429',
             });
             drawBrawlEmoteIcon(ctx, 'ad_video', 68, 49, 60);
             drawBrawlText(ctx, used ? `${iaa.label} (已完成!)` : iaa.label, 344, 37, {

@@ -3251,18 +3251,17 @@ export class WormShow {
       536,
       0.5,
       0.5,
-      `adOv|${ov.title}|${Math.round(prog * 30)}`,
+      `adOvS2|${ov.title}|${Math.round(prog * 30)}`,
       ctx => {
         drawSkewPanel(ctx, 14, 14, 872, 504, {
           skew: -0.02,
-          topCol: '#182b5c',
-          botCol: '#0b1433',
-          lipCol: '#05091a',
+          topCol: BS_NAVY_TOP,
+          botCol: BS_NAVY_BOT,
+          lipCol: BS_NAVY_LIP,
           lipH: 10,
           borderW: 5.5,
           radius: 20,
-          bevel: 8,
-          glowCol: '#38e8ff',
+          glowCol: '#4ef2f4',
         });
         drawBrawlEmoteIcon(ctx, 'ad_video', 450, 128, 128);
         drawBrawlText(ctx, ov.title, 450, 232, {
@@ -4973,28 +4972,31 @@ export class WormShow {
       by,
       bw,
       bh,
-      `bnC1|${b.text}|${b.sub}|${b.col}|${b.small}`,
+      `bnS2|${b.text}|${b.sub}|${b.col}|${b.small}`,
       (ctx, w, h) => {
-        ctx.beginPath();
-        ctx.roundRect(10 * k, 4 * k, w - 20 * k, h - 8 * k, (h - 8 * k) * 0.5);
-        const bg = ctx.createLinearGradient(0, 4 * k, 0, h - 4 * k);
-        bg.addColorStop(0, 'rgba(18, 42, 92, 0.84)');
-        bg.addColorStop(1, 'rgba(8, 20, 48, 0.90)');
-        ctx.fillStyle = bg;
-        ctx.fill();
-        ctx.lineWidth = Math.max(2, 2.8 * k);
-        ctx.strokeStyle = 'rgba(130, 212, 255, 0.72)';
-        ctx.stroke();
+        // S2 热浪海岛街机：宽幅深海油青切角横幅 + 纯白模切贴纸外边（1:1 复刻 s2_tropical_combat.png 关标！）
+        drawSkewPanel(ctx, 14 * k, 6 * k, w - 28 * k, h - 12 * k, {
+          skew: 0,
+          chamfer: Math.round(13 * k),
+          topCol: BS_NAVY_TOP,
+          botCol: BS_NAVY_BOT,
+          lipH: 0,
+          borderW: Math.max(2.6, 3.6 * k),
+          sheen: false,
+          shadowAlpha: 0.28,
+        });
         drawBrawlText(ctx, b.text, w * 0.5, b.sub ? 22 * k : h * 0.5, {
           size: Math.round((b.small ? 18 : 22) * k),
           color: b.col,
-          maxWidth: w - 42 * k,
+          strokeW: Math.max(3.5, 4.8 * k),
+          maxWidth: w - 52 * k,
         });
         if (b.sub) {
           drawBrawlText(ctx, b.sub, w * 0.5, 46 * k, {
             size: Math.round(13 * k),
-            color: '#d9eeff',
-            maxWidth: w - 42 * k,
+            color: '#d8f6f8',
+            strokeW: Math.max(2.8, 3.6 * k),
+            maxWidth: w - 52 * k,
           });
         }
       },

@@ -541,15 +541,14 @@ export class OnlineLobbyView {
         (ctx) => {
           drawSkewPanel(ctx, 16, 6, 768, 48, {
             skew: -0.14,
-            topCol: '#18377a',
-            botCol: '#0b1c47',
-            lipCol: '#050d24',
+            topCol: BS_NAVY_TOP,
+            botCol: BS_NAVY_BOT,
+            lipCol: BS_NAVY_LIP,
             lipH: 5,
             borderW: 4.2,
             radius: 10,
-            glowCol: '#54f0ff',
-            glowW: 6,
-            chisel: false,
+            glowCol: '#4ef2f4',
+            glowW: 5,
           });
           drawBrawlText(ctx, this.toastText, 400, 30, {
             size: 22,
@@ -617,13 +616,12 @@ export class OnlineLobbyView {
         // 右半：玩家代号 + 点击随机换名
         drawSkewPanel(ctx, 356, 8, 350, 44, {
           skew: -0.16,
-          topCol: '#1f3f8a',
-          botCol: '#112457',
-          lipCol: '#081230',
+          topCol: BS_NAVY_TOP,
+          botCol: BS_NAVY_BOT,
+          lipCol: BS_NAVY_LIP,
           lipH: 4,
           borderW: 4.0,
           radius: 9,
-          chisel: false,
         });
         drawBrawlText(ctx, `代号: ${pName}`, 496, 30, {
           size: 20,
@@ -716,46 +714,46 @@ export class OnlineLobbyView {
         // 双页签切换胶囊：【1v1 标准排位】 | 【今日随机轮换】
         drawSkewPanel(ctx, 48, 104, 286, 48, {
           skew: -0.12,
-          topCol: isRanked ? BS_YELLOW_TOP : '#243a6b',
-          botCol: isRanked ? BS_YELLOW_BOT : '#142245',
-          lipCol: isRanked ? BS_YELLOW_LIP : '#091026',
+          topCol: isRanked ? BS_YELLOW_TOP : '#14586a',
+          botCol: isRanked ? BS_YELLOW_BOT : '#0a3745',
+          lipCol: isRanked ? BS_YELLOW_LIP : '#05212a',
           lipH: 4,
           borderW: 3.8,
           radius: 9,
-          chisel: false,
+          stickerRim: isRanked,
         });
         drawBrawlText(ctx, '1v1 标准排位', 191, 128, {
           size: 22,
-          color: isRanked ? '#ffffff' : '#9ebce8',
-          strokeW: 6,
+          color: isRanked ? BS_INK : '#bfeff2',
+          strokeW: isRanked ? 0 : 5.5,
         });
 
         drawSkewPanel(ctx, 354, 104, 286, 48, {
           skew: -0.12,
-          topCol: !isRanked ? BS_PURPLE_TOP : '#243a6b',
-          botCol: !isRanked ? BS_PURPLE_BOT : '#142245',
-          lipCol: !isRanked ? BS_PURPLE_LIP : '#091026',
+          topCol: !isRanked ? BS_PURPLE_TOP : '#14586a',
+          botCol: !isRanked ? BS_PURPLE_BOT : '#0a3745',
+          lipCol: !isRanked ? BS_PURPLE_LIP : '#05212a',
           lipH: 4,
           borderW: 3.8,
           radius: 9,
-          chisel: false,
+          stickerRim: !isRanked,
         });
         drawBrawlText(ctx, '今日随机轮换', 497, 128, {
           size: 22,
-          color: !isRanked ? '#ffffff' : '#9ebce8',
+          color: !isRanked ? '#ffffff' : '#bfeff2',
           strokeW: 6,
         });
 
         // 模式情报栏（排位段位 + 今日 3 图 | 或轮换规则说明）
         drawSkewPanel(ctx, 48, 166, 592, 64, {
           skew: -0.08,
-          topCol: '#1b4785',
-          botCol: '#0f2852',
-          lipCol: '#071430',
+          topCol: '#0e4c5e',
+          botCol: '#07313e',
+          lipCol: '#041d26',
           lipH: 4,
-          borderW: 3.8,
+          borderW: 3.4,
           radius: 9,
-          chisel: false,
+          stickerRim: false,
         });
         if (isRanked) {
           drawBrawlText(ctx, `${rank.fullLabel} · ${rank.rp} RP  |  2v2轻装 · 2回合海沉 · 6大机关`, 344, 186, {
@@ -852,13 +850,13 @@ export class OnlineLobbyView {
         // 胜场奖励条
         drawSkewPanel(ctx, 56, 542, 576, 54, {
           skew: -0.08,
-          topCol: '#15254d',
-          botCol: '#0c1630',
-          lipCol: '#060b1a',
+          topCol: '#0d4657',
+          botCol: '#072d39',
+          lipCol: '#041c24',
           lipH: 4,
-          borderW: 3.6,
+          borderW: 3.4,
           radius: 9,
-          chisel: false,
+          stickerRim: false,
         });
         drawBrawlIcon(ctx, 'trophy', 96, 569, 34);
         drawBrawlText(ctx, isRanked ? '胜 +32 RP' : '零扣分娱乐', 176, 569, { size: 20, color: '#8ef5ff', strokeW: 5.5 });
@@ -1007,19 +1005,19 @@ export class OnlineLobbyView {
           const by = 262;
           drawSkewPanel(ctx, bx, by, 110, 78, {
             skew: -0.08,
-            topCol: ch ? '#2356b8' : '#132147',
-            botCol: ch ? '#133275' : '#0a1229',
-            lipCol: '#050a18',
+            topCol: ch ? BS_BLUE_TOP : '#0d4352',
+            botCol: ch ? BS_BLUE_BOT : '#062a35',
+            lipCol: '#041b22',
             lipH: 5,
-            borderW: 4.2,
+            borderW: 3.8,
             radius: 10,
-            glowCol: activeSlot ? '#4df3ff' : undefined,
-            glowW: activeSlot ? 5 : 0,
-            chisel: false,
+            stickerRim: false,
+            glowCol: activeSlot ? '#4ef2f4' : undefined,
+            glowW: activeSlot ? 4 : 0,
           });
           drawBrawlText(ctx, ch || '_', bx + 55, by + 40, {
             size: ch ? 42 : 32,
-            color: ch ? '#ffe94a' : 'rgba(150, 195, 255, 0.45)',
+            color: ch ? '#ffe94a' : 'rgba(150, 232, 238, 0.48)',
             strokeW: ch ? 9 : 5,
           });
         }
@@ -1038,18 +1036,18 @@ export class OnlineLobbyView {
             topCol: pressed
               ? BS_YELLOW_TOP
               : isFunc
-                ? '#4c5f8a'
-                : '#2c5ec9',
+                ? BS_RED_TOP
+                : '#197b91',
             botCol: pressed
               ? BS_YELLOW_BOT
               : isFunc
-                ? '#2d3957'
-                : '#183885',
-            lipCol: '#0c1b45',
+                ? BS_RED_BOT
+                : '#0e5263',
+            lipCol: isFunc ? BS_RED_LIP : '#06323e',
             lipH: pressed ? 3 : 6,
-            borderW: 4.0,
+            borderW: 3.8,
             radius: 9,
-            chisel: false,
+            stickerRim: false,
           });
           const keyTxt = k === 'CLR' ? '清空' : k === 'DEL' ? '退格' : k;
           drawBrawlText(ctx, keyTxt, kx + 91, ky + 32 + (pressed ? 3 : 0), {
@@ -1062,13 +1060,12 @@ export class OnlineLobbyView {
         // 底部【加入该房间】主按钮
         drawSkewPanel(ctx, 48, 666, 592, 90, {
           skew: -0.15,
-          topCol: canJoin ? BS_YELLOW_TOP : '#445370',
-          botCol: canJoin ? BS_YELLOW_BOT : '#2a344a',
-          lipCol: canJoin ? BS_YELLOW_LIP : '#161c29',
+          topCol: canJoin ? BS_YELLOW_TOP : '#365864',
+          botCol: canJoin ? BS_YELLOW_BOT : '#203841',
+          lipCol: canJoin ? BS_YELLOW_LIP : '#102026',
           lipH: 9,
           borderW: 5.0,
           radius: 12,
-          bevel: 8,
         });
         drawBrawlText(
           ctx,
