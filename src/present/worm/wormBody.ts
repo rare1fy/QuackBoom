@@ -18,6 +18,7 @@ import type { Bone } from '../actors/rig';
 import type { BirdKind, SpeciesId, WeaponId } from '../../core/worm/data';
 import { buildWeaponMesh } from './weapons3d';
 import { getDuckovModel, type DuckovModelParts } from './duckovModels';
+import { showcaseGeometry } from './birdGeometry';
 
 /** 角色单体素格边长（米）：与体素武器与初代炮虫完全一致（0.054m） */
 export const WORM_CELL = 0.054;
@@ -1064,6 +1065,7 @@ function buildDuckovBlenderRig(
   pal: TeamPalette,
   isUi: boolean,
   isBoss: boolean,
+  showcase: boolean,
   weapon?: WeaponId | null,
 ): WormRig {
   const disposables: Array<{ dispose(): void }> = [];
@@ -1094,7 +1096,7 @@ function buildDuckovBlenderRig(
   ): THREE.Mesh | null => {
     const p = parts[partName];
     if (!p) return null;
-    const m = new THREE.Mesh(p.geo, mat);
+    const m = new THREE.Mesh(showcase ? showcaseGeometry(partName, p) : p.geo, mat);
     m.name = partName;
     m.userData.sharedGeo = true;
     m.castShadow = !isUi && castShadow;
@@ -1191,6 +1193,13 @@ function buildDuckovBlenderRig(
   const pBrowL = piv('browL');
   const pBrowR = piv('browR');
   const browRest = getDuckovBrowRestEuler(charId);
+  // XYZ 欧拉角先在额头切平面内做表情旋转，再将眉条贴合该侧额头的实际坡度。
+  for (const side of ['l', 'r'] as const) {
+    const n = (side === 'l' ? parts.browL : parts.browR)?.faceNormal;
+    if (!n) continue;
+    browRest[side][0] = Math.atan2(-n.y, n.z);
+    browRest[side][1] = Math.atan2(n.x, Math.hypot(n.y, n.z));
+  }
   const browInst = new THREE.InstancedMesh(getDuckovBrowGeo(), getDuckovBrowMat(), 2);
   browInst.userData.sharedGeo = true;
   browInst.castShadow = false;
@@ -1430,6 +1439,7 @@ export function buildWormRig(
   hat: number,
   opts?: {
     ui?: boolean;
+    showcase?: boolean;
     weapon?: WeaponId | null;
     species?: SpeciesId;
     bird?: BirdKind;
@@ -1457,7 +1467,7 @@ export function buildWormRig(
     const charId = resolveDuckovCharId(team, bird, hat, slot, isBoss);
     const dkvParts = getDuckovModel(charId);
     if (dkvParts) {
-      return buildDuckovBlenderRig(charId, dkvParts, team, bird, species, pal, isUi, isBoss, opts?.weapon);
+      return buildDuckovBlenderRig(charId, dkvParts, team, bird, species, pal, isUi, isBoss, !!opts?.showcase, opts?.weapon);
     }
   }
 

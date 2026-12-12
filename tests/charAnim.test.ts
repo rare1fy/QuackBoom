@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { Vector3 } from 'three';
 import { EMOTE_IDS } from '../src/core/worm/cosmetics';
 import {
   CharacterLifeClock,
@@ -10,6 +11,7 @@ import {
   getHeroPersona,
 } from '../src/present/worm/charAnim';
 import { getDuckovModel, parseDkv1Bytes } from '../src/present/worm/duckovModels';
+import { showcaseGeometry } from '../src/present/worm/birdGeometry';
 
 const ALL_CHAR_IDS = [
   'char:duck_snowball',
@@ -27,10 +29,12 @@ const ALL_CHAR_IDS = [
 ];
 
 describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () => {
-  it('duckov_pack.bin 全部 12 名角色自动标注独立双脚、双眼、脊柱区间与尾羽权重', () => {
+  beforeAll(() => {
     const bin = readFileSync(resolve(process.cwd(), 'src/assets/models/duckov_pack.bin'));
     parseDkv1Bytes(new Uint8Array(bin.buffer, bin.byteOffset, bin.byteLength));
+  });
 
+  it('duckov_pack.bin 全部 12 名角色自动标注独立双脚、双眼、脊柱区间与尾羽权重', () => {
     for (const cid of ALL_CHAR_IDS) {
       const parts = getDuckovModel(cid);
       expect(parts, `missing model ${cid}`).toBeTruthy();
@@ -70,6 +74,44 @@ describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () =>
       }
       expect(eyeLVerts, `${cid} eyeL`).toBeGreaterThanOrEqual(60);
       expect(eyeRVerts, `${cid} eyeR`).toBeGreaterThanOrEqual(60);
+    }
+  });
+
+  it('近景几何复用缓存，保留战斗原网格、骨骼权重和朝外法线', () => {
+    const a = new Vector3(), b = new Vector3(), c = new Vector3(), n = new Vector3();
+    for (const id of ALL_CHAR_IDS) {
+      const parts = getDuckovModel(id)!;
+      expect(parts.browL.faceNormal!.x).toBeGreaterThan(0);
+      expect(parts.browR.faceNormal!.x).toBeLessThan(0);
+      for (const name of ['belly', 'head', 'jaw', 'wingL', 'wingR']) {
+        const part = parts[name];
+        const original = part.geo;
+        const count = original.index!.count;
+        const geo = showcaseGeometry(name, part);
+        expect(showcaseGeometry(name, part)).toBe(geo);
+        expect(part.geo).toBe(original);
+        expect(original.index!.count).toBe(count);
+        expect(geo.index!.count).toBeGreaterThan(count);
+        if (name === 'belly') expect(geo.boundingBox!.min.y).toBe(original.boundingBox!.min.y);
+        const { position, normal, aRigInfo } = geo.attributes;
+        for (const attr of Object.values(geo.attributes)) expect(attr.count).toBe(position.count);
+        const idx = geo.index!.array;
+        let minDot = Infinity;
+        for (let i = 0; i < idx.length; i += 3) {
+          a.fromBufferAttribute(position, idx[i]);
+          b.fromBufferAttribute(position, idx[i + 1]).sub(a);
+          c.fromBufferAttribute(position, idx[i + 2]).sub(a);
+          n.fromBufferAttribute(normal, idx[i])
+            .add(a.fromBufferAttribute(normal, idx[i + 1]))
+            .add(a.fromBufferAttribute(normal, idx[i + 2]));
+          minDot = Math.min(minDot, b.cross(c).dot(n));
+        }
+        expect(minDot, id + '/' + name).toBeGreaterThan(0);
+        for (let i = original.attributes.position.count; i < position.count; i++) {
+          const role = aRigInfo.getX(i);
+          if (!Number.isInteger(role) || role > 3) throw new Error(id + '/' + name + ' 骨骼分组错误');
+        }
+      }
     }
   });
 

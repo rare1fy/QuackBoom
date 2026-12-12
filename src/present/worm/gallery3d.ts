@@ -15,6 +15,8 @@ import {
   type RenderLookPreset,
 } from '../look/pbr';
 import { PERF } from '../look/perf';
+import { getDuckovModel } from './duckovModels';
+import { showcaseGeometry } from './birdGeometry';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import {
@@ -66,6 +68,8 @@ interface LineupEntry {
   z: number;
 }
 
+// 上层手办、转盘及木板共用同一基准高度，给待机起伏中的帽顶留出标题下沿的空隙。
+const TOP_ROW_Y = 36.33;
 const LINEUP_SPECS: LineupEntry[] = [
   // 上排：战术肥鸭帮五大英雄（含投诚史诗统帅【叛逆白霸】，5+5 双层对称典藏陈列！）
   {
@@ -78,7 +82,7 @@ const LINEUP_SPECS: LineupEntry[] = [
     hat: 0,
     weapon: 'bazooka',
     x: -2.36,
-    y: 36.4,
+    y: TOP_ROW_Y,
     z: -0.1,
   },
   {
@@ -91,7 +95,7 @@ const LINEUP_SPECS: LineupEntry[] = [
     hat: 1,
     weapon: 'banana',
     x: -1.18,
-    y: 36.4,
+    y: TOP_ROW_Y,
     z: -0.1,
   },
   {
@@ -104,7 +108,7 @@ const LINEUP_SPECS: LineupEntry[] = [
     hat: 2,
     weapon: 'shotgun',
     x: 0.0,
-    y: 36.4,
+    y: TOP_ROW_Y,
     z: -0.1,
   },
   {
@@ -117,7 +121,7 @@ const LINEUP_SPECS: LineupEntry[] = [
     hat: 3,
     weapon: 'bat',
     x: 1.18,
-    y: 36.4,
+    y: TOP_ROW_Y,
     z: -0.1,
   },
   {
@@ -130,7 +134,7 @@ const LINEUP_SPECS: LineupEntry[] = [
     hat: 0,
     weapon: 'grenade',
     x: 2.36,
-    y: 36.4,
+    y: TOP_ROW_Y,
     z: -0.1,
   },
 
@@ -293,6 +297,7 @@ export class WormGallery {
   }
 
   applyQuality(): void {
+    if (this.on) this.updateDetail();
     if (!this.studioKey) return;
     const sz = PERF.spec.shadowMapSize;
     if (this.studioKey.shadow.mapSize.x !== sz) {
@@ -348,9 +353,10 @@ export class WormGallery {
     };
     this.backdropMat.customProgramCacheKey = () => 'gallery_velvet_wall_v1';
 
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(7.2, 4.1, 0.18), this.backdropMat);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(12, 6.6, 0.18), this.backdropMat);
     backWall.position.set(0, 35.92, -0.78);
-    backWall.receiveShadow = true;
+    // 保留转台、层板的投影，避免上排手办的长影压到下排头部。
+    backWall.receiveShadow = false;
     this.worldRoot.add(backWall);
     this.stageMeshes.push(backWall);
 
@@ -367,7 +373,7 @@ export class WormGallery {
     pushBox(walnutGeos, 7.02, 0.12, 0.95, 0, 34.04, -0.2);
 
     for (const [sy, sz, sw] of [
-      [36.32, -0.1, 6.08],
+      [TOP_ROW_Y - 0.08, -0.1, 6.08],
       [34.46, 0.14, 6.08],
     ] as const) {
       pushBox(walnutGeos, sw, 0.11, 0.78, 0, sy, sz);
@@ -442,7 +448,20 @@ export class WormGallery {
     void BRASS_DARK;
   }
 
+  // 图鉴在启动时就构造，延迟到真正打开时再取得细分缓存。极速档保留原网格。
+  private updateDetail(): void {
+    for (const { rig } of this.items) {
+      const parts = getDuckovModel(rig.charId);
+      if (!parts) continue;
+      for (const mesh of rig.meshes) {
+        const part = parts[mesh.name];
+        if (part) mesh.geometry = PERF.tier === 'smooth' ? part.geo : showcaseGeometry(mesh.name, part);
+      }
+    }
+  }
+
   open(customYaw?: number): void {
+    this.updateDetail();
     this.on = true;
     this.worldRoot.visible = true;
     if (customYaw !== undefined) {
@@ -760,6 +779,15 @@ export class WormGallery {
     this.qRound.dispose();
     this.qView.dispose();
     for (const q of this.qNameTags) q.dispose();
+    this.studioKey.shadow.dispose();
+    const materials = new Set<THREE.Material>();
+    for (const mesh of this.stageMeshes) {
+      if (!(mesh instanceof THREE.Mesh)) continue;
+      if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
+      mesh.geometry.dispose();
+      for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) materials.add(mat);
+    }
+    for (const mat of materials) mat.dispose();
     this.worldRoot.removeFromParent();
   }
 }

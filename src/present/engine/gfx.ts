@@ -117,9 +117,10 @@ export function createGfx(platform: Platform, canvas: any, o: { preserve?: boole
         const t1 = platform.now();
         renderer.info.reset(); padLights();
         post.render(scene, camera, clock.rtime);
+        // 文字和 HUD 在回调中绘制，统计完整帧需要包含这部分提交。
+        afterRender();
         const t2 = platform.now(); stats.logic += ((t1 - t0) - stats.logic) * 0.08; stats.render += ((t2 - t1) - stats.render) * 0.08;
         stats.calls = renderer.info.render.calls; stats.tris = renderer.info.render.triangles;
-        afterRender();
       };
       platform.raf(frame);
     },

@@ -71,14 +71,20 @@ const GOLD_MID = 0xf5a311;
 const GOLD_DEEP = 0xb86404;
 const CYAN_GLOW = 0x24f5ff;
 
+const COASTAL_PLANTS = [
+  [-1.03, 0.86, 0.95], [1.02, 0.89, 1.08], [-1.26, 0.04, 1.18], [1.24, 0.12, 1.26],
+  [-0.86, 1.39, 0.65], [0.88, 1.40, 0.73], [-0.63, 1.62, 0.48], [0.62, 1.66, 0.55],
+  [-1.55, -0.58, 1.64], [1.49, -0.51, 1.30],
+];
+
 function makeLawnTexture(): THREE.CanvasTexture {
   const c = makeCanvas(512, 512);
   const g = c.getContext('2d') as CanvasRenderingContext2D;
   const rg = g.createRadialGradient(240, 290, 24, 256, 260, 320);
-  rg.addColorStop(0.0, '#8bc864');
-  rg.addColorStop(0.42, '#68ac46');
-  rg.addColorStop(0.78, '#4c8e36');
-  rg.addColorStop(1.0, '#366f28');
+  rg.addColorStop(0.0, '#91c964');
+  rg.addColorStop(0.42, '#70af58');
+  rg.addColorStop(0.78, '#438653');
+  rg.addColorStop(1.0, '#27644b');
   g.fillStyle = rg;
   g.fillRect(0, 0, 512, 512);
 
@@ -108,6 +114,22 @@ function makeLawnTexture(): THREE.CanvasTexture {
   sandGrad.addColorStop(1.0, 'rgba(104, 172, 70, 0)');
   g.fillStyle = sandGrad;
   g.fillRect(0, 0, 512, 74);
+
+  // 草坪平面尺寸 12.8 × 5 m，把底座与草坪接触处的环境遮蔽烘到原贴图。
+  const contacts = [[0, 0.52, 1.06], [-0.90, -0.74, 0.60], [0.88, -0.74, 0.60], [1.88, -1.08, 0.76]];
+  for (const [x, z, size] of COASTAL_PLANTS) contacts.push([x, z, 0.15 * size]);
+  for (const [x, z, r] of contacts) {
+    g.save();
+    g.translate(256 + x * 512 / 12.8, 256 + (z - 0.45) * 512 / 5);
+    g.scale(r * 512 / 12.8, r * 512 / 5);
+    const ao = g.createRadialGradient(0, 0, 0.86, 0, 0, 1.38);
+    ao.addColorStop(0, 'rgba(13,48,42,0.88)');
+    ao.addColorStop(0.36, 'rgba(13,48,42,0.41)');
+    ao.addColorStop(1, 'rgba(13,48,42,0)');
+    g.fillStyle = ao;
+    g.fillRect(-1.4, -1.4, 2.8, 2.8);
+    g.restore();
+  }
 
   const tex = new THREE.CanvasTexture(c as HTMLCanvasElement);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -370,7 +392,7 @@ export class PlazaStage {
     const lp = getRenderLookPreset().plaza;
     this.hemiLight = new THREE.HemisphereLight(lp.hemiSky, lp.hemiGround, lp.hemiInt);
     this.sunLight = new THREE.DirectionalLight(lp.sunCol, lp.sunInt);
-    this.sunLight.position.set(-5.6, 6.2, 2.4);
+    this.sunLight.position.set(-5.1, 5.7, 3.9);
     this.sunLight.target.position.set(0, 0.30, 0.35);
     this.sunLight.castShadow = true;
     const shadowSz = PERF.spec.shadowMapSize;
@@ -382,7 +404,7 @@ export class PlazaStage {
     this.sunLight.shadow.camera.top = 3.2;
     this.sunLight.shadow.camera.bottom = -2.2;
     this.sunLight.shadow.bias = -0.00025;
-    this.sunLight.shadow.normalBias = 0.006;
+    this.sunLight.shadow.normalBias = 0.003;
     this.sunLight.shadow.radius = PERF.spec.shadowSoft ? 3.5 : 1.5;
 
     this.rimLight = new THREE.DirectionalLight(lp.rimCol, lp.rimInt);
@@ -412,12 +434,13 @@ export class PlazaStage {
     const shadowMat = new THREE.MeshBasicMaterial({
       map: getContactShadowTex(),
       transparent: true,
-      opacity: 0.72,
+      color: 0x2d253b,
+      opacity: 0.94,
       depthWrite: false,
     });
     this.disposables.push(shadowGeo, shadowMat);
     this.captainShadow = new THREE.Mesh(shadowGeo, shadowMat);
-    this.captainShadow.position.set(0, 0.248, 0.52);
+    this.captainShadow.position.set(0, 0.251, 0.54);
 
     this.studioHangarTex = makeStudioHangarBackdropTexture();
     this.proceduralSunburstTex = makeSunburstBackdropTexture();
@@ -527,16 +550,17 @@ export class PlazaStage {
         uniform vec3 uZenith, uMid, uHorizon, uSunCol, uTint;
         varying vec2 vUv;
         void main() {
-          float y = clamp(vUv.y, 0.0, 1.0);
+          // 大厅实际入镜高度只占天空面片的一部分。
+          float y = clamp((vUv.y - 0.19) * 2.6, 0.0, 1.0);
           vec3 col = y < 0.38
             ? mix(uHorizon, uMid, smoothstep(0.0, 0.38, y))
-            : mix(uMid, uZenith, pow(smoothstep(0.35, 1.0, y), 0.85));
+            : mix(uMid, uZenith, smoothstep(0.38, 1.0, y));
           // 左上方与主太阳光方向一致的暖金太阳晕与柔和霞光
-          vec2 sunP = vec2(0.28, 0.56);
-          vec2 d = (vUv - sunP) * vec2(2.4, 1.0);
+          vec2 sunP = vec2(0.465, 0.335);
+          vec2 d = (vUv - sunP) * vec2(2.706, 1.0);
           float dist = length(d);
-          float halo = exp(-dist * 2.8) * 0.36 + exp(-dist * 9.5) * 0.42;
-          float disc = smoothstep(0.085, 0.042, dist) * 0.85;
+          float halo = exp(-dist * 7.0) * 0.52 + exp(-dist * 18.0) * 0.42;
+          float disc = (1.0 - smoothstep(0.024, 0.029, dist)) * 1.3;
           col += uSunCol * (halo + disc);
           gl_FragColor = vec4(col * uTint, 1.0);
         }
@@ -551,9 +575,9 @@ export class PlazaStage {
     this.seaShaderMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
-        uShallow: { value: new THREE.Color(0x28d6c8) },
-        uMidSea: { value: new THREE.Color(0x1094cc) },
-        uDeepSea: { value: new THREE.Color(0x0b579c) },
+        uShallow: { value: new THREE.Color(0x18eed6) },
+        uMidSea: { value: new THREE.Color(0x089fc9) },
+        uDeepSea: { value: new THREE.Color(0x197dbe) },
         uHorizon: { value: new THREE.Color(0xfff0d4) },
         uSpecCol: { value: new THREE.Color(0xfff5cf) },
         uTint: { value: new THREE.Color(0xffffff) },
@@ -593,11 +617,11 @@ export class PlazaStage {
           vec3 n = normalize(vec3(nx, 1.0, nz));
 
           vec3 vDir = normalize(cameraPosition - vWorldPos);
-          vec3 sunDir = vec3(-0.579, 0.420, -0.699);
+          vec3 sunDir = normalize(vec3(-0.14, 0.24, -0.97));
           float f1 = 1.0 - max(0.0, dot(n, vDir));
           float f2 = f1 * f1;
           float fresnel = f2 * f2;
-          waterCol = mix(waterCol, uHorizon * 0.96, clamp(fresnel * 0.34 + smoothstep(0.80, 1.0, vUv.y) * 0.26, 0.0, 0.68));
+          waterCol = mix(waterCol, uHorizon, fresnel * 0.10 + smoothstep(0.86, 1.0, vUv.y) * 0.32);
 
           // 跃动碎金阳光反射高光带（快速连乘替代高次 pow()）
           vec3 hVec = normalize(sunDir + vDir);
@@ -608,7 +632,7 @@ export class PlazaStage {
           float h16 = h8 * h8;
           float h32 = h16 * h16;
           float h64 = h32 * h32;
-          float glint = (h64 * h32 * h16) * 1.85 + (h16 * h8) * 0.24;
+          float glint = (h64 * h32 * h16) * 1.1 + (h16 * h8) * 0.10;
           waterCol += uSpecCol * glint * (1.0 - smoothstep(0.82, 1.0, vUv.y));
 
           // 温柔拍岸双层蕾丝白浪花
@@ -643,7 +667,7 @@ export class PlazaStage {
 
   private buildPuffyClouds(): void {
     // 升级为受真实阳光与暖天光次表面散射照亮的宫崎骏级奶油棉云（detail=1 省 75% 顶点且柔和蓬松！）
-    const puffGeo = new THREE.IcosahedronGeometry(1, 1);
+    const puffGeo = new THREE.SphereGeometry(1, 16, 10);
     const cloudTopMat = new THREE.MeshStandardMaterial({
       color: 0xfffcf5,
       emissive: 0x4b6285,
@@ -652,7 +676,7 @@ export class PlazaStage {
       metalness: 0.0,
     });
     const cloudBotMat = new THREE.MeshStandardMaterial({
-      color: 0xc2def7,
+      color: 0xc9e6ff,
       emissive: 0x2f4b72,
       emissiveIntensity: 0.20,
       roughness: 0.92,
@@ -661,9 +685,9 @@ export class PlazaStage {
     this.disposables.push(puffGeo, cloudTopMat, cloudBotMat);
 
     const specs: Array<{ x: number; y: number; z: number; sc: number; spd: number }> = [
-      { x: -3.8, y: 2.08, z: -12.8, sc: 0.52, spd: 0.065 },
-      { x: 0.45, y: 2.02, z: -12.4, sc: 0.56, spd: 0.050 },
-      { x: 4.05, y: 2.12, z: -12.0, sc: 0.58, spd: 0.060 },
+      { x: -5.9, y: 1.44, z: -12.8, sc: 0.60, spd: 0.045 },
+      { x: -2.6, y: 2.55, z: -12.4, sc: 0.48, spd: 0.030 },
+      { x: 1.9, y: 1.98, z: -12.0, sc: 0.48, spd: 0.028 },
     ];
     for (const sp of specs) {
       const g = new THREE.Group();
@@ -730,9 +754,15 @@ export class PlazaStage {
       this.outdoorGroup.add(lh);
     }
 
-    // 4. 单 Draw Call 铺设 240 簇微缩嫩草簇与小雏菊（敞口三棱叶省 75% 面数 + GPU 顶点风摆 0 CPU 循环！）
+    // 中景草叶上窄下宽，尖端向外弯，根部压入草坪。
     const mkBlade = (tx: number, tz: number, rz: number, ry: number, h: number) => {
-      const g = new THREE.ConeGeometry(0.014, h, 3, 1, true).translate(0, h * 0.5, 0);
+      const g = new THREE.SphereGeometry(1, 5, 3);
+      const positions = g.getAttribute('position');
+      for (let i = 0; i < positions.count; ++i) {
+        const t = positions.getY(i) * 0.5 + 0.5;
+        positions.setXYZ(i, positions.getX(i) * 0.012 + t * t * 0.021, h * t, positions.getZ(i) * 0.008);
+      }
+      g.computeVertexNormals();
       g.rotateZ(rz);
       g.rotateY(ry);
       g.translate(tx, 0, tz);
@@ -759,7 +789,7 @@ export class PlazaStage {
     const TOTAL_FOLIAGE = 240;
     const swayArr = new Float32Array(TOTAL_FOLIAGE);
     bladeGeo.setAttribute('aSway', new THREE.InstancedBufferAttribute(swayArr, 1));
-    this.foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.0 });
+    this.foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.0 });
     this.foliageMat.onBeforeCompile = sh => {
       sh.uniforms.uTime = this.foliageTimeUniform;
       sh.vertexShader =
@@ -778,7 +808,7 @@ export class PlazaStage {
     this.foliageMat.customProgramCacheKey = () => 'plaza_foliage_gpu_sway_v1';
     this.lawnFoliageMesh = new THREE.InstancedMesh(bladeGeo, this.foliageMat, TOTAL_FOLIAGE);
     this.lawnFoliageMesh.receiveShadow = true;
-    this.disposables.push(bladeGeo, this.foliageMat);
+    this.disposables.push(bladeGeo, this.foliageMat, this.lawnFoliageMesh);
     const cTmp = new THREE.Color();
     let fIdx = 0;
     let seed = 0x517cc1b7;
@@ -788,32 +818,20 @@ export class PlazaStage {
     };
     for (let i = 0; i < 420 && fIdx < TOTAL_FOLIAGE; i++) {
       const fx = (nextRnd() - 0.5) * 6.4;
-      const fz = -1.55 + nextRnd() * 2.95;
+      const fz = -1.55 + nextRnd() * 3.94;
       if (Math.hypot(fx, fz - 0.52) < 1.18) continue;
       if (Math.abs(fx) > 0.36 && Math.abs(fx) < 1.48 && fz < -0.15 && fz > -1.28) continue;
-      const isDaisy = fIdx % 9 === 0;
-      const sx = isDaisy ? 1.55 : 0.88 + nextRnd() * 0.48;
-      const sy = isDaisy ? 0.22 : 0.72 + nextRnd() * 0.45;
+      const sx = 0.94 + nextRnd() * 0.52;
+      const sy = 0.78 + nextRnd() * 0.44;
       const ry = nextRnd() * Math.PI * 2;
-      const fy = isDaisy ? 0.016 : 0.012;
-      swayArr[fIdx] = isDaisy ? 0.02 : 0.065;
-      this._folPos.set(fx, fy, fz);
+      swayArr[fIdx] = 0.065;
+      this._folPos.set(fx, 0.009, fz);
       this._folEuler.set(0, ry, 0);
       this._folQuat.setFromEuler(this._folEuler);
       this._folScl.set(sx, sy, sx);
       this._folM4.compose(this._folPos, this._folQuat, this._folScl);
       this.lawnFoliageMesh.setMatrixAt(fIdx, this._folM4);
-      cTmp.setHex(
-        isDaisy
-          ? fIdx % 18 === 0
-            ? 0xffdf59
-            : 0xfff8e6
-          : fIdx % 3 === 0
-            ? 0x72be4c
-            : fIdx % 3 === 1
-              ? 0x529c3a
-              : 0x3b7d2b,
-      );
+      cTmp.setHex(fIdx % 3 === 0 ? 0xa5d358 : fIdx % 3 === 1 ? 0x66b952 : 0x498b44);
       this.lawnFoliageMesh.setColorAt(fIdx, cTmp);
       fIdx++;
     }
@@ -823,21 +841,63 @@ export class PlazaStage {
     this.lawnFoliageMesh.instanceMatrix.needsUpdate = true;
     if (this.lawnFoliageMesh.instanceColor) this.lawnFoliageMesh.instanceColor.needsUpdate = true;
     this.outdoorGroup.add(this.lawnFoliageMesh);
+    this.buildCoastalPlants();
 
     // 5. 保留轻量飘动小战旗锚点（挂在后方微缩旗杆）
     this.bannerCloth = new THREE.Group();
     this.bannerCloth.position.set(-1.73, 1.01, -2.25);
     this.outdoorGroup.add(this.bannerCloth);
 
-    // 6. 海面随波轻晃的 Blender 软陶鼓帆木帆船（优雅落于雪球队长与绿头猛男之间的碧海留白！）
-    this.boatGroup.position.set(0.62, 0.04, -7.2);
+    // 帆船留在左侧的海面空隙，避开队长和右侧队友。
+    this.boatGroup.position.set(-2.96, 0.04, -7.2);
     const boatProp = buildDioramaProp('prop:plaza_boat', { castShadow: false, receiveShadow: true });
     if (boatProp) {
-      boatProp.scale.setScalar(0.86);
+      boatProp.scale.setScalar(0.55);
       boatProp.rotation.y = -0.32;
       this.boatGroup.add(boatProp);
     }
     this.outdoorGroup.add(this.boatGroup);
+  }
+
+  /** 转台两翼的阔叶和五瓣花共享一个椭球网格，叶片和花瓣都只在建场时排列一次。 */
+  private buildCoastalPlants(): void {
+    const clumps = COASTAL_PLANTS;
+    const geo = new THREE.SphereGeometry(1, 10, 6);
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.77 });
+    const plants = new THREE.InstancedMesh(geo, mat, clumps.length * 13);
+    const part = new THREE.Object3D();
+    const col = new THREE.Color();
+    const leafColors = [0x227458, 0x389447, 0x68b943, 0x98ce47];
+    let cursor = 0;
+    const stamp = (color: number) => {
+      part.updateMatrix();
+      plants.setMatrixAt(cursor, part.matrix);
+      plants.setColorAt(cursor++, col.setHex(color));
+    };
+    for (const [x, z, size] of clumps) {
+      for (let i = 0; i < 7; i++) {
+        const a = i * 2.4 + x;
+        const r = (0.09 - i * 0.009) * size;
+        part.position.set(x + Math.sin(a) * r, 0.015 + (0.05 + i * 0.008) * size, z + Math.cos(a) * r);
+        part.rotation.set(1.15 - i * 0.14, a, 0, 'YXZ');
+        part.scale.set(0.047 * size, 0.13 * size, 0.021 * size);
+        stamp(leafColors[i >> 1]);
+      }
+      const y = 0.015 + 0.15 * size;
+      for (let i = 0; i < 5; i++) {
+        const a = i * Math.PI * 0.4;
+        part.position.set(x + Math.sin(a) * 0.038 * size, y + Math.cos(a) * 0.03 * size, z + (0.135 - Math.cos(a) * 0.02) * size);
+        part.rotation.set(-0.6, 0, -a);
+        part.scale.set(0.024 * size, 0.043 * size, 0.014 * size);
+        stamp(0xfff8de);
+      }
+      part.position.set(x, y + 0.009 * size, z + 0.147 * size);
+      part.scale.setScalar(0.026 * size);
+      stamp(0xffaa16);
+    }
+    plants.receiveShadow = true;
+    this.disposables.push(geo, mat, plants);
+    this.outdoorGroup.add(plants);
   }
 
   private buildPropsWithAngles(): void {
@@ -894,7 +954,7 @@ export class PlazaStage {
         varying vec3 vView;
         void main() {
           float edgeSoft = pow(abs(dot(normalize(vNrm), normalize(vView))), 1.8);
-          float vertFade = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
+          float vertFade = smoothstep(0.0, 0.35, vUv.y) * (1.0 - smoothstep(0.25, 1.0, vUv.y));
           float a = edgeSoft * vertFade * 0.14;
           gl_FragColor = vec4(uCol, a);
         }
@@ -988,7 +1048,9 @@ export class PlazaStage {
           float mx = mix(aMoteBase.x + sin(t * 0.7) * 0.26, aMoteBase.x * 0.42 + sin(t * 0.9) * 0.14, uIsHangar);
           float my = 0.28 + mod(aMoteBase.y + uTime * 0.08 * spd, 2.15);
           float mz = mix(aMoteBase.z + cos(t * 0.65) * 0.18, 0.52 + (aMoteBase.z + 0.5) * 0.28, uIsHangar);
-          float pulse = aMoteBase.w * (0.55 + 0.45 * sin(uTime * 2.2 + ph * 2.0));
+          // 把光尘留在人物身后。
+          mz = min(mz, 0.0);
+          float pulse = aMoteBase.w * (0.42 + 0.32 * sin(uTime * 2.2 + ph * 2.0));
           vec3 p = position * pulse + vec3(mx, my, mz);
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vNrm = normalize(normalMatrix * normal);
@@ -1017,7 +1079,7 @@ export class PlazaStage {
     const idMat = new THREE.Matrix4();
     for (let i = 0; i < COUNT; i++) this.sunMotesMesh.setMatrixAt(i, idMat);
     this.sunMotesMesh.instanceMatrix.needsUpdate = true;
-    this.disposables.push(geo, this.sunMotesMat);
+    this.disposables.push(geo, this.sunMotesMat, this.sunMotesMesh);
     this.root.add(this.sunMotesMesh);
   }
 
@@ -1220,6 +1282,7 @@ export class PlazaStage {
       this.captainRig?.dispose();
       const sp = HERO_SPECS[targetHero];
       this.captainRig = buildWormRig(0, sp.hat, {
+        showcase: true,
         ui: false,
         bird: sp.bird,
         slot: sp.slot,
@@ -1253,8 +1316,8 @@ export class PlazaStage {
       this.squadShadows = [];
 
       const spots: Array<[number, number, number, number]> = [
-        [-0.88, 0.34, -0.74, 0.38],
-        [0.88, 0.34, -0.74, -0.38],
+        [-0.90, 0.321, -0.74, 0.38],
+        [0.88, 0.321, -0.74, -0.38],
       ];
       for (let i = 0; i < unlockedOthers.length; i++) {
         const hid = unlockedOthers[i];
@@ -1395,6 +1458,7 @@ export class PlazaStage {
     const sp = HERO_SPECS[res.heroId];
     this.rewardHeroRig?.dispose();
     this.rewardHeroRig = buildWormRig(0, sp.hat, {
+      showcase: true,
       ui: false,
       bird: sp.bird,
       slot: sp.slot,
@@ -1575,7 +1639,7 @@ export class PlazaStage {
 
       const sq = this.squashSp.step(0, stepDt);
       const sp = HERO_SPECS[this.shownHeroId ?? 'snowball'];
-      const modeMul = isHangar ? 1.04 : 1.0;
+      const modeMul = isHangar ? 1.16 : 1.08;
       const baseSc = 0.96 * sp.bodyScale * modeMul;
       this.captainAnchor.position.set(0, 0.245 + this.jumpY, 0.52);
       this.captainAnchor.scale.setScalar(baseSc);
@@ -1612,6 +1676,7 @@ export class PlazaStage {
   }
 
   dispose(): void {
+    this.sunLight.shadow.dispose();
     this.captainRig?.dispose();
     this.rewardHeroRig?.dispose();
     for (const r of this.squadRigs) r.dispose();

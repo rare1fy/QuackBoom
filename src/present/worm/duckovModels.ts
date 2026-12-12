@@ -3,6 +3,7 @@
 // - 微信小游戏包：externalize 至 `assets/duckov_pack.bin`，不占 4MB 主包 JS 配额，经 `duckovModelsReady` 启动前加载完成
 import * as THREE from 'three';
 import duckovPackSrc from '../../assets/models/duckov_pack.bin';
+import { fitBirdFace } from './birdGeometry';
 
 export interface DuckovSpineMeta {
   y0: number;
@@ -16,6 +17,9 @@ export interface DuckovPartGeo {
   pivot: [number, number, number];
   geo: THREE.BufferGeometry;
   spineMeta?: DuckovSpineMeta;
+  faceNormal?: THREE.Vector3;
+  /** 仅 CPU 使用，按完整连通岛选出近景需要细分的大曲面。 */
+  detailMask?: Uint8Array;
 }
 
 export type DuckovModelParts = Record<string, DuckovPartGeo>;
@@ -135,8 +139,12 @@ function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
     const rigInfo = new Float32Array(vc * 4);
     const partPiv = new Float32Array(vc * 3);
     const spanY = Math.max(0.05, y1 - y0);
+    const detailMask = belly.detailMask = new Uint8Array(vc);
     for (let i = 0; i < vc; i++) {
       const f = footRole.get(roots[i]);
+      // 绿头鸭颅穹和腹部按羽色分岛，二者都保留。腰带和小挂饰不动。
+      const island = stats.get(roots[i])!;
+      if (f || roots[i] === bodyRoot || island.maxY - island.minY > 0.28) detailMask[i] = 1;
       if (f) {
         rigInfo[i * 4] = f.code;
         rigInfo[i * 4 + 1] = 0;
@@ -186,8 +194,12 @@ function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
     }
     const rigInfo = new Float32Array(vc * 4);
     const partPiv = new Float32Array(vc * 3);
+    const detailMask = head.detailMask = new Uint8Array(vc);
     for (let i = 0; i < vc; i++) {
       const e = eyeRole.get(roots[i]);
+      // 军盔和大檐帽的壳体都高于头心且跨越 0.16 m，排除帽带、徽章、眼镜等配件。
+      const island = stats.get(roots[i])!;
+      if (island.maxY - island.minY > 0.16 && island.sumY / island.n > 0.10) detailMask[i] = 1;
       if (e) {
         rigInfo[i * 4] = e.code;
         rigInfo[i * 4 + 1] = 0;
@@ -202,6 +214,7 @@ function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
     }
     head.geo.setAttribute('aRigInfo', new THREE.BufferAttribute(rigInfo, 4));
     head.geo.setAttribute('aPartPivot', new THREE.BufferAttribute(partPiv, 3));
+    fitBirdFace(parts);
   }
 
   // 3) 其余刚性骨骼部位（wingL / wingR / jaw / bandTail / neck）补齐默认属性（partCode = 3）

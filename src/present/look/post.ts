@@ -77,7 +77,8 @@ vec3 prefilter(vec3 c) {
   return min(c * contrib, vec3(6.0));
 }
 void main() {
-  vec2 h = uTexel * 0.5;
+  // 每次双线性采样覆盖 2×2，四个中心相隔两像素，覆盖整个 4×4 输入块。
+  vec2 h = uTexel;
   vec3 c = prefilter(texture2D(tSrc, vUv + vec2(-h.x, -h.y)).rgb)
          + prefilter(texture2D(tSrc, vUv + vec2( h.x, -h.y)).rgb)
          + prefilter(texture2D(tSrc, vUv + vec2(-h.x,  h.y)).rgb)
@@ -365,7 +366,10 @@ void main(){
     vec3 cU = texture2D(tColor, clamp(vUv + vec2(0.0, px.y), vec2(0.001), vec2(0.999))).rgb;
     vec3 cD = texture2D(tColor, clamp(vUv - vec2(0.0, px.y), vec2(0.001), vec2(0.999))).rgb;
     vec3 localAvg = (cL + cR + cU + cD) * 0.25;
-    col = max(col + clamp(col - localAvg, vec3(-0.22), vec3(0.22)) * 0.32, vec3(0.0));
+    // 限制高反差轮廓的锐化，避免小物和眼睛外侧出现黑线、白边。
+    vec3 detail = col - localAvg;
+    float edge = max(max(abs(detail.r), abs(detail.g)), abs(detail.b));
+    col = max(col + detail * (0.26 - 0.32 * smoothstep(0.045, 0.24, edge)), vec3(0.0));
   }
 
   // 合成半分辨率 GTAO/SSCS 彩色接触暗角 + 远空丁达尔阳光束 + 极速 HDR Bloom

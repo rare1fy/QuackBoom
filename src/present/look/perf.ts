@@ -434,7 +434,7 @@ function tileValueNoise(u: number, v: number, period: number, seed: number): num
 }
 
 /**
- * 获取全局共享 128×128 无缝周期软陶/砂岩噪声法线贴图（仅占 64 KB 显存）：
+ * 获取全局共享 128×128 无缝周期软陶/砂岩噪声法线贴图（含 mipmap 约 85 KiB）：
  * - R: 低频宏观起伏（period=8）
  * - G: 高频软陶/砂岩微颗粒（period=24）
  * - B: 预计算微法线梯度 dH/du（0.5 为 0）
@@ -482,9 +482,9 @@ export function getSharedMicroNoiseTex(): THREE.DataTexture {
   const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.minFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = false;
+  tex.generateMipmaps = true;
   tex.needsUpdate = true;
   sharedMicroNoiseTex = tex;
   return tex;

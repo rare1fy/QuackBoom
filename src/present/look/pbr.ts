@@ -328,16 +328,16 @@ export const RENDER_LOOK_PRESETS: Record<RenderLookId, RenderLookPreset> = {
     shader: {
       wrap: 0.05,
       bandSoft: 0.08,
-      shCool: [0.54, 0.67, 0.92],
-      shWarm: [0.88, 0.54, 0.34],
-      shTintAmt: 0.72,
+      shCool: [0.66, 0.78, 0.98],
+      shWarm: [0.97, 0.67, 0.46],
+      shTintAmt: 0.64,
       groundBounce: 0xc27e52,
       bounceAmt: 0.14,
       rimCol: 0xfff3d6,
-      rimAmt: 0.38,
+      rimAmt: 0.32,
       bevelHi: 0.24,
-      specBoost: 1.44,
-      heroSat: 1.09,
+      specBoost: 1.22,
+      heroSat: 1.05,
       charInk: 0.0,
       envSatMul: 0.96,
       envWrap: 0.01,
@@ -356,32 +356,32 @@ export const RENDER_LOOK_PRESETS: Record<RenderLookId, RenderLookPreset> = {
       hiTint: [1.035, 1.00, 0.935],
     },
     plaza: {
-      sunCol: 0xffe8c4,
-      sunInt: 2.68,
-      hemiSky: 0x8cc4f5,
-      hemiGround: 0x8c5b3e,
-      hemiInt: 0.52,
+      sunCol: 0xffefd6,
+      sunInt: 2.85,
+      hemiSky: 0xb8ddff,
+      hemiGround: 0xbe9177,
+      hemiInt: 0.73,
       rimCol: 0xc2e8ff,
-      rimInt: 0.88,
-      lawnTint: 0xdfebd2,
-      foliageTint: 0xdce8ce,
+      rimInt: 1.16,
+      lawnTint: 0xc7ebdc,
+      foliageTint: 0xc4eade,
       skyTint: 0xf7fbff,
       seaTint: 0xf2fcff,
     },
     gallery: {
       backdrop: 0x1e385c,
-      keyCol: 0xffecd4,
-      keyInt: 2.58,
-      hemiSky: 0x98c8f5,
-      hemiGround: 0x8a5d40,
-      hemiInt: 0.54,
+      keyCol: 0xffefda,
+      keyInt: 2.70,
+      hemiSky: 0xb4d9ff,
+      hemiGround: 0xb68968,
+      hemiInt: 0.72,
       rimCol: 0xcceaff,
-      rimInt: 0.92,
+      rimInt: 1.12,
     },
     arena: {
       sunMul: 1.24,
-      hemiMul: 0.48,
-      fillMul: 0.14,
+      hemiMul: 0.59,
+      fillMul: 0.19,
       rimMul: 0.88,
       meadow: {
         skyZenith: 0x1d68c4,
@@ -391,9 +391,9 @@ export const RENDER_LOOK_PRESETS: Record<RenderLookId, RenderLookPreset> = {
         sunColor: 0xffe6c2,
         hemiSky: 0xa6d4fa,
         hemiGround: 0x825136,
-        capTop: 0x5eb844,
-        capRim: 0x3f8c2d,
-        midBands: [0xb87646, 0x995d35, 0x764427],
+        capTop: 0x80ce59,
+        capRim: 0x388e50,
+        midBands: [0xc4875d, 0xaa6949, 0x8b503e],
         deepBands: [0x3c4d68, 0x28354a],
         waterShallow: 0x19b2cc,
         waterDeep: 0x0b4c7a,
@@ -1020,7 +1020,7 @@ export function getSharedPbrMat(opts: PbrVertexMatOpts = {}): THREE.MeshStandard
           float sheenMask = smoothstep(0.46, 0.76, roughnessFactor) * (1.0 - metalnessFactor);
           float sheenVal = f3 * sheenMask * (0.22 + 0.78 * finalLit) * aoDir;
           vec3 sheenCol = mix(baseAlb * 1.12, vec3(1.0, 0.98, 0.93), 0.20);
-          float coatGloss = smoothstep(0.56, 0.18, roughnessFactor) * (1.0 - metalnessFactor * 0.5);
+          float coatGloss = (1.0 - smoothstep(0.18, 0.56, roughnessFactor)) * (1.0 - metalnessFactor * 0.5);
           float coatFres = (f2 * f2) * coatGloss * aoSpec;
           vec3 reflV = reflect(-vDir, nV);
           float cg = clamp(dot(reflV, vec3(-0.422, 0.744, 0.522)), 0.0, 1.0);
@@ -1195,9 +1195,9 @@ void evalActorRig(vec3 inPos, vec3 inNrm, out vec3 outPos, out vec3 outNrm) {
       float ang = -mood;
       rel.y = mix(rel.y, min(rel.y, 0.003) - sgn * rel.x * 0.28, ang * 0.72);
     }
-    rel.x *= esc * (1.0 + blink * 0.18);
-    rel.y *= esc * mix(1.0, 0.10, blink);
-    rel.z *= mix(1.0, 0.86, blink);
+    vec3 eyeScale = vec3(esc * (1.0 + blink * 0.18), esc * mix(1.0, 0.10, blink), mix(1.0, 0.86, blink));
+    rel *= eyeScale;
+    outNrm = normalize(outNrm / eyeScale);
     outPos = aPartPivot + rel + vec3(uEyeLookX * 0.006, uEyeState.w * 0.005, 0.0);
   }
 }
@@ -1467,7 +1467,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
 
     sh.vertexShader =
       SMOOTH_RIG_GLSL_HEADER +
-      'attribute vec2 aPbr;\nattribute float aAo;\nvarying vec2 vPbr;\nvarying float vAo;\nvarying vec3 vWorldNrm;\nvarying vec3 vObjPos;\nvarying mat3 vObjToView;\n' +
+      'attribute vec2 aPbr;\nattribute float aAo;\nvarying vec2 vPbr;\nvarying float vAo;\nvarying float vEye;\nvarying vec3 vObjPos;\nvarying mat3 vObjToView;\n' +
       sh.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
@@ -1475,7 +1475,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
           vec3 _rigPos, _rigNrm;
           evalActorRig(position, objectNormal, _rigPos, _rigNrm);
           objectNormal = _rigNrm;
-          vWorldNrm = normalize(mat3(modelMatrix) * objectNormal);
+          vEye = step(3.5, aRigInfo.x) * (1.0 - smoothstep(0.32, 0.86, uEyeState.x));
           vObjToView = normalMatrix;`,
         )
         .replace(
@@ -1488,7 +1488,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
         );
 
     sh.fragmentShader =
-      'varying vec2 vPbr;\nvarying float vAo;\nvarying vec3 vWorldNrm;\nvarying vec3 vObjPos;\nvarying mat3 vObjToView;\n' +
+      'varying vec2 vPbr;\nvarying float vAo;\nvarying float vEye;\nvarying vec3 vObjPos;\nvarying mat3 vObjToView;\n' +
       'uniform float uRoast;\nuniform float uFlash;\nuniform float uWrap;\nuniform float uBandSoft;\n' +
       'uniform vec3 uShCool;\nuniform vec3 uShWarm;\nuniform float uShTintAmt;\nuniform vec3 uGroundBounce;\nuniform float uBounceAmt;\n' +
       'uniform vec3 uRimCol;\nuniform float uRimAmt;\nuniform float uSpecBoost;\nuniform float uHeroSat;\nuniform float uCharInk;\nuniform sampler2D uMicroTex;\n' +
@@ -1574,7 +1574,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
             vec3 sssTerm = baseAlb * nonMetal * sssCol * (termBand * (0.13 + uWrap * 0.75) + thinEdgeSss * 0.14) * rawAo;
 
             // 克制的底部暖地面反弹光（同样受真实 AO 约束，绝不洗亮脚底缝隙）
-            vec3 wNrm = normalize(vWorldNrm);
+            vec3 wNrm = inverseTransformDirection(nView, viewMatrix);
             float dm0 = clamp(-wNrm.y * 0.70 + 0.25, 0.0, 1.0);
             float downMask = dm0 * sqrt(dm0 + 1e-4);
             vec3 bouncePart = baseAlb * nonMetal * uGroundBounce * downMask * uBounceAmt * 0.62 * aoInd;
@@ -1589,7 +1589,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
             float sheenVal = f3 * sheenMask * (0.22 + 0.78 * finalLit) * aoDir;
             vec3 sheenCol = mix(baseAlb * 1.14, vec3(1.0, 0.98, 0.94), 0.22);
 
-            float coatGloss = smoothstep(0.58, 0.18, roughnessFactor) * (1.0 - metalnessFactor * 0.52);
+            float coatGloss = (1.0 - smoothstep(0.18, 0.58, roughnessFactor)) * (1.0 - metalnessFactor * 0.52);
             float coatFres = (f2 * f2) * coatGloss * aoSpec;
             vec3 reflV = reflect(-vDir, nView);
             float ck = clamp(dot(reflV, vec3(-0.419, 0.758, 0.499)), 0.0, 1.0);
@@ -1602,6 +1602,14 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
             float rimRaw = mix(f3, f2, uBandSoft * 0.65) * topSide * aoDir;
             float rimVal = mix(rimRaw, smoothstep(0.22, 0.44, rimRaw) * 0.85, uBandSoft * 0.65);
             outCol += uRimCol * rimVal * uRimAmt * ${isUi ? '0.68' : '0.88'} * (0.45 + 0.55 * baseAlb);
+
+            // 眼睛反射一块宽窗光。反射随转头和眨眼变化。
+            if (vEye > 0.0) {
+              float catchLight = smoothstep(0.84, 0.975, dot(reflV, vec3(-0.46, 0.53, 0.712)));
+              float sky = smoothstep(0.10, 0.90, reflV.y);
+              vec3 glass = min(outCol, vec3(0.028)) + vec3(0.043, 0.082, 0.13) * sky;
+              outCol = mix(outCol, glass + vec3(1.45, 1.54, 1.60) * catchLight, vEye);
+            }
 
             if (uCharInk > 0.01) {
               float sil = smoothstep(0.56, 0.80, f1);
