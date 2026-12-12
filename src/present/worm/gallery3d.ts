@@ -455,7 +455,9 @@ export class WormGallery {
       if (!parts) continue;
       for (const mesh of rig.meshes) {
         const part = parts[mesh.name];
-        if (part) mesh.geometry = PERF.tier === 'smooth' ? part.geo : showcaseGeometry(mesh.name, part);
+        // 十人同屏时单片飞羽只有数个像素，沿用雕塑网格，避免重复细分遮挡的肩根与内侧。
+        if (part) mesh.geometry = PERF.tier === 'smooth' || mesh.name === 'wingL' || mesh.name === 'wingR'
+          ? part.geo : showcaseGeometry(mesh.name, part);
       }
     }
   }

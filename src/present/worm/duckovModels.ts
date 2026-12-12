@@ -44,7 +44,8 @@ function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
   const zHead = head.pivot[2] - belly.pivot[2];
   const isGoose = yHead > 0.48;
   const y0 = isGoose ? 0.21 : 0.155;
-  const y1 = isGoose ? 0.53 : 0.275;
+  // 下巴已收至胸颈上方，整张脸在颈部动作中与眼睛、喙保持相同变形。
+  const y1 = isGoose ? yHead - 0.10 : 0.253;
   belly.spineMeta = { y0, y1, yHead, zHead, isGoose };
 
   const buildComps = (geo: THREE.BufferGeometry) => {
@@ -188,7 +189,7 @@ function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
       const avgR = st.sumR / st.n;
       const avgG = st.sumG / st.n;
       const avgB = st.sumB / st.n;
-      if (avgR < 0.025 && avgG < 0.025 && avgB < 0.025 && cz > 0.06 && Math.abs(cx) > 0.03 && st.n < 220) {
+      if (avgR < 0.025 && avgG < 0.025 && avgB < 0.025 && cz > 0.06 && Math.abs(cx) > 0.03 && st.n >= 60 && st.n < 220) {
         eyeRole.set(r, { code: cx > 0 ? 4 : 5, px: cx, py: cy, pz: cz });
       }
     }

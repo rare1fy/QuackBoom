@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { Vector3 } from 'three';
+import { Box3, Vector3 } from 'three';
 import { EMOTE_IDS } from '../src/core/worm/cosmetics';
 import {
   CharacterLifeClock,
@@ -74,6 +74,43 @@ describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () =>
       }
       expect(eyeLVerts, `${cid} eyeL`).toBeGreaterThanOrEqual(60);
       expect(eyeRVerts, `${cid} eyeR`).toBeGreaterThanOrEqual(60);
+    }
+  });
+
+  it('12 名角色的双眼各有独立枢轴，左右对称、尺寸足够且眉心高于眼心', () => {
+    for (const id of ALL_CHAR_IDS) {
+      const { head, browL, browR } = getDuckovModel(id)!;
+      const { position, aRigInfo, aPartPivot } = head.geo.attributes;
+      const [left, right] = [4, 5].map(role => {
+        const label = id + (role === 4 ? ' 左眼' : ' 右眼');
+        const bounds = new Box3();
+        const point = new Vector3();
+        const pivot = new Vector3();
+        const pivots = new Set<string>();
+        for (let i = 0; i < position.count; i++) {
+          if (aRigInfo.getX(i) !== role) continue;
+          bounds.expandByPoint(point.fromBufferAttribute(position, i));
+          pivot.fromBufferAttribute(aPartPivot, i);
+          pivots.add(pivot.toArray().join(','));
+        }
+        expect(pivots.size, label + ' 枢轴数量').toBe(1);
+        const span = bounds.getSize(new Vector3());
+        expect(span.y, label + ' 高度').toBeGreaterThanOrEqual(0.065);
+        expect(span.x, label + ' 宽度').toBeGreaterThanOrEqual(0.045);
+        // 双眼坐标相对于 head，眉毛枢轴相对于角色原点。
+        pivot.add(new Vector3(...head.pivot));
+        const brow = role === 4 ? browL : browR;
+        expect(brow.pivot[1], label + ' 眉心高度').toBeGreaterThan(pivot.y);
+        return pivot;
+      });
+      expect(left.x, id + ' 左眼位置').toBeGreaterThan(0);
+      expect(right.x, id + ' 右眼位置').toBeLessThan(0);
+      expect(left.x, id + ' 左右镜像').toBeCloseTo(-right.x, 2);
+      expect(left.y, id + ' 眼心高度').toBeCloseTo(right.y, 2);
+      expect(left.z, id + ' 眼心深度').toBeCloseTo(right.z, 2);
+      const distance = left.distanceTo(right);
+      expect(distance, id + ' 眼距').toBeGreaterThan(0.135);
+      expect(distance, id + ' 眼距').toBeLessThan(0.26);
     }
   });
 

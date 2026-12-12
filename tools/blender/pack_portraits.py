@@ -4,7 +4,9 @@ Composite the 6 transparent Blender 5.2 hero bust renders into `src/assets/ui/br
 with a crisp dark Brawl-Stars-style comic sticker outline and vibrant color polish.
 """
 
+import argparse
 import os
+from pathlib import Path
 from PIL import Image, ImageEnhance, ImageFilter
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -67,16 +69,30 @@ def style_portrait(img: Image.Image) -> Image.Image:
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--staged", type=Path, help="Use rebuild_cast.py's external --out directory, without a preview")
+    args = parser.parse_args()
+    raw_dir = RAW_DIR
+    webp = OUT_WEBP
+    if args.staged:
+        staged = args.staged.resolve()
+        target = staged / "brawl_portraits.webp"
+        if staged.is_relative_to(Path(ROOT).resolve()) or target.exists() or target.is_symlink():
+            parser.error("--staged requires a new atlas path outside the checkout")
+        raw_dir = staged / "portraits_raw"
+        webp = target
+
     atlas = Image.new("RGBA", (CELL * 3, CELL * 2), (0, 0, 0, 0))
     for hero_id, col, row in ORDER:
-        p = os.path.join(RAW_DIR, f"{hero_id}.png")
-        im = Image.open(p)
-        styled = style_portrait(im)
+        p = os.path.join(raw_dir, f"{hero_id}.png")
+        with Image.open(p) as im:
+            styled = style_portrait(im)
         atlas.paste(styled, (col * CELL, row * CELL), styled)
 
-    atlas.save(OUT_WEBP, format="WEBP", quality=92, method=6)
-    atlas.save(OUT_PREVIEW, format="PNG")
-    print(f"[Portraits] Packed 6 Blender portraits -> {OUT_WEBP} ({os.path.getsize(OUT_WEBP) / 1024:.1f} KB)")
+    atlas.save(webp, format="WEBP", quality=92, method=6)
+    if not args.staged:
+        atlas.save(OUT_PREVIEW, format="PNG")
+    print(f"[Portraits] Packed 6 Blender portraits -> {webp} ({os.path.getsize(webp) / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":

@@ -999,7 +999,7 @@ function getDuckovBrowMat(): THREE.Material {
 function getDuckovBrowGeo(): THREE.BufferGeometry {
   if (!sharedDuckovBrowGeo) {
     // Sleek rounded soft-clay pill bar along X, matching Blender's minimalist stick eyebrow (1 shared InstancedMesh = 1 DC!)
-    const g = new THREE.CapsuleGeometry(0.0068, 0.050, 4, 8);
+    const g = new THREE.CapsuleGeometry(0.0085, 0.054, 4, 8);
     g.rotateZ(Math.PI / 2);
     sharedDuckovBrowGeo = g;
   }
@@ -1011,24 +1011,34 @@ function getDuckovBrowRestEuler(charId: string): {
   r: [number, number, number];
   scaleX: number;
 } {
-  // Right-handed Three.js (+X = char left, +Y = up, +Z = forward):
-  // +Z rot tilts +X end UP (so for left brow at +X: +Z tilts outer UP / inner DOWN = fierce \ / !)
-  const yaw = 0.38; // wrap snugly along curved forehead
+  // +X 是角色左眉，正角抬高 +X 一端。局部倾角与额头贴合角、表情动画分开。
+  const rest = (leftDeg: number, rightDeg: number, scaleX = 1): ReturnType<typeof getDuckovBrowRestEuler> => ({
+    l: [0, 0.38, THREE.MathUtils.degToRad(leftDeg)],
+    r: [0, -0.38, THREE.MathUtils.degToRad(rightDeg)],
+    scaleX,
+  });
   switch (charId) {
     case 'char:duck_snowball':
+      return rest(5, -22);
     case 'char:duck_chonker':
-      return { l: [0, yaw, 0], r: [0, -yaw, 0], scaleX: 0.94 };
+      return rest(-9, -5);
     case 'char:duck_squeaky':
-      return { l: [0, yaw, -0.22], r: [0, -yaw, 0.22], scaleX: 0.80 };
+      return rest(-6, 7, 0.92);
     case 'char:duck_mallard':
-      return { l: [0, yaw, 0.42], r: [0, -yaw, -0.42], scaleX: 0.96 };
+      return rest(21, -17);
     case 'char:goose_white_boss':
-      return { l: [0, yaw, -0.22], r: [0, -yaw, 0.05], scaleX: 0.74 };
+      return rest(18, 1, 0.92);
     case 'char:goose_lion_king':
-      return { l: [0, yaw, 0.24], r: [0, -yaw, -0.24], scaleX: 0.76 };
+      return rest(14, -11, 0.94);
+    case 'char:goose_enemy_1':
+    case 'char:goose_boss_red':
+      return rest(-5, -23);
+    case 'char:goose_enemy_2':
+      return rest(23, -11, 0.94);
+    case 'char:goose_boss_emperor':
+      return rest(24, -22, 1.12);
     default:
-      // Enemy geese, red boss, emperor boss: fierce V-scowl (\ /) sized flush to sleek goose forehead
-      return { l: [0, yaw, 0.40], r: [0, -yaw, -0.40], scaleX: 0.80 };
+      return rest(20, -18, 0.94);
   }
 }
 

@@ -50,10 +50,10 @@ export function fitBirdFace({ belly, head, browL, browR }: DuckovModelParts): vo
         pivot.fromBufferAttribute(aPartPivot, i);
         const surface = forehead(pivot.x + head.pivot[0], pivot.y + head.pivot[1]);
         if (!surface) break;
-        // 先抵消导出时反向的 22°，再对准该侧脸部切平面，保留原有圆眼 / 半睁眼造型。
+        // 抵消雕塑时的眼球外转角，再按每一侧脸颊的实际切面校准朝向。
         rotation.setFromUnitVectors(new THREE.Vector3(0, 0, 1), surface.normal)
           .multiply(new THREE.Quaternion().setFromAxisAngle(
-            new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(22) * aRigInfo.getW(i),
+            new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(-24) * aRigInfo.getW(i),
           ));
         shiftZ = surface.z + 0.003 - head.pivot[2] - pivot.z;
         fitted = true;

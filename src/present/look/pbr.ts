@@ -1183,19 +1183,26 @@ void evalActorRig(vec3 inPos, vec3 inNrm, out vec3 outPos, out vec3 outNrm) {
     // 4 = 左眼, 5 = 右眼：围绕各自眼心做自然眨眼、开心眯眼、怒目斜压与眼神微扫！
     float blink = clamp(uEyeState.x, 0.0, 1.0);
     float mood = clamp(uEyeState.y, -1.0, 1.0);
-    float esc = max(0.55, uEyeState.z);
+    float esc = mix(1.0, uEyeState.z, 0.38);
     float sgn = aRigInfo.w;
     vec3 rel = outPos - aPartPivot;
+    float squash = 1.0;
+    float slope = 0.0;
     if (mood > 0.01) {
-      // 开心弯眼眯笑 (^ ^)
-      float arch = 1.0 - clamp(abs(rel.x) / 0.022, 0.0, 1.0);
-      rel.y = mix(rel.y, max(rel.y * 0.48, -0.002) + (arch * 0.007 - 0.001), mood);
+      // 大眼半宽约 36 mm。用连续弧线弯起眼角，避免原先压平下半球造成叠面。
+      float q = rel.x / 0.036;
+      squash = 1.0 - 0.70 * mood;
+      slope = -0.60 * q * mood;
+      rel.y = rel.y * squash + (0.007 - 0.0108 * q * q) * mood;
     } else if (mood < -0.01) {
-      // 蓄力/凶狠压眼
-      float ang = -mood;
-      rel.y = mix(rel.y, min(rel.y, 0.003) - sgn * rel.x * 0.28, ang * 0.72);
+      // 压低上半球，保留下眼缘轮廓。
+      squash = 1.0 + 0.50 * mood * step(0.0, rel.y);
+      slope = sgn * mood * 0.21;
+      rel.y = rel.y * squash + slope * rel.x;
     }
-    vec3 eyeScale = vec3(esc * (1.0 + blink * 0.18), esc * mix(1.0, 0.10, blink), mix(1.0, 0.86, blink));
+    outNrm.y /= squash;
+    outNrm.x -= slope * outNrm.y;
+    vec3 eyeScale = vec3(esc * (1.0 + blink * 0.08), esc * mix(1.0, 0.085, blink), mix(1.0, 0.86, blink));
     rel *= eyeScale;
     outNrm = normalize(outNrm / eyeScale);
     outPos = aPartPivot + rel + vec3(uEyeLookX * 0.006, uEyeState.w * 0.005, 0.0);
@@ -1467,7 +1474,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
 
     sh.vertexShader =
       SMOOTH_RIG_GLSL_HEADER +
-      'attribute vec2 aPbr;\nattribute float aAo;\nvarying vec2 vPbr;\nvarying float vAo;\nvarying float vEye;\nvarying vec3 vObjPos;\nvarying mat3 vObjToView;\n' +
+      'attribute vec2 aPbr;\nattribute float aAo;\nvarying vec2 vPbr;\nvarying float vAo;\nvarying vec4 vEye;\nvarying vec3 vObjPos;\nvarying mat3 vObjToView;\n' +
       sh.vertexShader
         .replace(
           '#include <beginnormal_vertex>',
@@ -1475,7 +1482,13 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
           vec3 _rigPos, _rigNrm;
           evalActorRig(position, objectNormal, _rigPos, _rigNrm);
           objectNormal = _rigNrm;
-          vEye = step(3.5, aRigInfo.x) * (1.0 - smoothstep(0.32, 0.86, uEyeState.x));
+          vEye = vec4(0.0);
+          if (aRigInfo.x > 3.5) {
+            // 在视平面内量取未眨眼时相对眼心的距离，单位为眼半高，转身时左右眼共享光向。
+            vec3 toEye = mat3(modelViewMatrix) * (position - aPartPivot);
+            float halfHeight = max(length(modelViewMatrix[1].xyz) * 0.0435, 1e-6);
+            vEye = vec4(toEye.xy / halfHeight, 1.0, 1.0 - smoothstep(0.28, 0.82, uEyeState.x));
+          }
           vObjToView = normalMatrix;`,
         )
         .replace(
@@ -1488,7 +1501,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
         );
 
     sh.fragmentShader =
-      'varying vec2 vPbr;\nvarying float vAo;\nvarying float vEye;\nvarying vec3 vObjPos;\nvarying mat3 vObjToView;\n' +
+      'varying vec2 vPbr;\nvarying float vAo;\nvarying vec4 vEye;\nvarying vec3 vObjPos;\nvarying mat3 vObjToView;\n' +
       'uniform float uRoast;\nuniform float uFlash;\nuniform float uWrap;\nuniform float uBandSoft;\n' +
       'uniform vec3 uShCool;\nuniform vec3 uShWarm;\nuniform float uShTintAmt;\nuniform vec3 uGroundBounce;\nuniform float uBounceAmt;\n' +
       'uniform vec3 uRimCol;\nuniform float uRimAmt;\nuniform float uSpecBoost;\nuniform float uHeroSat;\nuniform float uCharInk;\nuniform sampler2D uMicroTex;\n' +
@@ -1603,12 +1616,21 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
             float rimVal = mix(rimRaw, smoothstep(0.22, 0.44, rimRaw) * 0.85, uBandSoft * 0.65);
             outCol += uRimCol * rimVal * uRimAmt * ${isUi ? '0.68' : '0.88'} * (0.45 + 0.55 * baseAlb);
 
-            // 眼睛反射一块宽窗光。反射随转头和眨眼变化。
-            if (vEye > 0.0) {
-              float catchLight = smoothstep(0.84, 0.975, dot(reflV, vec3(-0.46, 0.53, 0.712)));
+            // 主窗光和小反光随眼球形变一起收窄，眨眼时只留下深色眼线。
+            if (vEye.z > 0.0) {
+              vec2 key = vec2(-0.46, 0.53);
+              #if NUM_DIR_LIGHTS > 0
+                key += 0.58 * directionalLights[0].direction.xy;
+              #endif
+              key = normalize(key);
+              vec2 spot = vEye.xy - key * 0.36;
+              vec2 second = spot - vec2(key.y, -key.x) * 0.39;
+              float aa = clamp(0.48 * fwidth(vEye.x), 0.025, 0.22);
+              float mainLight = 1.0 - smoothstep(0.235 - aa, 0.235 + aa, length(spot));
+              float fillLight = 1.0 - smoothstep(0.095 - aa, 0.095 + aa, length(second));
               float sky = smoothstep(0.10, 0.90, reflV.y);
               vec3 glass = min(outCol, vec3(0.028)) + vec3(0.043, 0.082, 0.13) * sky;
-              outCol = mix(outCol, glass + vec3(1.45, 1.54, 1.60) * catchLight, vEye);
+              outCol = glass + vec3(1.45, 1.54, 1.60) * (mainLight + fillLight * 0.38) * vEye.w;
             }
 
             if (uCharInk > 0.01) {
@@ -1622,7 +1644,7 @@ export function createSmoothActorPbrMat(isUi = false): ActorPbrMaterial {
           #include <opaque_fragment>`,
         );
   };
-  mat.customProgramCacheKey = () => `worm_actor_smooth_pbr_v5_${isUi ? 'ui' : 'w'}`;
+  mat.customProgramCacheKey = () => `worm_actor_smooth_pbr_v6_${isUi ? 'ui' : 'w'}`;
   return mat;
 }
 

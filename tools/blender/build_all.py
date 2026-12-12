@@ -22,10 +22,6 @@ ASSETS_OUT = os.path.join(ROOT_DIR, "docs", "blender_assets")
 PORTRAITS_RAW = os.path.join(ASSETS_OUT, "portraits_raw")
 PACK_OUT = os.path.join(ROOT_DIR, "src", "assets", "models", "duckov_pack.bin")
 
-os.makedirs(ASSETS_OUT, exist_ok=True)
-os.makedirs(PORTRAITS_RAW, exist_ok=True)
-os.makedirs(os.path.dirname(PACK_OUT), exist_ok=True)
-
 from duckov_common import (
     reset_scene,
     write_dkv1_pack,
@@ -92,7 +88,24 @@ def render_single_view(cam_loc, target, out_path, res_x=420, res_y=460, lens=55.
     bpy.data.cameras.remove(cam_data, do_unlink=True)
 
 
+def render_portrait(cid, raw_dir):
+    """Render the current, studio-lit hero with the same framing in both pipelines."""
+    hero_key, bust_z, pdist = HERO_PORTRAIT_MAP[cid]
+    port_p = os.path.join(raw_dir, f"{hero_key}.png")
+    render_single_view(
+        (-0.46 * pdist, -0.95 * pdist, bust_z + 0.10),
+        (0.0, -0.04, bust_z),
+        port_p,
+        res_x=320,
+        res_y=320,
+        lens=64.0,
+        transparent=True,
+    )
+    print(f"[Portrait] Rendered {hero_key} -> {port_p}")
+
+
 def main():
+    os.makedirs(PORTRAITS_RAW, exist_ok=True)
     pack_only = os.environ.get("DKV_PACK_ONLY", "0") == "1"
     models_pack = {}
     char_panels = []
@@ -125,19 +138,7 @@ def main():
 
         # Also render transparent 3/4 hero bust portrait for the 6 playable heroes!
         if cid in HERO_PORTRAIT_MAP:
-            hero_key, bust_z, pdist = HERO_PORTRAIT_MAP[cid]
-            port_p = os.path.join(PORTRAITS_RAW, f"{hero_key}.png")
-            # Face slightly right (+X) in 3/4 portrait just like original portraits!
-            render_single_view(
-                (-0.46 * pdist, -0.95 * pdist, bust_z + 0.10),
-                (0.0, -0.04, bust_z),
-                port_p,
-                res_x=320,
-                res_y=320,
-                lens=64.0,
-                transparent=True,
-            )
-            print(f"[Portrait] Rendered {hero_key} -> {port_p}")
+            render_portrait(cid, PORTRAITS_RAW)
 
     # ---------------------------------------------------------------- 2. Build & Pack All 14 Weapons + 5 Unique Projectiles
     # (`proj:dynamite` & `proj:sheep` alias to `weap:dynamite` & `weap:sheep` in duckovModels.ts, saving 71 KB!)
