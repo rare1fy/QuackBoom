@@ -3,57 +3,21 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BirdKind, WeaponId } from '../../core/worm/data';
 import { scene, V3 } from '../engine/world';
-import {
-  ACTOR_ROUND,
-  cycleActorRoundMode,
-  cycleRenderLook,
-  getActorRoundLabel,
-  getRenderLookPreset,
-  getSharedPbrMat,
-  RENDER_LOOK,
-  type RenderLookPreset,
-} from '../look/pbr';
+import { getRenderLookPreset, type RenderLookPreset } from '../look/pbr';
 import { PERF } from '../look/perf';
 import { getDuckovModel } from './duckovModels';
 import { showcaseGeometry } from './birdGeometry';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
-import {
-  BS_GREEN_BOT,
-  BS_GREEN_LIP,
-  BS_GREEN_TOP,
-  BS_PURPLE_BOT,
-  BS_PURPLE_LIP,
-  BS_PURPLE_TOP,
-  BS_SKY_BOT,
-  BS_SKY_LIP,
-  BS_SKY_TOP,
-  BS_YELLOW_BOT,
-  BS_YELLOW_LIP,
-  BS_YELLOW_TOP,
-  BrawlQuad,
-  drawBrawlIcon,
-  drawBrawlText,
-  drawSkewPanel,
-  drawVectorChevron,
-} from './brawlUiKit';
-import {
-  BRASS,
-  BRASS_BRIGHT,
-  BRASS_DARK,
-  PINE_MID,
-  PINE_WARM,
-  WALNUT,
-} from './uiKit';
+import { BrawlQuad } from './brawlUiKit';
+import { CREAM, INK, SUN, icon, islandSize, label, panel, stamp } from './islandUi';
 import { applyShowcaseWeaponPose, buildWormRig, type WormRig } from './wormBody';
 import { CharacterLifeClock, dampExp, updateShowcaseRig } from './charAnim';
 
 export const GALLERY_ORIGIN = new THREE.Vector3(0, 36.0, 0);
 
 interface LineupEntry {
-  key: string;
   title: string;
-  sub: string;
   team: 0 | 1;
   bird: BirdKind;
   slot: number;
@@ -66,9 +30,7 @@ interface LineupEntry {
 // 上层的两只高个子分列左右，给标题和中间四只鸭子的帽顶留空。
 const HEROES: LineupEntry[] = [
   {
-    key: 'd4',
-    title: '叛逆白霸 · 史诗统帅',
-    sub: '战术肥鸭帮 · 弹跳破片雷',
+    title: '叛逆白霸',
     team: 0,
     bird: 'goose',
     slot: 0,
@@ -76,9 +38,7 @@ const HEROES: LineupEntry[] = [
     weapon: 'grenade',
   },
   {
-    key: 'd0',
-    title: '雪球队长 · 均衡炮手',
-    sub: '战术肥鸭帮 · 迎风火箭筒',
+    title: '雪球队长',
     team: 0,
     bird: 'duck',
     slot: 0,
@@ -86,9 +46,7 @@ const HEROES: LineupEntry[] = [
     weapon: 'bazooka',
   },
   {
-    key: 'd1',
-    title: '尖叫小黄 · 散射奇兵',
-    sub: '战术肥鸭帮 · 散花香蕉弹',
+    title: '尖叫小黄',
     team: 0,
     bird: 'duck',
     slot: 1,
@@ -96,9 +54,7 @@ const HEROES: LineupEntry[] = [
     weapon: 'banana',
   },
   {
-    key: 'd2',
-    title: '绿头猛男 · 重火突击',
-    sub: '战术肥鸭帮 · 双响破墙铳',
+    title: '绿头猛男',
     team: 0,
     bird: 'duck',
     slot: 2,
@@ -106,9 +62,7 @@ const HEROES: LineupEntry[] = [
     weapon: 'shotgun',
   },
   {
-    key: 'd3',
-    title: '铁锅墩墩 · 重甲前锋',
-    sub: '战术肥鸭帮 · 击飞棒球棍',
+    title: '铁锅墩墩',
     team: 0,
     bird: 'duck',
     slot: 3,
@@ -116,9 +70,7 @@ const HEROES: LineupEntry[] = [
     weapon: 'bat',
   },
   {
-    key: 'g2',
-    title: '潮汕狮王 · 传奇统帅',
-    sub: '战术肥鸭帮 · 投诚重装鹅王',
+    title: '潮汕狮王',
     team: 0,
     bird: 'goose',
     slot: 1,
@@ -129,9 +81,7 @@ const HEROES: LineupEntry[] = [
 
 const GEESE: LineupEntry[] = [
   {
-    key: 'g0',
-    title: '村口恶鹅 · 巡逻先锋',
-    sub: '村霸大鹅帮 · 弹跳破片雷',
+    title: '村口恶鹅',
     team: 1,
     bird: 'goose',
     slot: 0,
@@ -139,9 +89,7 @@ const GEESE: LineupEntry[] = [
     weapon: 'grenade',
   },
   {
-    key: 'g5',
     title: '瞭望灰鹅',
-    sub: '村霸大鹅帮',
     team: 1,
     bird: 'goose',
     slot: 1,
@@ -149,9 +97,7 @@ const GEESE: LineupEntry[] = [
     weapon: null,
   },
   {
-    key: 'g1',
-    title: '铁嘴护院 · 爆破恶鹅',
-    sub: '村霸大鹅帮 · 高爆红雷管',
+    title: '铁嘴护院',
     team: 1,
     bird: 'goose',
     slot: 2,
@@ -159,9 +105,7 @@ const GEESE: LineupEntry[] = [
     weapon: 'dynamite',
   },
   {
-    key: 'g6',
     title: '铁舰船长',
-    sub: '村霸大鹅帮',
     team: 1,
     bird: 'goose',
     slot: 3,
@@ -169,9 +113,7 @@ const GEESE: LineupEntry[] = [
     weapon: null,
   },
   {
-    key: 'g3',
-    title: '首领 · 红包村霸',
-    sub: '第3关守关王 · 高塔巨鹅',
+    title: '红包村霸',
     team: 1,
     bird: 'goose',
     slot: 1,
@@ -181,9 +123,7 @@ const GEESE: LineupEntry[] = [
     weapon: null,
   },
   {
-    key: 'g7',
-    title: '首领 · 灰面狮爷',
-    sub: '第6关守关王 · 钢塔吊机井',
+    title: '灰面狮爷',
     team: 1,
     bird: 'goose',
     slot: 1,
@@ -193,9 +133,7 @@ const GEESE: LineupEntry[] = [
     weapon: null,
   },
   {
-    key: 'g8',
-    title: '首领 · 法老金鹅',
-    sub: '第9关守关王 · 法老金字塔',
+    title: '法老金鹅',
     team: 1,
     bird: 'goose',
     slot: 1,
@@ -205,9 +143,7 @@ const GEESE: LineupEntry[] = [
     weapon: null,
   },
   {
-    key: 'g4',
-    title: '终局首领 · 吞天鹅皇',
-    sub: '第12关最终王 · 熔岩鹅皇',
+    title: '吞天鹅皇',
     team: 1,
     bird: 'goose',
     slot: 1,
@@ -232,12 +168,16 @@ const LINEUP_SPECS = ROWS.flatMap(({ entries, y, z, scale }) =>
   })),
 );
 
-const VIEW_PRESETS: Array<{ name: string; yaw: number | null }> = [
-  { name: '视角：3/4 斜侧视', yaw: 0.56 },
-  { name: '视角：90° 纯正侧视', yaw: 1.48 },
-  { name: '视角：正前视', yaw: 0.0 },
-  { name: '视角：360° 自动慢转', yaw: null },
+const VIEW_PRESETS = [
+  { name: '斜侧', yaw: 0.56 },
+  { name: '正面', yaw: 0 },
+  { name: '侧面', yaw: Math.PI / 2 },
+  { name: '背面', yaw: Math.PI },
+  { name: '旋转', yaw: null },
 ];
+const VIEW_CELL = 114;
+const VIEW_WIDTH = VIEW_CELL * VIEW_PRESETS.length;
+const WALL_TINT = new THREE.Color(0x388e9f);
 
 export class WormGallery {
   on = false;
@@ -262,18 +202,14 @@ export class WormGallery {
 
   private qHeader: BrawlQuad;
   private qBack: BrawlQuad;
-  private qLook: BrawlQuad;
-  private qRound: BrawlQuad;
   private qView: BrawlQuad;
   private qNameTags: BrawlQuad[] = [];
-  private backSp = new Spring(300, 18);
-  private lookSp = new Spring(300, 18);
-  private roundSp = new Spring(300, 18);
+  private qDragHint: BrawlQuad;
+  private hasDragged = false;
   private viewSp = new Spring(300, 18);
 
   private W = 1280;
   private H = 720;
-  private k = 1;
 
   private dragging = false;
   private dragPid = -1;
@@ -290,8 +226,7 @@ export class WormGallery {
     this.buildWorldStage();
     this.qHeader = new BrawlQuad(L.text.scene, 24);
     this.qBack = new BrawlQuad(L.text.scene, 25);
-    this.qLook = new BrawlQuad(L.text.scene, 25);
-    this.qRound = new BrawlQuad(L.text.scene, 25);
+    this.qDragHint = new BrawlQuad(L.text.scene, 24);
     this.qView = new BrawlQuad(L.text.scene, 25);
     this.qNameTags = ROWS.map(() => new BrawlQuad(L.text.scene, 23));
 
@@ -314,7 +249,7 @@ export class WormGallery {
       this.studioRim.intensity = g.rimInt;
     }
     if (this.backdropMat) {
-      this.backdropMat.color.setHex(g.backdrop);
+      this.backdropMat.color.setHex(g.backdrop).lerp(WALL_TINT, .7);
     }
   }
 
@@ -355,11 +290,12 @@ export class WormGallery {
     this.studioRim.target.position.set(0, 35.6, 0);
     this.worldRoot.add(this.studioHemi, this.studioKey, this.studioKey.target, this.studioRim, this.studioRim.target);
 
-    // 真实 PBR 展柜材质：拉丝哑金转台 + 深胡桃木/暖松木层板 + 柔和顶部聚光渐变天鹅绒深蓝背墙
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xe6b53a, roughness: 0.30, metalness: 0.84 });
-    const darkWalnutMat = new THREE.MeshStandardMaterial({ color: 0x452818, roughness: 0.72, metalness: 0.04 });
-    const warmPineMat = new THREE.MeshStandardMaterial({ color: 0xc89662, roughness: 0.68, metalness: 0.02 });
-    this.backdropMat = new THREE.MeshStandardMaterial({ color: gp.backdrop, roughness: 0.92, metalness: 0.0 });
+    // 海蓝墙面保留设置中的光照差异，降低台座反光，避免抢过角色轮廓。
+    const padMat = new THREE.MeshStandardMaterial({ color: 0xffedb3, roughness: 0.62 });
+    const shelfMat = new THREE.MeshStandardMaterial({ color: 0x114d5e, roughness: 0.78 });
+    const topMat = new THREE.MeshStandardMaterial({ color: 0xfff4d4, roughness: 0.75 });
+    const wallColor = new THREE.Color(gp.backdrop).lerp(WALL_TINT, .7);
+    this.backdropMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.92 });
     this.backdropMat.onBeforeCompile = sh => {
       sh.vertexShader = 'varying vec2 vGalUv;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGalUv = uv;');
       sh.fragmentShader =
@@ -370,10 +306,10 @@ export class WormGallery {
           // 展柜背景顶部聚光
           vec2 gq = vGalUv - vec2(0.5, 0.58);
           float spot = exp(-dot(gq * vec2(1.4, 1.9), gq * vec2(1.4, 1.9)) * 2.2);
-          diffuseColor.rgb *= mix(0.56, 1.38, spot);`,
+          diffuseColor.rgb *= mix(0.6, 1.16, spot);`,
         );
     };
-    this.backdropMat.customProgramCacheKey = () => 'gallery_velvet_wall_v1';
+    this.backdropMat.customProgramCacheKey = () => 'gallery_island_wall_v1';
 
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(12, 6.6, 0.18), this.backdropMat);
     backWall.position.set(0, 35.92, -0.78);
@@ -382,40 +318,20 @@ export class WormGallery {
     this.worldRoot.add(backWall);
     this.stageMeshes.push(backWall);
 
-    // 按材质静态合批胡桃木长台、黄铜饰条与暖松木台面（3 Draw Calls 替代 8 Draw Calls！）
-    const walnutGeos: THREE.BufferGeometry[] = [];
-    const brassGeos: THREE.BufferGeometry[] = [];
-    const pineGeos: THREE.BufferGeometry[] = [];
-    const pushBox = (list: THREE.BufferGeometry[], w: number, h: number, d: number, x: number, y: number, z: number) => {
-      const g = new THREE.BoxGeometry(w, h, d);
-      g.translate(x, y, z);
-      list.push(g);
-    };
-    pushBox(brassGeos, 7.02, 0.1, 0.28, 0, 37.84, -0.74);
-    pushBox(walnutGeos, 7.02, 0.12, 0.95, 0, 34.04, -0.2);
-
-    for (const { y, z: sz } of ROWS) {
-      const sy = y - 0.08;
-      const sw = SHELF_WIDTH;
-      pushBox(walnutGeos, sw, 0.11, 0.78, 0, sy, sz);
-      pushBox(brassGeos, sw + 0.04, 0.032, 0.81, 0, sy + 0.045, sz);
-      pushBox(pineGeos, sw - 0.08, 0.025, 0.72, 0, sy + 0.062, sz);
+    // 每种材质仅绘制一次。保留原来的两层站位，移除金属边条和顶底横梁。
+    for (const [mat, height, offset] of [[shelfMat, 0.095, -0.078], [topMat, 0.025, -0.018]] as const) {
+      const slabs = ROWS.map(({ y, z }) =>
+        new THREE.BoxGeometry(SHELF_WIDTH, height, 0.78).translate(0, y + offset, z));
+      const shelf = new THREE.Mesh(mergeGeometries(slabs, false)!, mat);
+      for (const slab of slabs) slab.dispose();
+      shelf.receiveShadow = true;
+      this.worldRoot.add(shelf);
+      this.stageMeshes.push(shelf);
     }
-
-    const addMerged = (geos: THREE.BufferGeometry[], mat: THREE.Material, recvShadow: boolean) => {
-      const m = new THREE.Mesh(mergeGeometries(geos, false)!, mat);
-      for (const g of geos) g.dispose();
-      m.receiveShadow = recvShadow;
-      this.worldRoot.add(m);
-      this.stageMeshes.push(m);
-    };
-    addMerged(walnutGeos, darkWalnutMat, true);
-    addMerged(brassGeos, brassMat, false);
-    addMerged(pineGeos, warmPineMat, true);
 
     // 所有转盘底座使用同一份几何。
     const padGeo = new THREE.CylinderGeometry(0.32, 0.35, 0.052, 24);
-    const padInst = new THREE.InstancedMesh(padGeo, brassMat, LINEUP_SPECS.length);
+    const padInst = new THREE.InstancedMesh(padGeo, padMat, LINEUP_SPECS.length);
     padInst.receiveShadow = true;
     const _pm4 = new THREE.Matrix4();
     for (let i = 0; i < LINEUP_SPECS.length; i++) {
@@ -458,13 +374,6 @@ export class WormGallery {
         life: new CharacterLifeClock(rig.charId, 1.3 + this.items.length * 1.97),
       });
     }
-    void BRASS;
-    void BRASS_BRIGHT;
-    void WALNUT;
-    void PINE_WARM;
-    void getSharedPbrMat;
-    void PINE_MID;
-    void BRASS_DARK;
   }
 
   // 图鉴在启动时就构造，延迟到真正打开时再取得细分缓存。极速档保留原网格。
@@ -485,10 +394,7 @@ export class WormGallery {
     this.updateDetail();
     this.on = true;
     this.worldRoot.visible = true;
-    if (customYaw !== undefined) {
-      this.yaw = customYaw;
-      this.presetIdx = 0;
-    }
+    if (customYaw !== undefined) this.setYaw(customYaw);
   }
 
   hide(): void {
@@ -496,29 +402,13 @@ export class WormGallery {
     this.dragging = false;
     this.dragPid = -1;
     this.worldRoot.visible = false;
-    this.qHeader.hide();
-    this.qBack.hide();
-    this.qLook.hide();
-    this.qRound.hide();
-    this.qView.hide();
     this.hideAllText();
   }
 
   setYaw(rad: number): void {
     this.yaw = rad;
-    let bestIdx = 0;
-    let bestDiff = 1e9;
-    for (let i = 0; i < VIEW_PRESETS.length; i++) {
-      const py = VIEW_PRESETS[i].yaw;
-      if (py !== null) {
-        const d = Math.abs(py - rad);
-        if (d < bestDiff) {
-          bestDiff = d;
-          bestIdx = i;
-        }
-      }
-    }
-    this.presetIdx = bestIdx;
+    this.presetIdx = VIEW_PRESETS.findIndex(({ yaw }) =>
+      yaw !== null && Math.cos(rad - yaw) > .99995);
     for (const it of this.items) {
       it.rig.turnGroup.rotation.y = this.yaw;
     }
@@ -527,8 +417,7 @@ export class WormGallery {
   hideAllText(): void {
     this.qHeader?.hide();
     this.qBack?.hide();
-    this.qLook?.hide();
-    this.qRound?.hide();
+    this.qDragHint.hide();
     this.qView?.hide();
     for (const q of this.qNameTags) q.hide();
   }
@@ -547,7 +436,6 @@ export class WormGallery {
   layout(w: number, h: number): void {
     this.W = Math.max(320, w);
     this.H = Math.max(240, h);
-    this.k = Math.min(1.04, this.H / 680, this.W / 1220);
   }
 
   pointer(type: string, id: number, x: number, y: number): boolean {
@@ -563,25 +451,16 @@ export class WormGallery {
 
     if (type === 'down') {
       if (this.qBack.hit(x, y, 6)) {
-        this.backSp.kick(14);
         this.onClose();
         return true;
       }
-      if (this.qLook.hit(x, y, 6)) {
-        this.lookSp.kick(14);
-        cycleRenderLook();
-        return true;
-      }
-      if (this.qRound.hit(x, y, 6)) {
-        this.roundSp.kick(14);
-        cycleActorRoundMode();
-        return true;
-      }
-      if (this.qView.hit(x, y, 6)) {
-        this.viewSp.kick(14);
-        this.presetIdx = (this.presetIdx + 1) % VIEW_PRESETS.length;
-        const p = VIEW_PRESETS[this.presetIdx];
-        if (p.yaw !== null) this.yaw = p.yaw;
+      if (this.qView.hit(x, y, 3)) {
+        const t = (x - this.qView.cx) / this.qView.w + .5;
+        const index = THREE.MathUtils.clamp(Math.floor(t * VIEW_PRESETS.length), 0, VIEW_PRESETS.length - 1);
+        this.presetIdx = index;
+        this.viewSp.kick(10);
+        const angle = VIEW_PRESETS[index].yaw;
+        if (angle !== null) this.setYaw(angle);
         return true;
       }
       this.dragging = true;
@@ -593,7 +472,10 @@ export class WormGallery {
     if (type === 'move' && this.dragging && id === this.dragPid) {
       const dx = x - this.dragLastX;
       this.dragLastX = x;
-      this.yaw += dx * 0.012;
+      if (dx === 0) return true;
+      this.hasDragged = true;
+      this.presetIdx = -1;
+      this.yaw += dx * Math.PI * 4 / this.W;
       return true;
     }
 
@@ -614,33 +496,15 @@ export class WormGallery {
       const cellWidth = rowWidth / entries.length;
       this.qNameTags[i].update(
         this.L, Math.round(this.W * 0.5), Math.round(edge.y),
-        width, Math.round(width * 48 / rowWidth), `galRow_${i}`,
+        width, Math.round(width * 46 / rowWidth), 'names_' + i,
         (ctx, cw, ch) => {
-          ctx.scale(cw / rowWidth, ch / 48);
-          for (const entry of entries) {
-            drawSkewPanel(ctx, 6, 3, cellWidth - 12, 42, {
-              skew: -0.08,
-              topCol: entry.team === 0 ? '#184b8c' : '#701c28',
-              botCol: '#0c1630',
-              lipH: 0,
-              borderW: 3,
-              radius: 8,
-              chisel: false,
-            });
-            drawBrawlText(ctx, entry.title, cellWidth / 2, 15, {
-              size: 16,
-              color: entry.bossStageId ? '#ffe84d' : '#ffffff',
-              strokeW: 4.5,
-              maxWidth: cellWidth - 22,
-            });
-            drawBrawlText(ctx, entry.sub, cellWidth / 2, 33, {
-              size: 13,
-              color: '#c9e0ff',
-              strokeW: 3.8,
-              maxWidth: cellWidth - 22,
-            });
-            ctx.translate(cellWidth, 0);
-          }
+          ctx.scale(cw / rowWidth, ch / 46);
+          panel(ctx, 3, 1, rowWidth - 6, 39, 19.5, CREAM, 4);
+          entries.forEach((entry, col) => {
+            const x = col * cellWidth;
+            if (col > 0) panel(ctx, x - 1, 11, 2, 19, 1, '#C4D3C8', 0);
+            label(ctx, entry.title, x + cellWidth / 2, 20, 23, INK, cellWidth - 24);
+          });
         },
       );
     }
@@ -649,10 +513,10 @@ export class WormGallery {
   draw(dt: number, time: number): void {
     if (!this.on) return;
     const L = this.L;
-    const k = this.k;
+    const { u, left, right, top } = islandSize(this.W, this.H);
 
     const preset = VIEW_PRESETS[this.presetIdx];
-    if (!this.dragging && preset.yaw === null) {
+    if (!this.dragging && preset?.yaw === null) {
       this.yaw += dt * 0.85;
     }
     const stepDt = Math.min(0.05, Math.max(0, dt));
@@ -672,128 +536,50 @@ export class WormGallery {
     this.drawNameTags();
 
     this.qHeader.update(
-      L,
-      Math.round(this.W * 0.5),
-      Math.round(38 * k),
-      Math.round(680 * k),
-      Math.round(54 * k),
-      'galHead',
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 10 * k, 4 * k, w - 20 * k, h - 12 * k, {
-          skew: -0.08,
-          topCol: '#246ef0',
-          botCol: '#123e9e',
-          lipCol: '#09225e',
-          lipH: 4 * k,
-          borderW: 3.4 * k,
-          radius: 9 * k,
-        });
-        drawBrawlIcon(ctx, 'book', 40 * k, h * 0.45, 38 * k);
-        drawBrawlText(ctx, '鹅鸭全角色 3D 典藏图鉴 · 按住左右拖拽 360° 检视', w * 0.54, h * 0.46, {
-          size: Math.round(19 * k),
-          color: '#ffe94a',
-          botColor: '#ffffff',
-        });
+      L, this.W / 2, Math.max(56, top + 12) * u, 372 * u, 108 * u,
+      'cast', (ctx, w, h) => {
+        ctx.scale(w / 372, h / 108);
+        stamp(ctx, '角色图鉴', 180, 52, 53, 2);
       },
     );
 
-    const botY = Math.round(this.H - 42 * k);
-    const bPress = this.backSp.step(0, dt);
+    const bottom = this.H - 58 * u;
     this.qBack.update(
-      L,
-      Math.round(this.W * 0.14),
-      botY,
-      Math.round(176 * k),
-      Math.round(58 * k),
-      'galBackv5',
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
-          topCol: BS_YELLOW_TOP,
-          botCol: BS_YELLOW_BOT,
-          lipCol: BS_YELLOW_LIP,
-          lipH: 5 * k,
-          borderW: 3.4 * k,
-          radius: 9 * k,
-        });
-        drawVectorChevron(ctx, 30 * k, h * 0.45, 17 * k, 'left', '#ffffff');
-        drawBrawlText(ctx, '返回大厅', w * 0.56, h * 0.45, { size: Math.round(19 * k) });
+      L, (left + 92) * u, bottom, 184 * u, 86 * u,
+      'back', (ctx, w, h) => {
+        ctx.scale(w / 184, h / 86);
+        panel(ctx, 2, 1, 180, 75, 37, CREAM, 7);
+        icon(ctx, 'left', 45, 39, 43);
+        label(ctx, '返回', 118, 38, 33);
       },
-      { scale: 1 - bPress * 0.05 },
     );
 
-    const lPress = this.lookSp.step(0, dt);
-    const lPreset = RENDER_LOOK.preset;
-    const [lTop, lBot, lLip] = lPreset.pillColors;
-    const lLabel = `画风：${lPreset.label}`;
-    this.qLook.update(
-      L,
-      Math.round(this.W * 0.37),
-      botY,
-      Math.round(256 * k),
-      Math.round(58 * k),
-      `galLook|${lPreset.id}`,
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
-          topCol: lTop,
-          botCol: lBot,
-          lipCol: lLip,
-          lipH: 5 * k,
-          borderW: 3.4 * k,
-          radius: 9 * k,
-        });
-        drawBrawlText(ctx, lLabel, w * 0.46, h * 0.45, { size: Math.round(18 * k) });
-        drawVectorChevron(ctx, w - 24 * k, h * 0.45, 15 * k, 'right', '#ffe94a');
-      },
-      { scale: 1 - lPress * 0.05 },
-    );
-
-    const rPress = this.roundSp.step(0, dt);
-    const rMode = ACTOR_ROUND.mode;
-    const rLabel = `质感：${getActorRoundLabel(rMode)}`;
-    this.qRound.update(
-      L,
-      Math.round(this.W * 0.62),
-      botY,
-      Math.round(236 * k),
-      Math.round(58 * k),
-      `galRoundv5|${rMode}`,
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
-          topCol: rMode === 'bevel' ? BS_GREEN_TOP : rMode === 'plush' ? BS_PURPLE_TOP : BS_SKY_TOP,
-          botCol: rMode === 'bevel' ? BS_GREEN_BOT : rMode === 'plush' ? BS_PURPLE_BOT : BS_SKY_BOT,
-          lipCol: rMode === 'bevel' ? BS_GREEN_LIP : rMode === 'plush' ? BS_PURPLE_LIP : BS_SKY_LIP,
-          lipH: 5 * k,
-          borderW: 3.4 * k,
-          radius: 9 * k,
-        });
-        drawBrawlText(ctx, rLabel, w * 0.46, h * 0.45, { size: Math.round(18 * k) });
-        drawVectorChevron(ctx, w - 24 * k, h * 0.45, 15 * k, 'right', '#ffe94a');
-      },
-      { scale: 1 - rPress * 0.05 },
-    );
-
-    const vPress = this.viewSp.step(0, dt);
     this.qView.update(
-      L,
-      Math.round(this.W * 0.85),
-      botY,
-      Math.round(248 * k),
-      Math.round(58 * k),
-      `galViewv5|${preset.name}`,
-      (ctx, w, h) => {
-        drawSkewPanel(ctx, 6 * k, 4 * k, w - 12 * k, h - 12 * k, {
-          topCol: BS_SKY_TOP,
-          botCol: BS_SKY_BOT,
-          lipCol: BS_SKY_LIP,
-          lipH: 5 * k,
-          borderW: 3.4 * k,
-          radius: 9 * k,
+      L, this.W / 2, bottom, VIEW_WIDTH * u, 86 * u,
+      'view_' + this.presetIdx, (ctx, w, h) => {
+        ctx.scale(w / VIEW_WIDTH, h / 86);
+        panel(ctx, 1, 1, VIEW_WIDTH - 2, 75, 37, CREAM, 7);
+        VIEW_PRESETS.forEach(({ name }, index) => {
+          const x = index * VIEW_CELL;
+          if (index === this.presetIdx) panel(ctx, x + 6, 7, VIEW_CELL - 12, 63, 31, SUN, 0);
+          label(ctx, name, x + VIEW_CELL * .5, 38, 31);
         });
-        drawBrawlText(ctx, preset.name, w * 0.46, h * 0.45, { size: Math.round(17 * k) });
-        drawVectorChevron(ctx, w - 24 * k, h * 0.45, 15 * k, 'right', '#ffffff');
       },
-      { scale: 1 - vPress * 0.05 },
+      { scale: 1 - this.viewSp.step(0, dt) * .025 },
     );
+
+    if (this.hasDragged) {
+      this.qDragHint.hide();
+    } else {
+      this.qDragHint.update(
+        L, this.W - (right + 116) * u, bottom, 232 * u, 66 * u,
+        'drag', (ctx, w, h) => {
+          ctx.scale(w / 232, h / 66);
+          icon(ctx, 'swap', 39, 28, 43, CREAM);
+          label(ctx, '左右拖动', 143, 28, 30, CREAM);
+        },
+      );
+    }
   }
 
   dispose(): void {
@@ -801,8 +587,7 @@ export class WormGallery {
     for (const it of this.items) it.rig.dispose();
     this.qHeader.dispose();
     this.qBack.dispose();
-    this.qLook.dispose();
-    this.qRound.dispose();
+    this.qDragHint.dispose();
     this.qView.dispose();
     for (const q of this.qNameTags) q.dispose();
     this.studioKey.shadow.dispose();

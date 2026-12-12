@@ -390,7 +390,6 @@ export type WormEv =
   | { type: 'pneumatic'; wormId: number; x: number; y: number }
   | { type: 'parachute'; wormId: number; open: boolean; x: number; y: number }
   | { type: 'turnLoss'; wormId: number; x: number; y: number }
-  | { type: 'coin'; x: number; y: number; amount: number }
   | {
       type: 'loot';
       action: 'pick' | 'sunk' | 'drop';
@@ -558,7 +557,6 @@ export class Sim {
   squad1: SquadDeployUnit[] | null;
   teamGraves: [GraveId, GraveId];
   turnSecOverride: number | null;
-  coinsEarnedInMatch: number;
   /** 点地走位剩余可用移动距离（正式玩法为无限制 999） */
   moveBudgetLeft: number;
   /** 拉弓弹射（sling）本回合剩余免费自身飞跃次数与预备开关 */
@@ -628,7 +626,6 @@ export class Sim {
     this.atkMul = this.squad ? 1 : (opts?.atkMul ?? 1);
     this.playerMaxHp = opts?.playerMaxHp ?? 100;
     this.teamGraves = opts?.teamGraves ? [opts.teamGraves[0], opts.teamGraves[1]] : ['classic', 'classic'];
-    this.coinsEarnedInMatch = 0;
     this.isRanked = !!opts?.isRanked;
     this.scavengeMode = !!opts?.scavengeMode && !this.stage;
     const l0 = sanitizeLoadout(opts?.teamLoadouts?.[0]?.[0], opts?.teamLoadouts?.[0]?.[1]);
@@ -3967,11 +3964,6 @@ export class Sim {
         y: w.y,
         drowned: false,
       });
-      if (w.team === 1) {
-        const coinAmt = w.isBoss ? 50 : 15;
-        this.coinsEarnedInMatch += coinAmt;
-        evs.push({ type: 'coin', x: w.x, y: w.y + 0.65, amount: coinAmt });
-      }
 
       // 经典临终小自爆（挖出小坑并推开贴脸者）
       this.explode(w.x, w.y + 0.35, 1.35, 18, 9.5, -1, evs, 0, 0, 'knockout');
@@ -5113,11 +5105,6 @@ export class Sim {
         }
         evs.push({ type: 'splash', x: w.x, y: this.waterY });
         evs.push({ type: 'die', wormId: w.id, x: w.x, y: this.waterY, drowned: true });
-        if (w.team === 1) {
-          const coinAmt = w.isBoss ? 50 : 18;
-          this.coinsEarnedInMatch += coinAmt;
-          evs.push({ type: 'coin', x: w.x, y: this.waterY + 0.6, amount: coinAmt });
-        }
       }
     }
   }

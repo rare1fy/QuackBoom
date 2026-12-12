@@ -2,26 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   BOSS_STAGE_IDS,
   CAMPAIGN_STAGES,
-  CHEST_COIN_COST,
   HERO_IDS,
-  PASS_TIERS,
-  PASS_TOKENS_PER_TIER,
   buildSquadDeployList,
-  claimNextPassTier,
   computeHeroStats,
   defaultSave,
   getStageSpec,
   playerAtkMultiplier,
   playerDuckMaxHp,
-  rollAndApplySupplyChest,
-  rollSupplyChestPlan,
-  upgradeCost,
 } from '../src/core/worm/campaign';
 import {
   EMOTE_IDS,
   GRAVE_IDS,
-  STARR_TIERS,
-  STARR_TIER_ORDER,
 } from '../src/core/worm/cosmetics';
 import {
   BIOME_IDS,
@@ -678,7 +669,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     }
   });
 
-  it('⑥ 单人 12 关一关一图确定性闯关（规则固定不随机、4 章首领大鹅、武器解锁、营地强化）与 10 种奇葩词条完备可用', () => {
+  it('⑥ 单人 12 关一关一图确定性闯关（规则固定不随机、4 章首领大鹅、武器解锁）与 10 种奇葩词条完备可用', () => {
     expect(CAMPAIGN_STAGES).toHaveLength(12);
     expect([...BOSS_STAGE_IDS]).toEqual([3, 6, 9, 12]);
     const stageMaps = new Set<string>();
@@ -775,44 +766,15 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       expect(droppedEgg).toBe(true);
     }
 
-    // 存档与成长数值校验
+    // 新进度只从第一关开始
     const sv = defaultSave();
-    expect(sv.coins).toBeGreaterThanOrEqual(100);
-    expect(sv.selectedBossStage).toBe(12);
-    expect(upgradeCost(1)).toBe(80);
+    expect(sv.selectedStage).toBe(1);
+    expect(sv.unlockedStage).toBe(1);
+    expect(sv.eventMode).toBe('campaign');
   });
 
-  it('商业经济闭环与战斗边缘规则回归校验（防刷币 / 真实15阶战令 / 回血不扣上限 / 敌鹅锁武器 / 避免攻击双乘 / 全程落点预测）', () => {
-    // 1. Supercell 四连点星徽箱预掷（50/28/15/5/2%）与期望金币返还严格小于售价（杜绝无限刷币永动机）
-    expect(CHEST_COIN_COST).toBe(160);
-    let sumCoins = 0;
-    const TRIALS = 600;
-    const dummySave = defaultSave();
-    for (let i = 0; i < TRIALS; i++) {
-      const plan = rollSupplyChestPlan();
-      expect(plan.steps).toHaveLength(4);
-      expect(plan.steps[3].tierAfter).toBe(plan.finalTier);
-      const res = rollAndApplySupplyChest(dummySave, plan.finalTier);
-      sumCoins += res.coinsAdded;
-    }
-    const avgCoins = sumCoins / TRIALS;
-    expect(avgCoins).toBeLessThan(CHEST_COIN_COST * 0.85);
-
-    // 2. 真实 15 阶战令轨道解锁：第 5 阶解锁史诗英雄【叛逆白霸】，第 10 阶解锁传奇统帅【潮汕狮王】
-    expect(PASS_TIERS).toHaveLength(15);
-    expect(PASS_TIERS[4].heroId).toBe('white_boss');
-    expect(PASS_TIERS[9].heroId).toBe('lion_king');
-    const passSave = defaultSave();
-    passSave.passTokens = PASS_TOKENS_PER_TIER * 10;
-    for (let t = 1; t <= 10; t++) {
-      const claimed = claimNextPassTier(passSave);
-      expect(claimed?.tier).toBe(t);
-    }
-    expect(passSave.heroes.white_boss.unlocked).toBe(true);
-    expect(passSave.heroes.lion_king.unlocked).toBe(true);
-    expect(claimNextPassTier(passSave)).toBeNull();
-
-    // 3. 第 1 关 0 风速保证 + 敌方守关鹅严格受 enemyWeapons 限制（绝不越级掏出空袭/香蕉弹）
+  it('战斗边缘规则回归校验（回血不扣上限 / 敌鹅锁武器 / 避免攻击双乘 / 全程落点预测）', () => {
+    // 1. 第 1 关 0 风速保证 + 敌方守关鹅严格受 enemyWeapons 限制（绝不越级掏出空袭/香蕉弹）
     const st1 = getStageSpec(1);
     expect(st1.fixedWind).toBe(0);
     const sim1 = new Sim(st1.seed, 'ai', { stage: st1 });
@@ -822,7 +784,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     expect(sim1.canUse(1, 'banana')).toBe(false);
     expect(sim1.canUse(1, 'jetpack')).toBe(false);
 
-    // 4. 高血量英雄 / Boss 拾取医疗箱绝不把生命截断回 125（修复 Math.min(w.maxHp, w.hp + 35)）
+    // 2. 高血量英雄 / Boss 拾取医疗箱绝不把生命截断回 125（修复 Math.min(w.maxHp, w.hp + 35)）
     const st12 = getStageSpec(12);
     const simBoss = new Sim(st12.seed, 'hotseat', { stage: st12 });
     const boss = simBoss.worms.find(w => w.isBoss)!;
@@ -842,10 +804,10 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     simBoss.step(1 / 60, emptyIntent());
     expect(boss.hp).toBe(boss.maxHp);
 
-    // 5. 小队英雄上阵时营地攻击加成不发生二次叠乘，且火箭筒基础直伤高于手雷
+    // 3. 小队英雄上阵时营地攻击加成不发生二次叠乘，且火箭筒基础直伤高于手雷
     expect(WEAPONS.bazooka.dmg).toBeGreaterThan(WEAPONS.grenade.dmg);
     const hiSave = defaultSave();
-    hiSave.atkLv = 6; // +40% 营地火炮
+    hiSave.atkLv = 6; // 旧版营地等级不能影响本局属性
     const squad = buildSquadDeployList(hiSave, 2);
     const expectedStat = computeHeroStats(hiSave.captainId, 1, 6, 1);
     const simSquad = new Sim(101, 'hotseat', {
@@ -856,7 +818,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     expect(simSquad.worms[0].dmgMul).toBeCloseTo(expectedStat.dmgMul, 4);
     expect(simSquad.worms[0].heroId).toBe(hiSave.captainId);
 
-    // 6. 全程落点弹道预测 previewFullArc 能准确飞越全岛并抵达地形或海面碰撞点
+    // 4. 全程落点弹道预测 previewFullArc 能准确飞越全岛并抵达地形或海面碰撞点
     const shooter = simSquad.activeWorm!;
     shooter.facing = 1;
     shooter.aim = 0.65;
@@ -864,7 +826,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     expect(arcRes.impacted).toBe(true);
     expect(arcRes.pts.length).toBeGreaterThanOrEqual(8);
 
-    // 7. 弹跳手雷 previewFullArc 预测爆炸落点与真实物理步进爆炸点误差 <= 0.30m
+    // 5. 弹跳手雷 previewFullArc 预测爆炸落点与真实物理步进爆炸点误差 <= 0.30m
     const simGren = new Sim(st1.seed, 'hotseat', { stage: st1 });
     const gShooter = simGren.activeWorm!;
     gShooter.facing = 1;
@@ -894,15 +856,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     expect(actualEnd).not.toBeNull();
     expect(Math.hypot(predEnd.x - actualEnd!.x, predEnd.y - actualEnd!.y)).toBeLessThanOrEqual(0.3);
 
-    // 8. 稀有绿箱稀有度保护：绝不直接爆出史诗/传奇外观
-    const rarSave = defaultSave();
-    for (let k = 0; k < 120; k++) {
-      const cr = rollAndApplySupplyChest(rarSave, 'rare');
-      expect(cr.heroId).not.toBe('lion_king');
-      expect(cr.heroId).not.toBe('white_boss');
-    }
-
-    // 9. 单键跳跃多态校验：无方向单击原地竖直起跳，带方向单击紧凑前跳，起跳初段 0.28s 内双击自动翻转为高抛后空翻（且禁止无限三段跳）
+    // 6. 单键跳跃多态校验：无方向单击原地竖直起跳，带方向单击紧凑前跳，起跳初段 0.28s 内双击自动翻转为高抛后空翻（且禁止无限三段跳）
     const simJumpA = new Sim(st1.seed, 'hotseat', { stage: st1, moveStyle: 'walk' });
     const wA = simJumpA.activeWorm!;
     const startXA = wA.x;
@@ -952,7 +906,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     }
     expect(peakYB - startYB).toBeGreaterThan(peakYA - startYA + 0.9);
 
-    // 10. 百战天虫独立调角锁角（aimDirect）+ 按住往返蓄力（chargeLevel 满格不强发）+ 滑出按钮松手安全取消（cancelCharge）校验
+    // 7. 百战天虫独立调角锁角（aimDirect）+ 按住往返蓄力（chargeLevel 满格不强发）+ 滑出按钮松手安全取消（cancelCharge）校验
     const simWorms = new Sim(st1.seed, 'hotseat', { stage: st1, moveStyle: 'walk' });
     const wLock = simWorms.activeWorm!;
     simWorms.step(1 / 60, { ...emptyIntent(), aimDirect: { facing: -1, aim: 0.96 } });
@@ -1137,7 +1091,7 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
     }
   });
 
-  it('worm-22 公平去数值外观 / Supercell 四击星徽箱 / PVE 紧急空投与复活回归校验', () => {
+  it('公平去数值外观 / PVE 紧急空投与复活回归校验', () => {
     // 1) 全 6 名鸭鹅角色完全零数值差异（无论传入什么等级/营地等级均返回统一 100% 公平白值）
     const baseStats = computeHeroStats('snowball', 1, 1, 1);
     expect(baseStats.maxHp).toBe(110);
@@ -1159,16 +1113,9 @@ describe('嘎嘎乱炸 Core 核心规则与物理单测', () => {
       }
     }
 
-    // 2) Supercell 5 阶星徽箱概率之和必须严格等于 100%，且 4 击计划终阶与第 4 步一致
-    const totalPct = STARR_TIER_ORDER.reduce((acc, k) => acc + STARR_TIERS[k].probPct, 0);
-    expect(totalPct).toBe(100);
+    // 2) 保留旧版表情和墓碑收藏总数
     expect(EMOTE_IDS).toHaveLength(8);
     expect(GRAVE_IDS).toHaveLength(4);
-    const legPlan = rollSupplyChestPlan('legendary', 42);
-    expect(legPlan.finalTier).toBe('legendary');
-    expect(legPlan.steps).toHaveLength(4);
-    expect(legPlan.steps.every((s) => s.upgraded)).toBe(true);
-    expect(legPlan.steps[3].tierAfter).toBe('legendary');
 
     // 3) PVE 紧急空投（加医疗箱 + 重武器弹药箱）与 败局续战复活（满血安全落点 + 保留敌血）
     const st1 = getStageSpec(1);
