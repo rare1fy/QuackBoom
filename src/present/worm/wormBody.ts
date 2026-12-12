@@ -970,8 +970,6 @@ function populateWormVox(v: VoxChar, team: 0 | 1, hat: number, pal: TeamPalette,
 }
 
 let sharedDuckovEyeMat: THREE.MeshStandardMaterial | null = null;
-let sharedDuckovBrowMat: THREE.MeshStandardMaterial | null = null;
-let sharedDuckovBrowGeo: THREE.BufferGeometry | null = null;
 
 function getDuckovEyeMat(): THREE.Material {
   if (!sharedDuckovEyeMat) {
@@ -985,62 +983,8 @@ function getDuckovEyeMat(): THREE.Material {
   return sharedDuckovEyeMat;
 }
 
-function getDuckovBrowMat(): THREE.Material {
-  if (!sharedDuckovBrowMat) {
-    sharedDuckovBrowMat = new THREE.MeshStandardMaterial({
-      color: 0x231a16,
-      roughness: 0.52,
-      metalness: 0.0,
-    });
-  }
-  return sharedDuckovBrowMat;
-}
-
-function getDuckovBrowGeo(): THREE.BufferGeometry {
-  if (!sharedDuckovBrowGeo) {
-    // Sleek rounded soft-clay pill bar along X, matching Blender's minimalist stick eyebrow (1 shared InstancedMesh = 1 DC!)
-    const g = new THREE.CapsuleGeometry(0.0085, 0.054, 4, 8);
-    g.rotateZ(Math.PI / 2);
-    sharedDuckovBrowGeo = g;
-  }
-  return sharedDuckovBrowGeo;
-}
-
-function getDuckovBrowRestEuler(charId: string): {
-  l: [number, number, number];
-  r: [number, number, number];
-  scaleX: number;
-} {
-  // +X 是角色左眉，正角抬高 +X 一端。局部倾角与额头贴合角、表情动画分开。
-  const rest = (leftDeg: number, rightDeg: number, scaleX = 1): ReturnType<typeof getDuckovBrowRestEuler> => ({
-    l: [0, 0.38, THREE.MathUtils.degToRad(leftDeg)],
-    r: [0, -0.38, THREE.MathUtils.degToRad(rightDeg)],
-    scaleX,
-  });
-  switch (charId) {
-    case 'char:duck_snowball':
-      return rest(5, -22);
-    case 'char:duck_chonker':
-      return rest(-9, -5);
-    case 'char:duck_squeaky':
-      return rest(-6, 7, 0.92);
-    case 'char:duck_mallard':
-      return rest(21, -17);
-    case 'char:goose_white_boss':
-      return rest(18, 1, 0.92);
-    case 'char:goose_lion_king':
-      return rest(14, -11, 0.94);
-    case 'char:goose_enemy_1':
-    case 'char:goose_boss_red':
-      return rest(-5, -23);
-    case 'char:goose_enemy_2':
-      return rest(23, -11, 0.94);
-    case 'char:goose_boss_emperor':
-      return rest(24, -22, 1.12);
-    default:
-      return rest(20, -18, 0.94);
-  }
-}
+// 软陶角色的表情由眼睛和下喙承担，保留与体素角色共用的同步接口。
+function syncBlenderFace(): void {}
 
 function resolveDuckovCharId(
   team: 0 | 1,
@@ -1199,65 +1143,9 @@ function buildDuckovBlenderRig(
   const pupilR = new THREE.Group();
   headBone.add(pupilR);
 
-  // Expressive minimalist stick eyebrows via single InstancedMesh(2) = 1 Draw Call total!
-  const pBrowL = piv('browL');
-  const pBrowR = piv('browR');
-  const browRest = getDuckovBrowRestEuler(charId);
-  // XYZ 欧拉角先在额头切平面内做表情旋转，再将眉条贴合该侧额头的实际坡度。
-  for (const side of ['l', 'r'] as const) {
-    const n = (side === 'l' ? parts.browL : parts.browR)?.faceNormal;
-    if (!n) continue;
-    browRest[side][0] = Math.atan2(-n.y, n.z);
-    browRest[side][1] = Math.atan2(n.x, Math.hypot(n.y, n.z));
-  }
-  const browInst = new THREE.InstancedMesh(getDuckovBrowGeo(), getDuckovBrowMat(), 2);
-  browInst.userData.sharedGeo = true;
-  browInst.castShadow = false;
-  browInst.receiveShadow = false;
-  browInst.frustumCulled = false;
-  headBone.add(browInst);
-
-  const browPivotL = new THREE.Object3D();
-  browPivotL.position.set(pBrowL[0] - pHead[0], pBrowL[1] - pHead[1], pBrowL[2] - pHead[2]);
-  browPivotL.rotation.set(browRest.l[0], browRest.l[1], browRest.l[2]);
+  // 通用动画仍会向这两个对象写入角度。它们没有网格，也不挂入场景树。
   const browL = new THREE.Object3D();
-  browPivotL.add(browL);
-
-  const browPivotR = new THREE.Object3D();
-  browPivotR.position.set(pBrowR[0] - pHead[0], pBrowR[1] - pHead[1], pBrowR[2] - pHead[2]);
-  browPivotR.rotation.set(browRest.r[0], browRest.r[1], browRest.r[2]);
   const browR = new THREE.Object3D();
-  browPivotR.add(browR);
-  headBone.add(browPivotL, browPivotR);
-
-  const _bm4 = new THREE.Matrix4();
-  const _bq = new THREE.Quaternion();
-  const _bs = new THREE.Vector3(browRest.scaleX, 1, 1);
-  const _bp = new THREE.Vector3();
-  const _be = new THREE.Euler();
-  const syncFace = () => {
-    _bp.copy(browPivotL.position).add(browL.position);
-    _be.set(
-      browPivotL.rotation.x + browL.rotation.x,
-      browPivotL.rotation.y + browL.rotation.y,
-      browPivotL.rotation.z + browL.rotation.z,
-    );
-    _bq.setFromEuler(_be);
-    _bm4.compose(_bp, _bq, _bs);
-    browInst.setMatrixAt(0, _bm4);
-
-    _bp.copy(browPivotR.position).add(browR.position);
-    _be.set(
-      browPivotR.rotation.x + browR.rotation.x,
-      browPivotR.rotation.y + browR.rotation.y,
-      browPivotR.rotation.z + browR.rotation.z,
-    );
-    _bq.setFromEuler(_be);
-    _bm4.compose(_bp, _bq, _bs);
-    browInst.setMatrixAt(1, _bm4);
-    browInst.instanceMatrix.needsUpdate = true;
-  };
-  syncFace();
 
   // Back-mounted twin thruster jetpack (tucked snugly flush against back with zero air gap!)
   const jetpackGroup = new THREE.Group();
@@ -1418,7 +1306,7 @@ function buildDuckovBlenderRig(
     browR,
     pupilL,
     pupilR,
-    syncFace,
+    syncFace: syncBlenderFace,
     applyElasticPose,
     jetpackGroup,
     jetFlameL,

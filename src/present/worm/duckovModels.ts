@@ -17,7 +17,6 @@ export interface DuckovPartGeo {
   pivot: [number, number, number];
   geo: THREE.BufferGeometry;
   spineMeta?: DuckovSpineMeta;
-  faceNormal?: THREE.Vector3;
   /** 仅 CPU 使用，按完整连通岛选出近景需要细分的大曲面。 */
   detailMask?: Uint8Array;
 }
@@ -31,7 +30,7 @@ function smoothstep01(edge0: number, edge1: number, x: number): number {
 
 /**
  * 为每个 char:* 角色的共享几何体一次性标注 GPU 弹性骨骼语义属性（0 额外字节、0 额外 Draw Call）：
- * - aRigInfo = [partCode, tSpine, wTail, sideSign]
+ * - aRigInfo = [partCode, tSpine 或眼睛半高, wTail, sideSign]
  *     partCode: 0 = 躯干/长颈/颅穹/尾羽, 1 = 左脚蹼(+X), 2 = 右脚蹼(-X), 3 = 刚性挂件, 4 = 左眼, 5 = 右眼
  * - aPartPivot = 脚踝枢轴 / 眼球中心（供 Vertex Shader 精准旋转迈步、眨眼与眯眼！）
  */
@@ -120,7 +119,8 @@ function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
     let bodyRoot = -1;
     let bodyMaxN = 0;
     for (const [r, st] of stats) {
-      if (st.n > bodyMaxN) {
+      // 领巾和背带可能比羽毛网格更密。只有贯穿躯干的连通岛才带尾羽。
+      if (st.maxY - st.minY > 0.28 && st.n > bodyMaxN) {
         bodyMaxN = st.n;
         bodyRoot = r;
       }
@@ -128,7 +128,7 @@ function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
       const avgR = st.sumR / st.n;
       const avgB = st.sumB / st.n;
       // 独立橙色鸭/鹅蹼岛：底部着地、左右对称偏移、高度低于肚腩下沿
-      if (st.minY < -0.095 && st.maxY < -0.015 && Math.abs(cx) > 0.045 && st.n < 160 && avgR > avgB * 2.0) {
+      if (st.minY < -0.095 && st.maxY < 0 && Math.abs(cx) > 0.045 && st.n < 320 && avgR > avgB * 2.0) {
         footRole.set(r, {
           code: cx > 0 ? 1 : 2,
           px: cx,
@@ -203,7 +203,8 @@ function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
       if (island.maxY - island.minY > 0.16 && island.sumY / island.n > 0.10) detailMask[i] = 1;
       if (e) {
         rigInfo[i * 4] = e.code;
-        rigInfo[i * 4 + 1] = 0;
+        // 每侧独立量取小黑眼半高，扫视和笑眼弧度按模型尺寸同步缩放。
+        rigInfo[i * 4 + 1] = (island.maxY - island.minY) * 0.5;
         rigInfo[i * 4 + 2] = 0;
         rigInfo[i * 4 + 3] = e.code === 4 ? 1 : -1;
         partPiv[i * 3] = e.px;

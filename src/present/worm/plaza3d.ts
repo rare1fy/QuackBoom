@@ -355,8 +355,9 @@ export class PlazaStage {
   private shownGraveId: GraveId = 'classic';
   showGravePreview = false;
 
-  heroYaw = 0.24;
-  private lastHeroYaw = 0.24;
+  // 略偏正面，首屏同时看清歪喙与两枚小眼点。
+  heroYaw = 0.14;
+  private lastHeroYaw = this.heroYaw;
   private yawVelSmooth = 0;
   private jumpY = 0;
   private jumpVy = 0;

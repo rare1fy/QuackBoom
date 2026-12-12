@@ -28,10 +28,11 @@ from duckov_common import (
 
 def get_palette():
     return {
-        "peach":       make_mat("Cheeks", 0xFFA391, roughness=.68),
-        "apricot":     make_mat("Apricot", 0xFF8642, roughness=.65),
+        "sage":       make_mat("Sage", 0x719F8A, roughness=.76),
+        "poppy":      make_mat("Poppy", 0xF45046, roughness=.71),
+        "coral":      make_mat("Coral", 0xFF8960, roughness=.70),
+        "snap":       make_mat("Snap", 0x825646, roughness=.77),
         "mouth":       make_mat("Smile", 0x6A2429, roughness=.62),
-        "cinnamon":    make_mat("Dimples", 0xA94712, roughness=.52),
         "chestnut":    make_mat("ManeLights", 0xA55729, roughness=.57),
         "white":       make_mat("Mat_DuckWhite",    0xF7F3EB, roughness=0.56, metallic=0.0, coat=0.06),
         "cream":       make_mat("Mat_DuckCream",    0xF3EAD8, roughness=0.56, metallic=0.0, coat=0.06),
@@ -40,9 +41,8 @@ def get_palette():
         "mallard_tan": make_mat("Mat_MallardTan",   0xB8916A, roughness=0.58, metallic=0.0, coat=0.05),
         "taupe":       make_mat("Mat_GooseTaupe",   0xD8CCB8, roughness=0.58, metallic=0.0, coat=0.05),
         "mane_brown":  make_mat("Mat_ManeBrown",    0x785038, roughness=0.60, metallic=0.0, coat=0.04),
-        "orange":      make_mat("Mat_DuckOrange",   0xF48622, roughness=0.34, metallic=0.0, coat=0.18),
-        "orange_low":  make_mat("Mat_DuckOrangeLo", 0xE27216, roughness=0.36, metallic=0.0, coat=0.15),
-        "tongue":      make_mat("Mat_TonguePink",   0xEB4E62, roughness=0.42, metallic=0.0, coat=0.12),
+        "orange":      make_mat("Mat_DuckOrange",   0xF48622, roughness=0.63, coat=0.03),
+        "orange_low":  make_mat("Mat_DuckOrangeLo", 0xE27216, roughness=0.66, coat=0.02),
         "olive":       make_mat("Mat_Olive",        0x508570, roughness=0.56, metallic=0.0, coat=0.05),
         "olive_dark":  make_mat("Mat_OliveDark",    0x4F6132, roughness=0.58, metallic=0.0, coat=0.04),
         "red":         make_mat("Mat_Red",          0xD63442, roughness=0.46, metallic=0.0, coat=0.08),
@@ -63,8 +63,7 @@ def get_palette():
         "iron":        make_mat("Mat_Iron",         0x4A4E58, roughness=0.46, metallic=0.35, coat=0.08),
         "gem_cyan":    make_mat("Mat_GemCyan",      0x4CE8FF, roughness=0.10, metallic=0.10, coat=0.60, glow=True),
         "gem_red":     make_mat("Mat_GemRed",       0xFF2828, roughness=0.10, metallic=0.10, coat=0.60, glow=True),
-        "eye_blk":     make_mat("Mat_EyeBlack",     0x141010, roughness=0.10, metallic=0.0, coat=0.70),
-        "brow_blk":    make_mat("Mat_BrowDark",     0x231A16, roughness=0.50, metallic=0.0, coat=0.04),
+        "eye_blk":     make_mat("Mat_EyeBlack",     0x16141B, roughness=.68),
     }
 
 
@@ -86,13 +85,13 @@ def build_webbed_feet(mat_orange, x_span=0.095, leg_h=0.090, foot_scale=0.92, y_
         heel = make_ellipsoid(f"tmp_heel_{side}", (0.0, 0.008, fh), (0.044 * foot_scale, 0.040 * foot_scale, fh), segs=10, rings=6)
         parts.append(heel)
         for idx, (tx, ty, rx, ry, yaw) in enumerate([
-            (-0.042, -0.076, 0.025, 0.060,  24.0),
+            (-0.054, -0.076, 0.024, 0.055,  24.0),
             ( 0.000, -0.094, 0.028, 0.070,   0.0),
-            ( 0.042, -0.076, 0.025, 0.060, -24.0),
+            ( 0.054, -0.076, 0.024, 0.055, -24.0),
         ]):
             t = make_ellipsoid(
                 f"tmp_toe_{side}_{idx}",
-                (tx * 0.56 * foot_scale, ty * 0.56 * foot_scale, fh * 0.92),
+                (tx * 0.68 * foot_scale, ty * 0.56 * foot_scale, fh * 0.92),
                 (rx * foot_scale, ry * foot_scale, fh * 0.90),
                 rot=(0.0, 0.0, math.radians(yaw)),
                 segs=8, rings=6,
@@ -107,7 +106,7 @@ def build_webbed_feet(mat_orange, x_span=0.095, leg_h=0.090, foot_scale=0.92, y_
         parts.append(web)
 
         foot = join_objects(parts, f"Foot_{side}")
-        voxel_remesh_smooth(foot, voxel_size=0.009, smooth_iters=8, smooth_factor=0.5, decimate_ratio=0.075)
+        voxel_remesh_smooth(foot, voxel_size=0.009, smooth_iters=5, smooth_factor=0.5, decimate_ratio=0.091)
         min_z = min(v.co.z for v in foot.data.vertices)
         for v in foot.data.vertices:
             v.co.z -= min_z
@@ -119,7 +118,7 @@ def build_webbed_feet(mat_orange, x_span=0.095, leg_h=0.090, foot_scale=0.92, y_
         foot.data.update()
 
         foot.location = (sgn * x_span, y_off, 0.0)
-        foot.rotation_euler = (0.0, 0.0, -sgn * math.radians(12.0))
+        foot.rotation_euler = (0.0, 0.0, sgn * math.radians(15.0))
         apply_transform(foot, loc=True, rot=True, scale=True)
         set_smooth(foot)
         assign_mat(foot, mat_orange)
@@ -156,9 +155,28 @@ def build_skin(stations, plumage, is_goose, mallard=None):
 
 
 def duck_shape(cid):
+    if cid == 'duck_snowball':
+        # The broadest part sits halfway down the pear, below the short wings.
+        return [
+            (.064, .012, .068, .080, .083),
+            (.076, .012, .132, .140, .146),
+            (.113, .011, .184, .181, .192),
+            (.169, .009, .213, .210, .217),
+            (.229, .006, .211, .211, .213),
+            (.292, .001, .192, .196, .195),
+            (.344, -.006, .159, .164, .160),
+            (.385, -.012, .125, .133, .128),
+            (.406, -.020, .124, .130, .123),
+            (.430, -.026, .154, .157, .150),
+            (.476, -.029, .168, .166, .164),
+            (.526, -.029, .166, .164, .165),
+            (.577, -.025, .157, .158, .159),
+            (.630, -.020, .140, .139, .146),
+            (.683, -.017, .097, .096, .100),
+            (.697, -.015, .033, .034, .033),
+        ]
     # A high round chick, a square-jawed sprinter and a low broad officer.
     waist, cheek, crown, chin, forehead = {
-        'duck_snowball': (.229, .233, .211, .347, .682),
         'duck_squeaky':  (.204, .241, .224, .334, .706),
         'duck_mallard':  (.240, .216, .198, .360, .672),
         'duck_chonker':  (.272, .245, .226, .343, .669),
@@ -271,131 +289,154 @@ def surface(form, x, z):
     return pt.y, normal
 
 
-def build_expression(P, skin, eye_z, spacing, eye_radius, style):
-    # Angles and heights are paired with the in-game brow poses.
-    left, right, left_lift, right_lift = {
-        'skipper': (5, -22, .065, .055), 'joy': (-6, 7, .065, .065),
-        'rush': (21, -17, .058, .059), 'smug': (-9, -5, .066, .060),
-        'chief': (18, 1, .055, .063), 'lion': (14, -11, .061, .060),
-        'stern': (20, -18, .058, .059), 'schemer': (-5, -23, .065, .053),
-        'royal': (24, -22, .052, .052), 'bully': (23, -11, .052, .057),
-    }[style]
-    eyes, brows, pivots, cheeks = [], [], [], []
-    for side, tilt, lift in [(1, left, left_lift), (-1, right, right_lift)]:
+def build_expression(P, skin, eye_z, spacing, radius, style):
+    # A pair of matte ink dots. On a tiny face even 2 mm of asymmetry reads.
+    eyes = []
+    for side in (1, -1):
         x = side*spacing
         y, _ = surface(skin, x, eye_z)
-        eye = make_ellipsoid("Eye", (0,0,0), (eye_radius, .022, .046 if style == 'joy' else .042),
-                             segs=12, rings=9, mat=P['eye_blk'])
-        # Shape a raised outer lid without folding the top of the eyeball flat.
-        if style in ('rush', 'royal', 'bully', 'schemer'):
-            for vertex in eye.data.vertices:
-                p = vertex.co
-                if p.z > 0:
-                    bias = .28 if style == 'royal' else .18
-                    p.z *= 1 - bias + side*p.x/eye_radius*.29
-            eye.data.update()
-        eye.location = (x, y-.003, eye_z)
-        eye.rotation_euler.z = side*math.radians(24)
-        apply_transform(eye)
-        eyes.append(eye)
-        # In the game the highlights are view dependent and move with the eyes.
-        glint = make_ellipsoid("Studio_glint", (x+side*.009-.007, y-.022, eye_z+.012),
-                               (.009, .006, .010), segs=8, rings=6, mat=P['white'])
-        glint["studio_only"] = True
-        eyes.append(glint)
-        z = eye_z+lift
-        y, _ = surface(skin, x, z)
-        pivots.append((x, y-.003, z))
-        brows.append(make_rounded_box(
-            "Brow", pivots[-1], (.069, .017, .017), bevel=.008, segs=2,
-            rot=(0, math.radians(-tilt), side*math.radians(24)), mat=P["brow_blk"]))
-        if style in ('skipper', 'joy', 'smug', 'chief', 'lion'):
-            cx, cz = x*1.53, eye_z-.050
-            cy, normal = surface(skin, cx, cz)
-            # Tangent to the cheek rather than a sticker in front of the face.
-            blush = make_ellipsoid("Cheek", (0, 0, 0), (.032, .005, .014),
-                                    segs=12, rings=6, mat=P['peach'] if style != 'joy' else P['apricot'])
-            blush.rotation_euler = Vector((0, -1, 0)).rotation_difference(normal).to_euler()
-            blush.location = (cx, cy, cz)
-            apply_transform(blush)
-            cheeks.append(blush)
-    return eyes, brows, pivots, cheeks
+        if style == 'skipper':
+            rx, rz = (.014, .009) if side > 0 else (.011, .011)
+        else:
+            flat = {'joy':1.1,'rush':.82,'smug':.75,'schemer':.75,'royal':.73,
+                    'lion':.88,'bully':.82,'chief':.88,'stern':.9}[style]
+            rx = radius
+            rz = radius*(flat if side > 0 or style in ('joy','stern','royal') else .98)
+        eyes.append(make_ellipsoid("Eye", (x, y-.002, eye_z), (rx,.007,rz),
+                     rot=(0,0,side*math.radians(24)), segs=14, rings=9, mat=P['eye_blk']))
+    return eyes
 
 
-def build_bill(P, skin, eye_z, width, smile, gape, goose):
-    # Cross sections run from deep inside the cheek to a rounded, turned-up
-    # lip. Both halves share the smile line even while the lower bill opens.
-    mid = eye_z - .080
-    front, _ = surface(skin, 0, mid+.012)
-    root = front+.049
-    reach = .158 if goose else .137
-    def lobe(name, material, table):
-        bm = bmesh.new()
-        rows = []
-        for t, w, height, depth, offset in table:
-            row = []
-            for i in range(16):
-                a = math.tau*i/16
-                u, v = math.cos(a), math.sin(a)
-                x = width*w*u
-                y = root - reach*t + .017*w*u*u
-                z = mid + offset + smile*(w*u)**2 + .008*w*u
-                z += height*v if v >= 0 else depth*v
-                row.append(bm.verts.new((x, y, z)))
-            rows.append(row)
-        for row, nxt in zip(rows, rows[1:]):
-            for i in range(16):
-                bm.faces.new((row[i-1], row[i], nxt[i], nxt[i-1]))
-        for j, sign in [(0, 1), (-1, -1)]:
-            t, _, _, _, offset = table[j]
-            pole = bm.verts.new((0, root-t*reach+sign*.005, mid+offset))
-            for i in range(16):
-                bm.faces.new((rows[j][i-1], pole, rows[j][i]))
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-        mesh = bpy.data.meshes.new(name)
-        bm.to_mesh(mesh)
-        bm.free()
-        lip = bpy.data.objects.new(name, mesh)
-        bpy.context.collection.objects.link(lip)
-        set_smooth(lip)
-        assign_mat(lip, material)
-        return lip
-
-    upper = lobe("Bill_upper", P['orange'], [
-        (0, .53, .023, .012, .009), (.15, .93, .031, .015, .014),
-        (.31, 1, .034, .014, .011), (.52, .93, .031, .013, .010),
-        (.75, .84, .023, .013, .010), (.91, .64, .017, .012, .012),
-        (.98, .34, .011, .009, .014), (1, .12, .006, .005, .014)])
-    lower = lobe("Bill_lower", P['orange_low'], [
-        (.05, .53, .011, .013, -.013), (.24, .91, .010, .018, -.016),
-        (.50, .87, .010, .022, -.020-gape*.48),
-        (.72, .76, .010, .018, -.018-gape*.83),
-        (.85, .58, .009, .014, -.012-gape),
-        (.91, .31, .007, .011, -.011-gape), (.93, .13, .004, .007, -.011-gape)])
-    inside = lobe("Smile", P['mouth'], [
-        (.08, .40, .006, .007, -.003), (.31, .94, .007, .010, -.005),
-        (.59, .83, .008, .010+gape*.65, -.006), (.78, .66, .010, .008+gape*.92, -.005),
-        (.88, .39, .007, .005+gape, -.004), (.91, .12, .006, .005+gape, -.004)])
-    top = [upper]
-    lower_parts = [lower, inside]
-    if gape > .012:
-        lower_parts.append(make_ellipsoid("Tongue", (0, root-.82*reach, mid-.011-gape*.81),
-                            (.049, .021, .010), segs=12, rings=6, mat=P["tongue"]))
-    for sign in (-1, 1):
-        x = sign*.031
-        y = root-.48*reach
-        ok, pt, normal, _ = upper.ray_cast(Vector((x,y,mid+.14)), Vector((0,0,-1)))
-        if ok:
-            top.append(make_ellipsoid("Nostril", pt, (.006, .011, .003),
-                       rot=Vector((0,0,1)).rotation_difference(normal).to_euler(),
-                       segs=8, rings=4, mat=P["cinnamon"]))
-    return top, lower_parts, (0, root-.009, mid-.008)
+def build_button_bill(P, skin, eye_z, width, pitch, gape, goose):
+    """Two rounded pads meet on a tilted seam. The hinge is buried in the face."""
+    height = width*.365
+    depth = width*(.88 if goose else .77)
+    z = eye_z-.023
+    front, _ = surface(skin, 0, z)
+    y = front-depth*.26
+    pads = []
+    for sign, name, mat in [(1, 'Bill_upper', 'orange'), (-1, 'Bill_lower', 'orange_low')]:
+        # Broad nearly flat rims with a small rounded return into the mouth.
+        stations = []
+        for lift, size in [(-.06,.76),(.02,.96),(.13,1),(.42,.98),(.74,.84),(.96,.56),(1.02,.22)]:
+            w = width*size*(1 if sign == 1 else .97)
+            d = depth*size*(1 if sign == 1 else .95)
+            stations.append((sign*(height*lift+.001+gape*.5), 0, w, d, d))
+        pad = build_loft_z(name, sorted(stations), n_seg=20, mat=P[mat])
+        for v in pad.data.vertices:
+            p = v.co
+            if abs(p.x)+abs(p.y) < .00001:
+                p.z = sign*(height*1.03+.001+gape*.5) if p.z*sign > height*.5 else 0
+            p.z += pitch*p.x + .002*(p.x/width)**2
+            p.y += .007*(p.x/width)**2
+        pad.data.update()
+        pad.location = (0,y,z)
+        apply_transform(pad)
+        pads.append(pad)
+    seam = make_ellipsoid("BillSeam", (0,y,z), (width*.948,depth*.945,.002+gape*.68),
+                          rot=(0,-math.atan(pitch),0), segs=20, rings=6, mat=P["mouth"])
+    return [pads[0]], [pads[1],seam], (0, front+.022, z)
 
 
-def neckerchief(P, gold=False):
-    # Two relaxed folds and an off-centre knot, with a flared trailing end.
-    cloth = P['red'] if not gold else P['white']
-    fold = P['crimson'] if not gold else P['cream']
+def backwards_cap(P):
+    """Rolled opening over the forehead, cap peak behind the head."""
+    green, accent = P['sage'], P['coral']
+    parts = []
+    cap = build_loft_z("BackwardsCap", [
+        (.572,-.022,.162,.166,.171), (.582,-.022,.162,.166,.171),
+        (.620,-.019,.162,.163,.170), (.659,-.016,.149,.149,.155),
+        (.693,-.014,.124,.123,.128), (.718,-.013,.087,.087,.090),
+        (.733,-.013,.041,.041,.043), (.736,-.013,.015,.016,.016),
+    ], n_seg=40, cap_bottom=False, mat=green)
+    for v in cap.data.vertices:
+        p = v.co
+        arch = math.sqrt(max(0, 1-(p.x/.063)**2)) if p.y < -.105 else 0
+        t = max(0,(.736-p.z)/.164)
+        p.z += (-.223*(p.y+.022)+.056*arch)*t
+    cap.data.update()
+    rim = cap.modifiers.new("RolledEdge", 'SOLIDIFY')
+    rim.offset, rim.thickness = 1, .008
+    bevel = cap.modifiers.new("SoftSeam", 'BEVEL')
+    bevel.width, bevel.segments = .003, 2
+    bevel.limit_method = 'ANGLE'
+    bevel.angle_limit = .78
+    apply_all_modifiers(cap)
+    set_smooth(cap)
+    parts.append(cap)
+
+    peak = build_loft_z("RearPeak", [
+        (-.011,.160,.112,.068,.075), (-.009,.160,.130,.081,.085),
+        (.000,.160,.139,.086,.091), (.009,.160,.136,.084,.089),
+        (.014,.160,.120,.074,.079),
+    ], n_seg=32, mat=green)
+    for v in peak.data.vertices:
+        p = v.co
+        p.z += .559-.24*(p.y-.126)-.025*(p.x/.139)**2
+    peak.data.update()
+    parts.extend([peak,
+        make_ellipsoid("CapButton", (0,-.013,.747), (.022,.022,.014), segs=16,rings=8,mat=accent),
+        make_rounded_box("Snapback", (0,-.195,.629), (.120,.020,.033),
+                         bevel=.008, segs=3, mat=accent)])
+    for i in (-1,0,1):
+        parts.append(make_ellipsoid("Snap", (.030*i,-.205,.629), (.006,.002,.006),
+                                    segs=10, rings=6, mat=P['snap']))
+    for x,z,angle,length in [(-.013,.673,-.18,.052),(.017,.685,.37,.064)]:
+        parts.append(make_ellipsoid("Tuft", (x,-.181,z), (.019,.019,length),
+                                    rot=(-.13,angle,0), segs=14,rings=10,mat=P['white']))
+    return parts
+
+
+def scout_scarf(P, form):
+    # Follow the changing chest section from collar to the point of the bib.
+    # Both rolled edges tuck under the skin. Use a single curved surface so
+    # the inside of the fold cannot intersect itself at the nape.
+    profile = [(0,-.006),(.025,.004),(.08,.010),(.32,.014),(.58,.014),
+               (.80,.012),(.94,.009),(.985,.005),(1,-.006)]
+    cloth = build_loft_z("Bandana", [(i,0,1,1,1) for i in range(len(profile))],
+                         n_seg=40, cap_bottom=False, cap_top=False, mat=P['poppy'])
+    for v in cloth.data.vertices:
+        p = v.co
+        t, offset = profile[round(p.z)]
+        angle = math.atan2(p.x,-p.y)
+        point = max(0,1-abs(angle)/1.27)
+        z = .405+.006*p.x - (1-t)*(.043+.084*point)
+        axis = Vector((p.x,p.y,0))
+        hit, pos, _, _ = form.ray_cast(axis*.4+Vector((0,0,z)), -axis)
+        if not hit:
+            raise ValueError('Missing neck section')
+        v.co = pos+axis*offset
+    set_smooth(cloth)
+    parts = [cloth, make_ellipsoid("ScarfKnot", (.146,-.055,.388),(.025,.026,.025),
+                                    segs=12,rings=8,mat=P["poppy"])]
+    for i in range(2):
+        parts.append(make_ellipsoid("ScarfEnd", (.186,-.050+i*.015,.405-i*.055),
+                    (.023,.019,.056),rot=(-.20,1.14+i*1.09,0),segs=14,rings=8,mat=P["poppy"]))
+    return parts
+
+
+def paddle_wings(mat):
+    wings, hinges = [], []
+    for side, label in [(1,'L'), (-1,'R')]:
+        pivot = (side*.139,-.012,.342)
+        wing = make_ellipsoid('Wing_'+label, (0,0,0), (.045,.071,.124),
+                              segs=16, rings=12, mat=mat)
+        for v in wing.data.vertices:
+            p = v.co
+            f = .5-p.z/.248
+            p.x += side*(.014+.056*f+.011*math.sin(f*math.pi))
+            p.y *= .92+.11*f
+        wing.data.update()
+        wing.rotation_euler.x = .66
+        wing.location = (pivot[0],.011,.275)
+        apply_transform(wing)
+        wings.append(wing)
+        hinges.append(pivot)
+    return wings, hinges
+
+
+def white_scarf(P):
+    cloth = P['white']
+    fold = P['cream']
     pieces = []
     for i, mat in enumerate([fold, cloth]):
         wrap = make_torus("ScarfFold", (0,0,0), .177, .032, major_seg=28, minor_seg=8, mat=mat)
@@ -406,18 +447,6 @@ def neckerchief(P, gold=False):
             p.z = p.z*.84 + .331 + .017*i + p.x*(.105 if i == 0 else -.070) + min(p.y, 0)*.088
         wrap.data.update()
         pieces.append(wrap)
-    if not gold:
-        pieces.append(make_ellipsoid("ScarfKnot", (.138, -.153, .323), (.045,.040,.044),
-                                     segs=12,rings=8, mat=cloth))
-        for i, col in enumerate([cloth,fold]):
-            tip = build_tube_along_points("ScarfEnd",
-                [(.143,-.143,.325),(.200,-.118,.328),(.258,-.061,.344-i*.038),
-                 (.303+i*.024,.012,.365-i*.052),(.347+i*.014,.059,.375-i*.058)],
-                 [.022,.031,.039,.026,.006], n_seg=10, mat=col)
-            for v in tip.data.vertices:
-                v.co.z = .326 + (v.co.z-.326)*.79
-            tip.data.update()
-            pieces.append(tip)
     return pieces
 
 
@@ -472,7 +501,7 @@ def build_snug_military_helmet(mat_shell, mat_band, mat_buckle, loc, head_r=0.16
             if p_i >= 5:
                 t_rim = (p_i - 4) / (len(profile) - 5)
                 ff = math.cos(ang)  # +1 front, -1 back
-                # Gentle front arch clearing eyebrows cleanly, dipping lower over ears & nape!
+                # Gentle front arch, dipping lower over the ears and nape.
                 z += t_rim * r * (0.14 * max(0.0, ff) - 0.10 * max(0.0, -ff))
                 y -= t_rim * r * 0.08 * max(0.0, ff)
             ring.append(bm.verts.new((x, y, z)))
@@ -946,14 +975,12 @@ def pack_character(part_map, pivots, scale=1.0, bake_ao=True):
     out = {}
     merged_map = dict(part_map)
     if merged_map.get("eyeDots") and merged_map.get("head"):
-        merged_map["head"] = list(merged_map["head"]) + [o for o in merged_map["eyeDots"] if not o.get("studio_only")]
+        merged_map["head"] = list(merged_map["head"]) + merged_map["eyeDots"]
         del merged_map["eyeDots"]
     # Build unified BVH across ALL visible character parts (body + helmet + bill + wings + jaw + accessories)
     # so helmet brim casts real soft AO onto forehead, bill casts AO onto cheeks, wings onto belly, feet onto ground!
     all_occ_objs = []
     for pname, objs in merged_map.items():
-        if pname in ("browL", "browR"):
-            continue
         if objs:
             all_occ_objs.extend(objs)
     ao_bvh = build_ao_bvh(all_occ_objs) if bake_ao else None
@@ -965,7 +992,7 @@ def pack_character(part_map, pivots, scale=1.0, bake_ao=True):
             objs,
             pivot_bl=piv,
             scale=scale,
-            ao_bvh=None if pname in ("browL", "browR") else ao_bvh,
+            ao_bvh=ao_bvh,
             ao_ground_z=0.0 if pname in ("belly", "wings", "wingL", "wingR") else None,
             ao_dist=0.22,
         )
@@ -981,47 +1008,48 @@ def build_character_by_id(char_id):
         raise ValueError(char_id)
     if goose:
         profile, bs, radius, lead, eye_z = goose_shape(char_id)
-        style, separation, eye_radius, width, smile, gape = {
-            'goose_white_boss':   ('chief',   .468, .036, .102, .018, .004),
-            'goose_lion_king':    ('lion',    .468, .036, .095, .012, .006),
-            'goose_enemy_0':      ('stern',   .468, .034, .094, .009, .003),
-            'goose_enemy_1':      ('schemer', .451, .032, .089, .021, .006),
-            'goose_enemy_2':      ('bully',   .454, .034, .101, .011, .012),
-            'goose_enemy_3':      ('stern',   .479, .036, .100, .004, .001),
-            'goose_boss_red':     ('schemer', .500, .036, .108, .024, .011),
-            'goose_boss_emperor': ('royal',   .453, .038, .109, -.003, .001),
+        style, width, pitch = {
+            'goose_white_boss': ('chief', .084, .074),
+            'goose_lion_king': ('lion', .084, -.056),
+            'goose_enemy_0': ('stern', .079, .022),
+            'goose_enemy_1': ('schemer', .081, -.109),
+            'goose_enemy_2': ('bully', .087, .080),
+            'goose_enemy_3': ('stern', .079, .022),
+            'goose_boss_red': ('schemer', .081, -.109),
+            'goose_boss_emperor': ('royal', .090, -.039),
         }[char_id]
-        spacing = separation*radius
+        spacing = .56*radius
+        eye_radius = .013
+        gape = .001
         plumage = P['taupe'] if style == 'lion' else P['white']
         wing_span = .195*bs
         head_piv = (0, -lead, eye_z)
     else:
         profile = duck_shape(char_id)
-        # Hue, attitude, wing span, eye landmarks and the three smile controls.
-        color, style, wing_span, eye_z, spacing, eye_radius, width, smile, gape = {
-            "duck_snowball": ("white", "skipper", .182, .482, .094, .036, .105, .019, .002),
-            "duck_squeaky": ("yellow", "joy", .163, .478, .097, .039, .101, .025, .027),
-            "duck_mallard": ("mallard_tan", "rush", .202, .481, .087, .034, .113, .012, .002),
-            "duck_chonker": ("cream", "smug", .212, .473, .105, .035, .130, .019, .003),
+        color, style, wing_span, eye_z, spacing, eye_radius, width, pitch, gape = {
+            "duck_snowball": ("white", "skipper", .139, .525, .107, .011, .080, .112, .001),
+            "duck_squeaky": ("yellow", "joy", .163, .479, .125, .016, .091, -.043, .010),
+            "duck_mallard": ("mallard_tan", "rush", .202, .481, .115, .014, .096, .065, .001),
+            "duck_chonker": ("cream", "smug", .212, .473, .127, .015, .103, -.078, .002),
         }[char_id]
         plumage = P[color]
-        head_piv = (0, -.032, .457)
+        head_piv = (0, -.029, .506 if style == "skipper" else .457)
         bs = 1.0
     body, torso_ref = build_skin(profile, plumage, goose, P['mallard_grn'] if style == 'rush' else None)
     bpy.context.view_layer.update()
-    feet = build_webbed_feet(P["orange"], x_span=.106*bs, leg_h=.099 if goose else .091, foot_scale=1.12, y_off=-.016)
-    wings, hinges = build_wings(plumage, wing_span, .313 if goose else .279, bs if goose else .93, goose)
-    eyes, brows, origins, cheeks = build_expression(P, body, eye_z, spacing, eye_radius, style)
-    head_objs, jaw_objs, hinge = build_bill(P, body, eye_z, width, smile, gape, goose)
-    head_objs.extend(cheeks)
+    feet = build_webbed_feet(P["orange"], x_span=.099*bs, leg_h=.099 if goose else .091, foot_scale=1.15, y_off=-.010)
+    eyes = build_expression(P, body, eye_z, spacing, eye_radius, style)
+    head_objs, jaw_objs, hinge = build_button_bill(P, body, eye_z, width, pitch, gape, goose)
     belly_objs = [body, *feet]
     band_tails = []
     tail_piv = None
+    if style == 'skipper':
+        wings, hinges = paddle_wings(plumage)
+    else:
+        wings, hinges = build_wings(plumage, wing_span, .313 if goose else .279, bs if goose else .93, goose)
     if char_id == "duck_snowball":
-        belly_objs.extend(build_waist_belt(torso_ref, P["olive_dark"], P["gold"], .178, .047))
-        belly_objs.extend(neckerchief(P))
-        head_objs.extend(build_snug_military_helmet(P["olive"], P["red"], P["gold"],
-                         loc=(0,-.026,.548), head_r=.203, tilt_deg=-6))
+        belly_objs.extend(scout_scarf(P, torso_ref))
+        head_objs.extend(backwards_cap(P))
     elif char_id == "duck_squeaky":
         belly_objs.extend(build_waist_belt(torso_ref, P["leather"], P["gold"], .175, .041, "solid"))
         head_objs.extend(build_goggles(torso_ref, P["leather"], P["brass"], P["lens_cyan"],
@@ -1074,7 +1102,7 @@ def build_character_by_id(char_id):
             shells.extend([sh_red, sh_cap])
 
 
-        belly_objs.extend([bandolier, *shells, *neckerchief(P, gold=True)])
+        belly_objs.extend([bandolier, *shells, *white_scarf(P)])
         band, band_tails, tail_piv = build_headband_and_tails(torso_ref, P["red"], .595, .195, .065)
         head_objs.extend(band)
     elif char_id == "duck_chonker":
@@ -1109,7 +1137,7 @@ def build_character_by_id(char_id):
         head_objs.extend(build_goggles(torso_ref,P['mane_brown'],P['brass'],P['lens_slate'],
                          z_center=eye_z+.124,radius_x=.192,lens_r=.050,y_front=-lead-.171,tilt_deg=-18))
     else:
-        # The red frontal shield follows the bill bridge rather than hiding the eyebrows.
+        # The red frontal shield follows the bill bridge.
         y, _ = surface(body, 0, eye_z-.015)
         head_objs.append(make_ellipsoid("Shield", (0,y-.006,eye_z-.016), (.033,.029,.041),
                          rot=(.4,0,0),segs=12,rings=8,mat=P["knob_red"]))
@@ -1146,12 +1174,10 @@ def build_character_by_id(char_id):
     parts = {
         "belly": belly_objs, "wingL": [wings[0]], "wingR": [wings[1]],
         "head": head_objs, "jaw": jaw_objs, "eyeDots": eyes,
-        "browL": [brows[0]], "browR": [brows[1]],
     }
     pivots = {
         "belly": (0, 0, .14 if goose else .12), "wingL": hinges[0], "wingR": hinges[1],
         "head": head_piv, "jaw": hinge, "eyeDots": (0, head_piv[1], eye_z),
-        "browL": origins[0], "browR": origins[1],
     }
     if band_tails:
         parts["bandTail"] = band_tails

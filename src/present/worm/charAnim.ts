@@ -36,7 +36,7 @@ export function fadeEnvelope(t: number, edge = 0.16): number {
   return s * s * (3 - 2 * s);
 }
 
-export type FidgetKind = 'lookAround' | 'featherShake' | 'tiptoeBounce' | 'proudStretch' | 'chirpChat';
+export type FidgetKind = 'lookAround' | 'featherShake' | 'tiptoeBounce' | 'proudStretch' | 'chirpChat' | 'playInnocent';
 
 export interface HeroAnimPersona {
   breathRate: number;
@@ -83,7 +83,7 @@ export function getHeroPersona(charId: string): HeroAnimPersona {
       return {
         ...DEFAULT_DUCK_PERSONA,
         breathRate: 2.7,
-        fidgetPool: ['lookAround', 'proudStretch', 'tiptoeBounce', 'featherShake'],
+        fidgetPool: ['playInnocent', 'lookAround', 'tiptoeBounce', 'featherShake'],
         neckPride: 0.02,
       };
     case 'char:duck_squeaky':
@@ -344,7 +344,19 @@ export class CharacterLifeClock {
     const dir = this.fidgetDir;
     const gMul = isGoose ? 1.35 : 1.0;
 
-    if (this.fidgetKind === 'lookAround') {
+    if (this.fidgetKind === 'playInnocent') {
+      // 先偷瞄，再收翅挺肚，停半拍装无辜。只有尾巴还在动。
+      const peek = fadeEnvelope(k / 0.42, 0.35);
+      const hold = fadeEnvelope((k - 0.24) / 0.76, 0.25);
+      out.spineY = dir * 0.25 * peek;
+      out.eyeLookX = dir * peek;
+      out.spineZ = 0.105 * hold;
+      out.spineX = -0.085 * hold;
+      out.wingLSweep = 0.21 * hold;
+      out.wingLFlap = -0.07 * hold;
+      out.tailYaw = Math.sin(7 * Math.PI * k) * 0.23 * hold;
+      out.bodyRoll = -0.042 * hold;
+    } else if (this.fidgetKind === 'lookAround') {
       // 好奇左右巡视：先转头望向一侧顿一下，再转向另一侧，眼神同步扫视！
       const scan = Math.sin(k * Math.PI * 2.0) * dir;
       out.spineY = scan * 0.34 * gMul * env;

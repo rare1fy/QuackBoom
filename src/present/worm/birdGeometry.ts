@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { DuckovModelParts, DuckovPartGeo } from './duckovModels';
 
-/** 颅穹在 belly 里，眉眼在 head 里。只在解包时沿 -Z 采样额头，所有坐标以角色原点为基准。 */
-export function fitBirdFace({ belly, head, browL, browR }: DuckovModelParts): void {
+/** 颅穹在 belly 里，黑豆眼在 head 里。只在解包时沿 -Z 采样脸部，所有坐标以角色原点为基准。 */
+export function fitBirdFace({ belly, head }: DuckovModelParts): void {
   const idx = belly.geo.index?.array;
   if (!idx) return;
   const { position, normal } = belly.geo.attributes;
@@ -29,14 +29,6 @@ export function fitBirdFace({ belly, head, browL, browR }: DuckovModelParts): vo
       return { z: hit.z + origin.z, normal: n };
     }
   };
-
-  for (const brow of [browL, browR]) {
-    if (!brow) continue;
-    const surface = forehead(brow.pivot[0], brow.pivot[1]);
-    if (!surface) continue;
-    brow.pivot[2] = surface.z + 0.0025;
-    brow.faceNormal = surface.normal;
-  }
 
   const { position: pos, normal: nrm, aRigInfo, aPartPivot } = head.geo.attributes;
   for (const role of [4, 5]) {

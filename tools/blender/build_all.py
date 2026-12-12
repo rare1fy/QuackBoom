@@ -50,7 +50,7 @@ from build_scene_props import (
 )
 
 HERO_PORTRAIT_MAP = {
-    "duck_snowball":    ("snowball",   0.47, 1.26),
+    "duck_snowball":    ("snowball",   0.46, 1.17),
     "duck_squeaky":     ("squeaky",    0.47, 1.26),
     "duck_mallard":     ("mallard",    0.47, 1.26),
     "duck_chonker":     ("chonker",    0.48, 1.32),
@@ -92,8 +92,9 @@ def render_portrait(cid, raw_dir):
     """Render the current, studio-lit hero with the same framing in both pipelines."""
     hero_key, bust_z, pdist = HERO_PORTRAIT_MAP[cid]
     port_p = os.path.join(raw_dir, f"{hero_key}.png")
+    # Keep the two widely spaced dot eyes clear of the bill in a small portrait.
     render_single_view(
-        (-0.46 * pdist, -0.95 * pdist, bust_z + 0.10),
+        (-0.09 * pdist, -1.05 * pdist, bust_z + 0.055),
         (0.0, -0.04, bust_z),
         port_p,
         res_x=320,

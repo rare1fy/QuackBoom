@@ -77,32 +77,49 @@ describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () =>
     }
   });
 
-  it('12 名角色的双眼各有独立枢轴，左右对称、尺寸足够且眉心高于眼心', () => {
+  it('12 名角色只保留独立对称的小黑点眼，雪球队长的正 X 侧眼点更扁', () => {
     for (const id of ALL_CHAR_IDS) {
-      const { head, browL, browR } = getDuckovModel(id)!;
-      const { position, aRigInfo, aPartPivot } = head.geo.attributes;
-      const [left, right] = [4, 5].map(role => {
+      const parts = getDuckovModel(id)!;
+      expect(Object.keys(parts).filter(key => /^(brow|eyeWhite)/i.test(key)), id + ' 眉毛或眼白').toEqual([]);
+      const { head } = parts;
+      const { position, color, aRigInfo, aPartPivot } = head.geo.attributes;
+      const [eyeL, eyeR] = [4, 5].map(role => {
         const label = id + (role === 4 ? ' 左眼' : ' 右眼');
         const bounds = new Box3();
         const point = new Vector3();
         const pivot = new Vector3();
         const pivots = new Set<string>();
+        let brightest = 0;
+        let minRadius = Infinity;
+        let maxRadius = 0;
         for (let i = 0; i < position.count; i++) {
           if (aRigInfo.getX(i) !== role) continue;
           bounds.expandByPoint(point.fromBufferAttribute(position, i));
           pivot.fromBufferAttribute(aPartPivot, i);
           pivots.add(pivot.toArray().join(','));
+          brightest = Math.max(brightest, color.getX(i), color.getY(i), color.getZ(i));
+          const radius = point.distanceTo(pivot);
+          minRadius = Math.min(minRadius, radius);
+          maxRadius = Math.max(maxRadius, radius);
         }
         expect(pivots.size, label + ' 枢轴数量').toBe(1);
+        expect(brightest, label + ' 纯黑眼点').toBeLessThan(0.025);
         const span = bounds.getSize(new Vector3());
-        expect(span.y, label + ' 高度').toBeGreaterThanOrEqual(0.065);
-        expect(span.x, label + ' 宽度').toBeGreaterThanOrEqual(0.045);
-        // 双眼坐标相对于 head，眉毛枢轴相对于角色原点。
+        expect(Math.min(span.x, span.y), label + ' 最小宽高').toBeGreaterThanOrEqual(0.017);
+        expect(Math.max(span.x, span.y), label + ' 最大宽高').toBeLessThanOrEqual(0.038);
+        if (id === 'char:duck_snowball') {
+          // 眼球随脸颊切面外转，用到枢轴的距离量取长、短半轴，避免将宽度误计为厚度。
+          expect(Math.abs(minRadius - 0.007), label + ' 厚度半径误差').toBeLessThan(0.0015);
+          expect(Math.abs(maxRadius - (role === 4 ? 0.014 : 0.011)), label + ' 长半径误差').toBeLessThan(0.0015);
+          expect(Math.abs(span.y / 2 - (role === 4 ? 0.009 : 0.011)), label + ' 高度半径误差').toBeLessThan(0.0015);
+        }
         pivot.add(new Vector3(...head.pivot));
-        const brow = role === 4 ? browL : browR;
-        expect(brow.pivot[1], label + ' 眉心高度').toBeGreaterThan(pivot.y);
-        return pivot;
+        return { pivot, aspect: span.x / span.y };
       });
+      if (id === 'char:duck_snowball') {
+        expect(eyeL.aspect - eyeR.aspect, id + ' 正 X 眼点更扁').toBeGreaterThan(0.2);
+      }
+      const left = eyeL.pivot, right = eyeR.pivot;
       expect(left.x, id + ' 左眼位置').toBeGreaterThan(0);
       expect(right.x, id + ' 右眼位置').toBeLessThan(0);
       expect(left.x, id + ' 左右镜像').toBeCloseTo(-right.x, 2);
@@ -118,8 +135,6 @@ describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () =>
     const a = new Vector3(), b = new Vector3(), c = new Vector3(), n = new Vector3();
     for (const id of ALL_CHAR_IDS) {
       const parts = getDuckovModel(id)!;
-      expect(parts.browL.faceNormal!.x).toBeGreaterThan(0);
-      expect(parts.browR.faceNormal!.x).toBeLessThan(0);
       for (const name of ['belly', 'head', 'jaw', 'wingL', 'wingR']) {
         const part = parts[name];
         const original = part.geo;
