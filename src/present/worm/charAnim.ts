@@ -1,6 +1,6 @@
 // 《嘎嘎乱炸》全角色高表现力程序化动作引擎（charAnim.ts）
 // 统一驱动战斗、大厅广场、个性装扮厅、开箱演出与 3D 典藏图鉴的：
-// - 12 角色差异化性格节奏（HeroAnimPersona）
+// - 角色差异化性格节奏（HeroAnimPersona）
 // - 自然眨眼与双连眨 + 随机拟人待机微动作库（张望/抖毛/踮脚/伸脖挺胸/嘎嘎自语）
 // - 真实左右鸭蹼/鹅蹼步态与空中蹬脚运动学（含重心转移与翘尾联动）
 // - 8 套表演级 3D 嘲讽动作全骨骼编排（脊柱+双脚+眼神+双翅+双眉+下喙+尾羽）
@@ -146,6 +146,8 @@ export function getHeroPersona(charId: string): HeroAnimPersona {
         neckPride: 0.08,
       };
     case 'char:goose_boss_red':
+    case 'char:goose_boss_slate':
+    case 'char:goose_boss_pharaoh':
     case 'char:goose_boss_emperor':
       return {
         ...DEFAULT_GOOSE_PERSONA,
@@ -779,12 +781,12 @@ export interface ShowcaseAnimOpts {
   cheerAmt?: number;
   /** 视线注视偏移（比如两侧队友好奇瞄向中央队长） */
   lookAtYaw?: number;
-  /** 动作幅度缩放（图鉴 10 角色同框时适度收敛保持端庄精致） */
+  /** 动作幅度缩放，图鉴全员同框时收敛动作以免相互遮挡。 */
   intensity?: number;
 }
 
 /**
- * 一站式驱动任何展示态 `WormRig`（大厅队长、队友、开箱英雄、图鉴 10 角）：
+ * 一站式驱动任何展示态 `WormRig`（大厅队长、队友、开箱英雄和图鉴）：
  * 涵盖呼吸、自然眨眼、性格化待机小动作、双脚重心轻动、长颈灵动环顾、翘尾摇摆、
  * 持枪右翅柔和随动、头巾飘带拂风与转盘角速度惯性跟随。
  */

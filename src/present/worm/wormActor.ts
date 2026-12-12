@@ -264,18 +264,13 @@ export class WormActor {
   private smStopPulse = 0;
   private _gripPos = new THREE.Vector3();
 
-  constructor(worm: Worm, species: SpeciesId = 'duck') {
+  constructor(worm: Worm, species: SpeciesId = 'duck', private readonly stageId?: number) {
     this.root = new THREE.Group();
     this.root.name = `actor_wrap_${worm.id}`;
     this.builtSpecies = species;
     this.builtBird = worm.bird;
     this.builtBoss = worm.isBoss;
-    this.rig = buildWormRig(worm.team, worm.hat, {
-      species,
-      bird: worm.bird,
-      slot: worm.slot,
-      isBoss: worm.isBoss,
-    });
+    this.rig = this.createRig(worm, species);
     this.life = new CharacterLifeClock(this.rig.charId, worm.id * 1.73 + worm.slot * 0.91);
     this.root.add(this.rig.root);
     this.arrowBaseY = this.rig.arrowMarker.position.y || 1.24;
@@ -297,6 +292,17 @@ export class WormActor {
     scene.add(this.root);
   }
 
+  private createRig(worm: Worm, species: SpeciesId): WormRig {
+    return buildWormRig(worm.team, worm.hat, {
+      species,
+      bird: worm.bird,
+      slot: worm.slot,
+      isBoss: worm.isBoss,
+      bossStageId: worm.isBoss ? this.stageId : undefined,
+      heroId: worm.heroId,
+    });
+  }
+
   /** 实时原地热切换角色鹅/鸭模型（无需重开对局） */
   private rebuildSpecies(worm: Worm, species: SpeciesId): void {
     this.builtSpecies = species;
@@ -305,12 +311,7 @@ export class WormActor {
     this.shownWeapon = null;
     this.weaponCache.clear();
     this.rig.dispose();
-    this.rig = buildWormRig(worm.team, worm.hat, {
-      species,
-      bird: worm.bird,
-      slot: worm.slot,
-      isBoss: worm.isBoss,
-    });
+    this.rig = this.createRig(worm, species);
     this.life = new CharacterLifeClock(this.rig.charId, worm.id * 1.73 + worm.slot * 0.91);
     this.root.add(this.rig.root);
     this.arrowBaseY = this.rig.arrowMarker.position.y || 1.24;

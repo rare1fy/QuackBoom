@@ -134,6 +134,24 @@ export const BRAWL_PORTRAITS: Record<HeroId, [number, number, number, number]> =
   lion_king: [480, 240, 240, 240],
 };
 
+// 回合头像按实际模型取图。英雄复用原头像，普通守卫和首领使用图集下方的 180px 方格。
+export const BATTLE_PORTRAITS: Partial<Record<string, HeroId | [number, number]>> = {
+  'char:duck_snowball': 'snowball',
+  'char:duck_squeaky': 'squeaky',
+  'char:duck_mallard': 'mallard',
+  'char:duck_chonker': 'chonker',
+  'char:goose_white_boss': 'white_boss',
+  'char:goose_lion_king': 'lion_king',
+  'char:goose_enemy_0': [0, 480],
+  'char:goose_enemy_1': [180, 480],
+  'char:goose_enemy_2': [360, 480],
+  'char:goose_enemy_3': [540, 480],
+  'char:goose_boss_red': [0, 660],
+  'char:goose_boss_slate': [180, 660],
+  'char:goose_boss_pharaoh': [360, 660],
+  'char:goose_boss_emperor': [540, 660],
+};
+
 export const BRAWL_FX: Record<BrawlFxId, [number, number, number, number]> = {
   wing_ribbon: [0, 0, 240, 180],
   padlock: [240, 0, 240, 180],

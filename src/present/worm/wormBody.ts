@@ -16,6 +16,7 @@ import {
 } from '../look/pbr';
 import type { Bone } from '../actors/rig';
 import type { BirdKind, SpeciesId, WeaponId } from '../../core/worm/data';
+import type { HeroId } from '../../core/worm/campaign';
 import { buildWeaponMesh } from './weapons3d';
 import { getDuckovModel, type DuckovModelParts } from './duckovModels';
 import { showcaseGeometry } from './birdGeometry';
@@ -760,10 +761,9 @@ function populateDuckVox(v: VoxChar, hat: number, slot: number, pal: TeamPalette
  * - 叛逆白霸：钴蓝阶梯战甲护颈鬃 + 头顶鲜红莫西干鸡冠 + 钴蓝金边重甲
  * - 潮汕狮王：暖棕阶梯狮王羽鬃 + 头顶鲜红短冠 + 双筒亮金风镜 + 炭棕金边背心
  */
-function populateGooseVox(v: VoxChar, hat: number, slot: number, pal: TeamPalette, isBoss: boolean): EyeSpec {
-  const variant = ((slot % 4) + 4) % 4;
-  const isLionGoose = variant === 1 && !isBoss;
-  const isFriendlyWhiteBoss = pal === TEAM_PAL[0] && !isLionGoose && !isBoss;
+function populateGooseVox(v: VoxChar, hat: number, charId: string, pal: TeamPalette, isBoss: boolean): EyeSpec {
+  const isLionGoose = charId === 'char:goose_lion_king';
+  const isFriendlyWhiteBoss = charId === 'char:goose_white_boss';
 
   const bodyCol = isLionGoose ? 0xa39282 : 0xf8f9fb;
   const bodyTop = isLionGoose ? 0xc0b0a0 : 0xffffff;
@@ -797,7 +797,7 @@ function populateGooseVox(v: VoxChar, hat: number, slot: number, pal: TeamPalett
   v.symBox(0, 2, 2, 2, 5, 3, neckFront);
   v.symBox(0, 4, -6, 2, 6, -5, bodyTop);
 
-  const isEmperorGoose = isBoss && hat === 3;
+  const isEmperorGoose = charId === 'char:goose_boss_emperor';
   if (isFriendlyWhiteBoss) {
     // 叛逆白霸：钴蓝重装护胸 + 亮金领口与胸扣（1:1 还原肖像！）
     v.mat(0.48, 0.28);
@@ -875,7 +875,7 @@ function populateGooseVox(v: VoxChar, hat: number, slot: number, pal: TeamPalett
   }
 
   if (!isFriendlyWhiteBoss) {
-    addPortraitVoxHat(v, hat, 15, 2, -1, pal, isBoss, neckFront, 0.76, { isLionGoose });
+    addPortraitVoxHat(v, isBoss && !isEmperorGoose ? 0 : hat, 15, 2, -1, pal, isBoss, neckFront, 0.76, { isLionGoose });
   }
 
   // 5) 单块利落下鹅喙 + 内藏红舌
@@ -986,12 +986,14 @@ function getDuckovEyeMat(): THREE.Material {
 // 软陶角色的表情由眼睛和下喙承担，保留与体素角色共用的同步接口。
 function syncBlenderFace(): void {}
 
-function resolveDuckovCharId(
+export function resolveDuckovCharId(
   team: 0 | 1,
   bird: BirdKind,
   hat: number,
   slot: number,
   isBoss: boolean,
+  heroId?: HeroId,
+  bossStageId?: number,
 ): string {
   const hIdx = ((hat % 4) + 4) % 4;
   if (bird === 'duck') {
@@ -999,13 +1001,18 @@ function resolveDuckovCharId(
     return map[hIdx] ?? 'char:duck_snowball';
   }
   if (isBoss) {
+    // 守关首领在模拟层共用帽子 3，图鉴和实战统一按关卡选模型。
+    switch (bossStageId) {
+      case 3: return 'char:goose_boss_red';
+      case 6: return 'char:goose_boss_slate';
+      case 9: return 'char:goose_boss_pharaoh';
+      case 12: return 'char:goose_boss_emperor';
+    }
     return hat === 3 ? 'char:goose_boss_emperor' : 'char:goose_boss_red';
   }
-  const variant = ((slot % 4) + 4) % 4;
-  const isLionGoose = variant === 1;
-  const isFriendlyWhiteBoss = team === 0 && !isLionGoose;
-  if (isLionGoose) return 'char:goose_lion_king';
-  if (isFriendlyWhiteBoss) return 'char:goose_white_boss';
+  // 联机两边都可携带英雄。普通守卫的 slot 是出场顺序，不能作为狮王的标志。
+  if (heroId === 'lion_king' || heroId === 'white_boss') return `char:goose_${heroId}`;
+  if (team === 0) return ((slot % 4) + 4) % 4 === 1 ? 'char:goose_lion_king' : 'char:goose_white_boss';
   return `char:goose_enemy_${hIdx}`;
 }
 
@@ -1338,6 +1345,8 @@ export function buildWormRig(
   opts?: {
     ui?: boolean;
     showcase?: boolean;
+    heroId?: HeroId;
+    bossStageId?: number;
     weapon?: WeaponId | null;
     species?: SpeciesId;
     bird?: BirdKind;
@@ -1357,12 +1366,14 @@ export function buildWormRig(
         ? 'duck'
         : 'goose');
   const slot = opts?.slot ?? (hat % 4);
-  const isBoss = !!opts?.isBoss;
+  const isBoss = !!opts?.isBoss || opts?.bossStageId !== undefined;
   const pal = TEAM_PAL[team] ?? TEAM_PAL[0];
+  const charId = species === 'worm'
+    ? 'char:worm'
+    : resolveDuckovCharId(team, bird, hat, slot, isBoss, opts?.heroId, opts?.bossStageId);
 
   // 优先装配 Blender 5.2《逃离鸭科夫》软陶平滑模型（保留经典炮虫走原版体素对照）
   if (species !== 'worm') {
-    const charId = resolveDuckovCharId(team, bird, hat, slot, isBoss);
     const dkvParts = getDuckovModel(charId);
     if (dkvParts) {
       return buildDuckovBlenderRig(charId, dkvParts, team, bird, species, pal, isUi, isBoss, !!opts?.showcase, opts?.weapon);
@@ -1376,7 +1387,7 @@ export function buildWormRig(
     species === 'worm'
       ? populateWormVox(v, team, hat, pal, isBoss)
       : bird === 'goose'
-        ? populateGooseVox(v, hat, slot, pal, isBoss)
+        ? populateGooseVox(v, hat, charId, pal, isBoss)
         : populateDuckVox(v, hat, slot, pal, isBoss);
 
   const built = v.build({
@@ -1603,7 +1614,7 @@ export function buildWormRig(
   };
 
   return {
-    charId: species === 'worm' ? 'char:worm' : resolveDuckovCharId(team, bird, hat, slot, isBoss),
+    charId,
     isDuckov: false,
     species,
     bird,

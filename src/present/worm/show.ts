@@ -2044,7 +2044,7 @@ export class WormShow {
     if (!this.aimGuide.root.parent) scene.add(this.aimGuide.root);
 
     for (const w of this.sim.worms) {
-      const actor = new WormActor(w, this.sim.species);
+      const actor = new WormActor(w, this.sim.species, this.sim.stage?.id);
       if (!actor.root.parent) scene.add(actor.root);
       actor.sync(w, this.sim, 0, clock.time);
       this.actors.set(w.id, actor);
@@ -3702,7 +3702,7 @@ export class WormShow {
     for (const w of sim.worms) {
       let actor = this.actors.get(w.id);
       if (!actor) {
-        actor = new WormActor(w, sim.species);
+        actor = new WormActor(w, sim.species, sim.stage?.id);
         if (!actor.root.parent) scene.add(actor.root);
         this.actors.set(w.id, actor);
       }

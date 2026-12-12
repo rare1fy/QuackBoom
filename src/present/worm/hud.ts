@@ -41,6 +41,7 @@ import { cycleQualityTier, getQualityLabel, PERF } from '../look/perf';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import type { Sim, Worm } from '../../core/worm/sim';
+import { resolveDuckovCharId } from './wormBody';
 import {
   BS_BLUE_BOT,
   BS_BLUE_LIP,
@@ -69,6 +70,7 @@ import {
   DESIGN_H,
   DESIGN_W,
   WEAPON_ICON_MAP,
+  drawBattlePortrait,
   drawBrawlEmoteIcon,
   drawBrawlIcon,
   drawBrawlProgressBar,
@@ -150,13 +152,6 @@ const AIM_MIN_RAD = -1.22; // 约 -70°
 const AIM_MAX_RAD = 1.48; // 约 +85°
 const AIM_ARC_TOP = 64;
 const AIM_ARC_BOT = 324;
-
-const DUCK_PORTRAIT_FALLBACK: HeroId[] = [
-  'snowball',
-  'squeaky',
-  'mallard',
-  'chonker',
-];
 
 const SHORT_WEAPON_NAME: Record<WeaponId, string> = {
   bazooka: '火箭筒',
@@ -1493,8 +1488,9 @@ export class WormHud {
     const windSign = Math.abs(sim.wind) < 0.08 ? 0 : sim.wind > 0 ? 1 : -1;
     const windStrong = Math.abs(sim.wind) > 0.42;
 
+    const stageId = sim.stage?.id;
     const teamStateSig = sim.worms
-      .map(w => `${w.id}:${w.alive ? 1 : 0}:${w.id === sim.activeId ? 1 : 0}`)
+      .map(w => `${w.id}:${w.team}:${w.bird}:${w.hat}:${w.slot}:${w.heroId ?? ''}:${+w.isBoss}:${+w.alive}:${+(w.id === sim.activeId)}`)
       .join(',');
 
     this.qTopBar.place(
@@ -1506,7 +1502,7 @@ export class WormHud {
       148,
       0.5,
       0,
-      `c1Top|${assetVer}|${myTeam}|${teamStateSig}|${timerSec}|${timerStep}|${urgent}|${sim.phase}|${windDirWord}|${windSign}|${windStrong}|${windVal.toFixed(1)}`,
+      `c1Top|${assetVer}|${stageId}|${myTeam}|${teamStateSig}|${timerSec}|${timerStep}|${urgent}|${sim.phase}|${windDirWord}|${windSign}|${windStrong}|${windVal.toFixed(1)}`,
       ctx => {
         const cx = 420;
         const cy = 54;
@@ -1526,7 +1522,7 @@ export class WormHud {
           const dw = shownDucks[shownDucks.length - 1 - i];
           const tx = cx - 98 - i * 62;
           const isAct = dw.alive && dw.id === sim.activeId && sim.phase !== 'over';
-          this.drawTeamHeadToken(ctx, dw, tx, cy, 24, true, isAct);
+          this.drawTeamHeadToken(ctx, dw, tx, cy, 24, true, isAct, stageId);
         }
 
         const shownGeese = geese.slice(0, 4);
@@ -1534,7 +1530,7 @@ export class WormHud {
           const gw = shownGeese[i];
           const tx = cx + 98 + i * 62;
           const isAct = gw.alive && gw.id === sim.activeId && sim.phase !== 'over';
-          this.drawTeamHeadToken(ctx, gw, tx, cy, 24, false, isAct);
+          this.drawTeamHeadToken(ctx, gw, tx, cy, 24, false, isAct, stageId);
         }
 
         const outerR = 45;
@@ -3574,6 +3570,7 @@ export class WormHud {
     r: number,
     isAlly: boolean,
     isAct: boolean,
+    stageId?: number,
   ): void {
     const alive = w.alive;
     drawArenaCircleBtn(
@@ -3605,16 +3602,8 @@ export class WormHud {
     ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
 
     if (!alive) ctx.globalAlpha = 0.45;
-    if (w.bird === 'duck') {
-      const hid: HeroId = w.heroId ?? DUCK_PORTRAIT_FALLBACK[w.slot % DUCK_PORTRAIT_FALLBACK.length];
-      drawHeroPortrait(ctx, hid, cx, cy + 2, r * 1.95);
-    } else if (w.heroId) {
-      drawHeroPortrait(ctx, w.heroId, cx, cy + 2, r * 1.95);
-    } else if (w.isBoss) {
-      drawHeroPortrait(ctx, 'lion_king', cx, cy + 2, r * 1.95);
-    } else {
-      drawBrawlIcon(ctx, 'crest_goose', cx, cy + 1, r * 1.78);
-    }
+    const charId = resolveDuckovCharId(w.team, w.bird, w.hat, w.slot, w.isBoss, w.heroId, stageId);
+    drawBattlePortrait(ctx, charId, cx, cy + 2, r * 1.95);
     ctx.restore();
 
     if (w.isBoss && alive) {

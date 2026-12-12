@@ -26,6 +26,8 @@ const ALL_CHAR_IDS = [
   'char:goose_enemy_3',
   'char:goose_boss_red',
   'char:goose_boss_emperor',
+  'char:goose_boss_slate',
+  'char:goose_boss_pharaoh',
 ];
 
 describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () => {
@@ -34,7 +36,7 @@ describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () =>
     parseDkv1Bytes(new Uint8Array(bin.buffer, bin.byteOffset, bin.byteLength));
   });
 
-  it('duckov_pack.bin 全部 12 名角色自动标注独立双脚、双眼、脊柱区间与尾羽权重', () => {
+  it('duckov_pack.bin 全部角色自动标注独立双脚、双眼、脊柱区间与尾羽权重', () => {
     for (const cid of ALL_CHAR_IDS) {
       const parts = getDuckovModel(cid);
       expect(parts, `missing model ${cid}`).toBeTruthy();
@@ -55,7 +57,12 @@ describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () =>
         else if (code === 2) footRVerts++;
         else if (code === 0) {
           if (bRig.getY(i) >= 0.999) spineCapVerts++;
-          if (bRig.getZ(i) > 0.2) tailVerts++;
+          if (bRig.getZ(i) > 0.2) {
+            tailVerts++;
+            if (cid === 'char:goose_boss_emperor') {
+              expect(belly.geo.attributes.color.getY(i), '摆尾权重只应附在白羽上，披风保持独立').toBeGreaterThan(0.5);
+            }
+          }
         }
       }
       expect(footLVerts, `${cid} footL`).toBeGreaterThanOrEqual(35);
@@ -77,7 +84,7 @@ describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () =>
     }
   });
 
-  it('12 名角色只保留独立对称的小黑点眼，雪球队长的正 X 侧眼点更扁', () => {
+  it('全部角色只保留独立对称的小黑点眼，雪球队长的正 X 侧眼点更扁', () => {
     for (const id of ALL_CHAR_IDS) {
       const parts = getDuckovModel(id)!;
       expect(Object.keys(parts).filter(key => /^(brow|eyeWhite)/i.test(key)), id + ' 眉毛或眼白').toEqual([]);
@@ -167,7 +174,7 @@ describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () =>
     }
   });
 
-  it('CharacterLifeClock 能在全部 12 角色上稳定触发自然眨眼与性格待机小动作', () => {
+  it('CharacterLifeClock 能在全部角色上稳定触发自然眨眼与性格待机小动作', () => {
     for (let idx = 0; idx < ALL_CHAR_IDS.length; idx++) {
       const cid = ALL_CHAR_IDS[idx];
       const persona = getHeroPersona(cid);

@@ -1,6 +1,6 @@
 """
-Composite the 6 transparent Blender 5.2 hero bust renders into `src/assets/ui/brawl_portraits.webp`
-(720x480, 3x2 grid of 240x240 cells matching BRAWL_PORTRAITS in brawlAtlasData.ts)
+Composite Blender renders into `src/assets/ui/brawl_portraits.webp`
+(720x840, 3x2 hero cells at 240px followed by 4x2 enemy cells at 180px)
 with a crisp dark Brawl-Stars-style comic sticker outline and vibrant color polish.
 """
 
@@ -24,6 +24,11 @@ ORDER = [
 ]
 
 CELL = 240
+ENEMY_CELL = 180
+ENEMIES = [
+    "goose_enemy_0", "goose_enemy_1", "goose_enemy_2", "goose_enemy_3",
+    "goose_boss_red", "goose_boss_slate", "goose_boss_pharaoh", "goose_boss_emperor",
+]
 
 
 def style_portrait(img: Image.Image) -> Image.Image:
@@ -82,17 +87,22 @@ def main():
         raw_dir = staged / "portraits_raw"
         webp = target
 
-    atlas = Image.new("RGBA", (CELL * 3, CELL * 2), (0, 0, 0, 0))
+    atlas = Image.new("RGBA", (CELL * 3, CELL * 2 + ENEMY_CELL * 2), (0, 0, 0, 0))
     for hero_id, col, row in ORDER:
         p = os.path.join(raw_dir, f"{hero_id}.png")
         with Image.open(p) as im:
             styled = style_portrait(im)
         atlas.paste(styled, (col * CELL, row * CELL), styled)
+    for i, name in enumerate(ENEMIES):
+        row, col = divmod(i, 4)
+        with Image.open(os.path.join(raw_dir, f"{name}.png")) as im:
+            styled = style_portrait(im).resize((ENEMY_CELL, ENEMY_CELL), Image.Resampling.LANCZOS)
+        atlas.paste(styled, (col * ENEMY_CELL, CELL * 2 + row * ENEMY_CELL), styled)
 
     atlas.save(webp, format="WEBP", quality=92, method=6)
     if not args.staged:
         atlas.save(OUT_PREVIEW, format="PNG")
-    print(f"[Portraits] Packed 6 Blender portraits -> {webp} ({os.path.getsize(webp) / 1024:.1f} KB)")
+    print(f"[Portraits] Packed {len(ORDER)+len(ENEMIES)} Blender portraits -> {webp} ({os.path.getsize(webp) / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":

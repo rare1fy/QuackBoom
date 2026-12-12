@@ -1,10 +1,10 @@
 """
 Master Blender 5.2 build pipeline for QuackBoom Escape-from-Duckov 3D asset overhaul:
-  1. Builds all 12 characters + 14 weapons + 7 projectiles in Blender 5.2
-  2. Exports quantized binary pack `src/assets/models/duckov_pack.bin` (DKV1 format)
+  1. Builds the full character roster and scene assets in Blender 5.2
+  2. Exports quantized binary pack `src/assets/models/duckov_pack.bin` (DKV2 format)
   3. Saves combined inspection scene `docs/blender_assets/quackboom_duckov_cast.blend`
   4. Renders studio contact sheets (`sheet_characters.png`, `sheet_weapons.png`)
-     and 6 transparent hero bust portraits (`portraits_raw/*.png`) for 1:1 UI portrait atlas!
+     and transparent cast portraits for the lobby and battle HUD.
 """
 
 import math
@@ -49,13 +49,21 @@ from build_scene_props import (
     pack_scene_prop,
 )
 
-HERO_PORTRAIT_MAP = {
+PORTRAIT_MAP = {
     "duck_snowball":    ("snowball",   0.46, 1.17),
     "duck_squeaky":     ("squeaky",    0.47, 1.26),
     "duck_mallard":     ("mallard",    0.47, 1.26),
     "duck_chonker":     ("chonker",    0.48, 1.32),
-    "goose_white_boss": ("white_boss", 0.69, 1.44),
-    "goose_lion_king":  ("lion_king",  0.69, 1.46),
+    "goose_white_boss": ("white_boss", 0.72, 1.48),
+    "goose_lion_king":  ("lion_king",  0.74, 1.50),
+    "goose_enemy_0":       ("goose_enemy_0",       .767, 1.10),
+    "goose_enemy_1":       ("goose_enemy_1",       .777, 1.15),
+    "goose_enemy_2":       ("goose_enemy_2",       .748, 1.16),
+    "goose_enemy_3":       ("goose_enemy_3",       .764, 1.12),
+    "goose_boss_red":      ("goose_boss_red",      .740, 1.10),
+    "goose_boss_slate":    ("goose_boss_slate",    .816, 1.28),
+    "goose_boss_pharaoh":  ("goose_boss_pharaoh",  .801, 1.15),
+    "goose_boss_emperor":  ("goose_boss_emperor",  .832, 1.12),
 }
 
 
@@ -90,7 +98,7 @@ def render_single_view(cam_loc, target, out_path, res_x=420, res_y=460, lens=55.
 
 def render_portrait(cid, raw_dir):
     """Render the current, studio-lit hero with the same framing in both pipelines."""
-    hero_key, bust_z, pdist = HERO_PORTRAIT_MAP[cid]
+    hero_key, bust_z, pdist = PORTRAIT_MAP[cid]
     port_p = os.path.join(raw_dir, f"{hero_key}.png")
     # Keep the two widely spaced dot eyes clear of the bill in a small portrait.
     render_single_view(
@@ -105,6 +113,16 @@ def render_portrait(cid, raw_dir):
     print(f"[Portrait] Rendered {hero_key} -> {port_p}")
 
 
+def add_showcase_character(cid):
+    """Keep the original six-column layout, extending into the next row behind the geese."""
+    row, col = divmod(ALL_CHARACTER_IDS.index(cid), 6)
+    root = bpy.data.objects.new(f"Showcase_{cid}", None)
+    root.empty_display_size = 0.08
+    root.location = ((col - 2.5) * 0.92, row * 1.15, 0.0)
+    bpy.context.scene.collection.objects.link(root)
+    return root
+
+
 def main():
     os.makedirs(PORTRAITS_RAW, exist_ok=True)
     pack_only = os.environ.get("DKV_PACK_ONLY", "0") == "1"
@@ -112,7 +130,7 @@ def main():
     char_panels = []
     weap_panels = []
 
-    # ---------------------------------------------------------------- 1. Build & Pack All 12 Characters
+    # ---------------------------------------------------------------- 1. Build & Pack All Characters
     for cid in ALL_CHARACTER_IDS:
         reset_scene()
         _, part_map, pivots = build_character_by_id(cid)
@@ -137,8 +155,7 @@ def main():
         )
         char_panels.append(panel_p)
 
-        # Also render transparent 3/4 hero bust portrait for the 6 playable heroes!
-        if cid in HERO_PORTRAIT_MAP:
+        if cid in PORTRAIT_MAP:
             render_portrait(cid, PORTRAITS_RAW)
 
     # ---------------------------------------------------------------- 2. Build & Pack All 14 Weapons + 5 Unique Projectiles
@@ -275,15 +292,9 @@ def main():
 
     # ---------------------------------------------------------------- 5. Save Combined Showcase .blend File for User!
     reset_scene()
-    for idx, cid in enumerate(ALL_CHARACTER_IDS):
+    for cid in ALL_CHARACTER_IDS:
         _, part_map, _ = build_character_by_id(cid)
-        row = idx // 6
-        col = idx % 6
-        off = Vector(((col - 2.5) * 0.92, row * 1.15, 0.0))
-        root_e = bpy.data.objects.new(f"Showcase_{cid}", None)
-        root_e.empty_display_size = 0.08
-        root_e.location = off
-        bpy.context.collection.objects.link(root_e)
+        root_e = add_showcase_character(cid)
         bpy.context.view_layer.update()
         for objs in part_map.values():
             for o in objs:

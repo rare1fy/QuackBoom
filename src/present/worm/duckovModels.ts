@@ -117,11 +117,11 @@ function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
     const { pos, vc, roots, stats } = buildComps(belly.geo);
     const footRole = new Map<number, { code: number; px: number; py: number; pz: number }>();
     let bodyRoot = -1;
-    let bodyMaxN = 0;
+    let bodyHeight = 0.28;
     for (const [r, st] of stats) {
-      // 领巾和背带可能比羽毛网格更密。只有贯穿躯干的连通岛才带尾羽。
-      if (st.maxY - st.minY > 0.28 && st.n > bodyMaxN) {
-        bodyMaxN = st.n;
+      // 主体从腹底连至头顶。双层披风可能比羽毛网格更密，不能按顶点数选。
+      if (st.maxY - st.minY > bodyHeight) {
+        bodyHeight = st.maxY - st.minY;
         bodyRoot = r;
       }
       const cx = st.sumX / st.n;
@@ -143,7 +143,7 @@ function annotateCharacterRigAttrs(parts: DuckovModelParts): void {
     const detailMask = belly.detailMask = new Uint8Array(vc);
     for (let i = 0; i < vc; i++) {
       const f = footRole.get(roots[i]);
-      // 绿头鸭颅穹和腹部按羽色分岛，二者都保留。腰带和小挂饰不动。
+      // 保留主体和大面积衣料的细分。腰带和小挂饰不动。
       const island = stats.get(roots[i])!;
       if (f || roots[i] === bodyRoot || island.maxY - island.minY > 0.28) detailMask[i] = 1;
       if (f) {

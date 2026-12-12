@@ -14,6 +14,7 @@ import { PERF } from '../look/perf';
 import { BODY_FONT } from '../ui3d/bodyFont';
 import type { UiLayer } from '../ui3d/layer';
 import {
+  BATTLE_PORTRAITS,
   BRAWL_BACKDROPS,
   BRAWL_BANNERS,
   BRAWL_EMOTES,
@@ -762,6 +763,7 @@ export function getHeroPortrait(heroId: HeroId): CanvasImageSource | null {
   const sp = HERO_SPECS[heroId];
   const rig = buildWormRig(sp.bird === 'goose' ? 1 : 0, sp.hat, {
     ui: false,
+    heroId,
     bird: sp.bird,
     slot: sp.slot,
     weapon: sp.favWeapon,
@@ -840,6 +842,20 @@ export function drawHeroPortrait(
   const fb = getHeroPortrait(heroId);
   if (fb) {
     ctx.drawImage(fb, cx - size * 0.5, cy - size * 0.5, size, size);
+  }
+}
+
+export function drawBattlePortrait(
+  ctx: CanvasRenderingContext2D, charId: string, cx: number, cy: number, size: number,
+): void {
+  const portrait = BATTLE_PORTRAITS[charId];
+  if (typeof portrait === 'string') {
+    drawHeroPortrait(ctx, portrait, cx, cy, size);
+  } else if (portrait && portraitsImg &&
+      (!('height' in portraitsImg) || Number(portraitsImg.height) >= portrait[1] + 180)) {
+    ctx.drawImage(portraitsImg, portrait[0], portrait[1], 180, 180, cx - size / 2, cy - size / 2, size, size);
+  } else {
+    drawBrawlIcon(ctx, 'crest_goose', cx, cy, size * 0.91);
   }
 }
 

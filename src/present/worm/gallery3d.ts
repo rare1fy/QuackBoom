@@ -1,8 +1,7 @@
-// 《嘎嘎乱炸》鹅鸭 + 原版经典炮虫 3D 倒角体素模型并排陈列检阅台（Gallery3D）
-// 把重塑后的全 4 款 PBR 倒角体素肥鸭 + 初代经典炮虫基准参照 + 全 5 款村霸大鹅（含狮头鹅与皇冠 Boss）同台微距陈列，支持鼠标拖拽 360° 旋转与多视角切换。
+// 《嘎嘎乱炸》双层图鉴。上排六名可选英雄，下排四名守卫和四名首领。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { BirdKind, SpeciesId, WeaponId } from '../../core/worm/data';
+import type { BirdKind, WeaponId } from '../../core/worm/data';
 import { scene, V3 } from '../engine/world';
 import {
   ACTOR_ROUND,
@@ -56,22 +55,26 @@ interface LineupEntry {
   title: string;
   sub: string;
   team: 0 | 1;
-  species?: SpeciesId;
   bird: BirdKind;
   slot: number;
   hat: number;
-  isBoss?: boolean;
+  bossStageId?: number;
   scale?: number;
   weapon: WeaponId | null;
-  x: number;
-  y: number;
-  z: number;
 }
 
-// 上层手办、转盘及木板共用同一基准高度，给待机起伏中的帽顶留出标题下沿的空隙。
-const TOP_ROW_Y = 36.33;
-const LINEUP_SPECS: LineupEntry[] = [
-  // 上排：战术肥鸭帮五大英雄（含投诚史诗统帅【叛逆白霸】，5+5 双层对称典藏陈列！）
+// 上层的两只高个子分列左右，给标题和中间四只鸭子的帽顶留空。
+const HEROES: LineupEntry[] = [
+  {
+    key: 'd4',
+    title: '叛逆白霸 · 史诗统帅',
+    sub: '战术肥鸭帮 · 弹跳破片雷',
+    team: 0,
+    bird: 'goose',
+    slot: 0,
+    hat: 0,
+    weapon: 'grenade',
+  },
   {
     key: 'd0',
     title: '雪球队长 · 均衡炮手',
@@ -81,9 +84,6 @@ const LINEUP_SPECS: LineupEntry[] = [
     slot: 0,
     hat: 0,
     weapon: 'bazooka',
-    x: -2.36,
-    y: TOP_ROW_Y,
-    z: -0.1,
   },
   {
     key: 'd1',
@@ -94,9 +94,6 @@ const LINEUP_SPECS: LineupEntry[] = [
     slot: 1,
     hat: 1,
     weapon: 'banana',
-    x: -1.18,
-    y: TOP_ROW_Y,
-    z: -0.1,
   },
   {
     key: 'd2',
@@ -107,9 +104,6 @@ const LINEUP_SPECS: LineupEntry[] = [
     slot: 2,
     hat: 2,
     weapon: 'shotgun',
-    x: 0.0,
-    y: TOP_ROW_Y,
-    z: -0.1,
   },
   {
     key: 'd3',
@@ -120,50 +114,6 @@ const LINEUP_SPECS: LineupEntry[] = [
     slot: 3,
     hat: 3,
     weapon: 'bat',
-    x: 1.18,
-    y: TOP_ROW_Y,
-    z: -0.1,
-  },
-  {
-    key: 'd4',
-    title: '叛逆白霸 · 史诗统帅',
-    sub: '战术肥鸭帮 · 弹跳破片雷',
-    team: 0,
-    bird: 'goose',
-    slot: 3,
-    hat: 0,
-    weapon: 'grenade',
-    x: 2.36,
-    y: TOP_ROW_Y,
-    z: -0.1,
-  },
-
-  // 下排：投诚传奇统帅【潮汕狮王】+ 村霸大鹅帮四大守关与首领恶鹅（阵营归属清晰统一、零重名！）
-  {
-    key: 'g0',
-    title: '村口恶鹅 · 巡逻先锋',
-    sub: '村霸大鹅帮 · 弹跳破片雷',
-    team: 1,
-    bird: 'goose',
-    slot: 0,
-    hat: 0,
-    weapon: 'grenade',
-    x: -2.36,
-    y: 34.54,
-    z: 0.14,
-  },
-  {
-    key: 'g1',
-    title: '铁嘴护院 · 爆破恶鹅',
-    sub: '村霸大鹅帮 · 高爆红雷管',
-    team: 1,
-    bird: 'goose',
-    slot: 2,
-    hat: 2,
-    weapon: 'dynamite',
-    x: -1.18,
-    y: 34.54,
-    z: 0.14,
   },
   {
     key: 'g2',
@@ -174,9 +124,49 @@ const LINEUP_SPECS: LineupEntry[] = [
     slot: 1,
     hat: 1,
     weapon: 'airstrike',
-    x: 0.0,
-    y: 34.54,
-    z: 0.14,
+  },
+];
+
+const GEESE: LineupEntry[] = [
+  {
+    key: 'g0',
+    title: '村口恶鹅 · 巡逻先锋',
+    sub: '村霸大鹅帮 · 弹跳破片雷',
+    team: 1,
+    bird: 'goose',
+    slot: 0,
+    hat: 0,
+    weapon: 'grenade',
+  },
+  {
+    key: 'g5',
+    title: '瞭望灰鹅',
+    sub: '村霸大鹅帮',
+    team: 1,
+    bird: 'goose',
+    slot: 1,
+    hat: 1,
+    weapon: null,
+  },
+  {
+    key: 'g1',
+    title: '铁嘴护院 · 爆破恶鹅',
+    sub: '村霸大鹅帮 · 高爆红雷管',
+    team: 1,
+    bird: 'goose',
+    slot: 2,
+    hat: 2,
+    weapon: 'dynamite',
+  },
+  {
+    key: 'g6',
+    title: '铁舰船长',
+    sub: '村霸大鹅帮',
+    team: 1,
+    bird: 'goose',
+    slot: 3,
+    hat: 3,
+    weapon: null,
   },
   {
     key: 'g3',
@@ -184,31 +174,63 @@ const LINEUP_SPECS: LineupEntry[] = [
     sub: '第3关守关王 · 高塔巨鹅',
     team: 1,
     bird: 'goose',
-    slot: 0,
-    hat: 0,
-    isBoss: true,
-    scale: 1.15,
+    slot: 1,
+    hat: 3,
+    bossStageId: 3,
+    scale: 1.09,
     weapon: null,
-    x: 1.18,
-    y: 34.54,
-    z: 0.14,
   },
   {
-    key: 'g4',
-    title: '终局首领 · 吞天鹅皇',
-    sub: '第10关最终王 · 熔岩鹅皇',
+    key: 'g7',
+    title: '首领 · 灰面狮爷',
+    sub: '第6关守关王 · 钢塔吊机井',
     team: 1,
     bird: 'goose',
     slot: 1,
     hat: 3,
-    isBoss: true,
-    scale: 1.18,
+    bossStageId: 6,
+    scale: 1.09,
     weapon: null,
-    x: 2.36,
-    y: 34.54,
-    z: 0.14,
+  },
+  {
+    key: 'g8',
+    title: '首领 · 法老金鹅',
+    sub: '第9关守关王 · 法老金字塔',
+    team: 1,
+    bird: 'goose',
+    slot: 1,
+    hat: 3,
+    bossStageId: 9,
+    scale: 1.09,
+    weapon: null,
+  },
+  {
+    key: 'g4',
+    title: '终局首领 · 吞天鹅皇',
+    sub: '第12关最终王 · 熔岩鹅皇',
+    team: 1,
+    bird: 'goose',
+    slot: 1,
+    hat: 3,
+    bossStageId: 12,
+    scale: 1.10,
+    weapon: null,
   },
 ];
+
+const SHELF_WIDTH = 6.24;
+const ROWS = [
+  { entries: HEROES, y: 36.25, z: -0.10, scale: 0.92 },
+  { entries: GEESE, y: 34.60, z: 0.14, scale: 0.82 },
+];
+const LINEUP_SPECS = ROWS.flatMap(({ entries, y, z, scale }) =>
+  entries.map((spec, i) => ({
+    ...spec,
+    x: ((i + 0.5) / entries.length - 0.5) * SHELF_WIDTH,
+    y, z,
+    scale: scale * (spec.scale ?? 1),
+  })),
+);
 
 const VIEW_PRESETS: Array<{ name: string; yaw: number | null }> = [
   { name: '视角：3/4 斜侧视', yaw: 0.56 },
@@ -271,7 +293,7 @@ export class WormGallery {
     this.qLook = new BrawlQuad(L.text.scene, 25);
     this.qRound = new BrawlQuad(L.text.scene, 25);
     this.qView = new BrawlQuad(L.text.scene, 25);
-    this.qNameTags = LINEUP_SPECS.map(() => new BrawlQuad(L.text.scene, 23));
+    this.qNameTags = ROWS.map(() => new BrawlQuad(L.text.scene, 23));
 
     this.layout(this.W, this.H);
   }
@@ -309,7 +331,7 @@ export class WormGallery {
   }
 
   private buildWorldStage(): void {
-    // 博物馆级 4:1 侧顶主光 + 分档柔影 + 冷天光轮廓逆光（彻底立体雕刻 10 只软陶手办！）
+    // 侧顶主光、分档柔影与冷色轮廓光。
     const gp = getRenderLookPreset().gallery;
     this.studioHemi = new THREE.HemisphereLight(gp.hemiSky, gp.hemiGround, gp.hemiInt);
     this.studioKey = new THREE.DirectionalLight(gp.keyCol, gp.keyInt);
@@ -345,7 +367,7 @@ export class WormGallery {
         sh.fragmentShader.replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-          // 博物馆展柜柔和顶光渐变与四周微暗角，衬托 10 只软陶手办的轮廓！
+          // 展柜背景顶部聚光
           vec2 gq = vGalUv - vec2(0.5, 0.58);
           float spot = exp(-dot(gq * vec2(1.4, 1.9), gq * vec2(1.4, 1.9)) * 2.2);
           diffuseColor.rgb *= mix(0.56, 1.38, spot);`,
@@ -372,10 +394,9 @@ export class WormGallery {
     pushBox(brassGeos, 7.02, 0.1, 0.28, 0, 37.84, -0.74);
     pushBox(walnutGeos, 7.02, 0.12, 0.95, 0, 34.04, -0.2);
 
-    for (const [sy, sz, sw] of [
-      [TOP_ROW_Y - 0.08, -0.1, 6.08],
-      [34.46, 0.14, 6.08],
-    ] as const) {
+    for (const { y, z: sz } of ROWS) {
+      const sy = y - 0.08;
+      const sw = SHELF_WIDTH;
       pushBox(walnutGeos, sw, 0.11, 0.78, 0, sy, sz);
       pushBox(brassGeos, sw + 0.04, 0.032, 0.81, 0, sy + 0.045, sz);
       pushBox(pineGeos, sw - 0.08, 0.025, 0.72, 0, sy + 0.062, sz);
@@ -392,7 +413,7 @@ export class WormGallery {
     addMerged(brassGeos, brassMat, false);
     addMerged(pineGeos, warmPineMat, true);
 
-    // 全部 10 座圆形拉丝金转盘底座单 InstancedMesh 合批（1 Draw Call 替代 10 Draw Calls！）
+    // 所有转盘底座使用同一份几何。
     const padGeo = new THREE.CylinderGeometry(0.32, 0.35, 0.052, 24);
     const padInst = new THREE.InstancedMesh(padGeo, brassMat, LINEUP_SPECS.length);
     padInst.receiveShadow = true;
@@ -406,22 +427,20 @@ export class WormGallery {
     this.worldRoot.add(padInst);
     this.stageMeshes.push(padInst);
 
-    // 逐个实例化全部 10 款《逃离鸭科夫》级鹅鸭手办标本
     for (const spec of LINEUP_SPECS) {
       const holder = new THREE.Group();
       holder.position.set(spec.x, spec.y + 0.018, spec.z);
-      const sc = spec.scale ?? 1;
-      holder.scale.setScalar(sc);
+      holder.scale.setScalar(spec.scale);
 
       const rig = buildWormRig(spec.team, spec.hat, {
         ui: false,
-        species: spec.species ?? 'duck',
+        species: 'duck',
         bird: spec.bird,
         slot: spec.slot,
-        isBoss: spec.isBoss,
+        bossStageId: spec.bossStageId,
         weapon: spec.weapon,
       });
-      // 图鉴 10 角色同框时仅主躯干与头部投射影（省 16+ 次影图 Draw Call 且视觉接触影 100% 饱满！）
+      // 全员同框时只保留躯干和头部投影。
       for (const m of rig.meshes) {
         if (m.name === 'wings' || m.name === 'wingL' || m.name === 'wingR' || m.name === 'neck') m.castShadow = false;
       }
@@ -455,7 +474,7 @@ export class WormGallery {
       if (!parts) continue;
       for (const mesh of rig.meshes) {
         const part = parts[mesh.name];
-        // 十人同屏时单片飞羽只有数个像素，沿用雕塑网格，避免重复细分遮挡的肩根与内侧。
+        // 全员同屏时单片飞羽只有数个像素，沿用雕塑网格，避免重复细分遮挡的肩根与内侧。
         if (part) mesh.geometry = PERF.tier === 'smooth' || mesh.name === 'wingL' || mesh.name === 'wingR'
           ? part.geo : showcaseGeometry(mesh.name, part);
       }
@@ -514,7 +533,7 @@ export class WormGallery {
     for (const q of this.qNameTags) q.hide();
   }
 
-  /** 首帧静默预热全部 13 张图鉴 UI 贴图，彻底消除首次点开图鉴时的 Canvas2D 集中光栅化尖峰 */
+  /** 首帧预热图鉴 UI 贴图。 */
   prewarmUi(): void {
     const wasOn = this.on;
     this.on = true;
@@ -528,7 +547,7 @@ export class WormGallery {
   layout(w: number, h: number): void {
     this.W = Math.max(320, w);
     this.H = Math.max(240, h);
-    this.k = Math.max(0.55, Math.min(1.04, Math.min(this.H / 680, this.W / 1220)));
+    this.k = Math.min(1.04, this.H / 680, this.W / 1220);
   }
 
   pointer(type: string, id: number, x: number, y: number): boolean {
@@ -581,6 +600,52 @@ export class WormGallery {
     return true;
   }
 
+  /** 同一层铭牌共用一张透明贴图，按该层人数等分宽度，保持两层文字等高。 */
+  private drawNameTags(): void {
+    for (let i = 0; i < ROWS.length; i++) {
+      const { entries, y, z } = ROWS[i];
+      const edge = worldToUi(V3(SHELF_WIDTH * 0.5, y - 0.185, z + 0.10));
+      const width = Math.round(Math.min(this.W * 0.98, edge.x * 2 - this.W));
+      if (edge.z >= 1 || width <= 0) {
+        this.qNameTags[i].hide();
+        continue;
+      }
+      const rowWidth = 1176;
+      const cellWidth = rowWidth / entries.length;
+      this.qNameTags[i].update(
+        this.L, Math.round(this.W * 0.5), Math.round(edge.y),
+        width, Math.round(width * 48 / rowWidth), `galRow_${i}`,
+        (ctx, cw, ch) => {
+          ctx.scale(cw / rowWidth, ch / 48);
+          for (const entry of entries) {
+            drawSkewPanel(ctx, 6, 3, cellWidth - 12, 42, {
+              skew: -0.08,
+              topCol: entry.team === 0 ? '#184b8c' : '#701c28',
+              botCol: '#0c1630',
+              lipH: 0,
+              borderW: 3,
+              radius: 8,
+              chisel: false,
+            });
+            drawBrawlText(ctx, entry.title, cellWidth / 2, 15, {
+              size: 16,
+              color: entry.bossStageId ? '#ffe84d' : '#ffffff',
+              strokeW: 4.5,
+              maxWidth: cellWidth - 22,
+            });
+            drawBrawlText(ctx, entry.sub, cellWidth / 2, 33, {
+              size: 13,
+              color: '#c9e0ff',
+              strokeW: 3.8,
+              maxWidth: cellWidth - 22,
+            });
+            ctx.translate(cellWidth, 0);
+          }
+        },
+      );
+    }
+  }
+
   draw(dt: number, time: number): void {
     if (!this.on) return;
     const L = this.L;
@@ -603,49 +668,8 @@ export class WormGallery {
         yawVel: this.yawVelSmooth,
         intensity: 0.78,
       });
-
-      const p = worldToUi(V3(it.spec.x, it.spec.y - 0.16, it.spec.z + 0.35));
-      if (p.z < 1 && this.qNameTags[i]) {
-        const tagW = Math.round(234 * k);
-        const tagH = Math.round(52 * k);
-        this.qNameTags[i].update(
-          L,
-          Math.round(p.x),
-          Math.round(p.y + 10 * k),
-          tagW,
-          tagH,
-          `galTag_${it.spec.key}`,
-          (ctx, cw, ch) => {
-            ctx.save();
-            ctx.scale(cw / 234, ch / 52);
-            drawSkewPanel(ctx, 8, 4, 218, 44, {
-              skew: -0.08,
-              topCol: it.spec.team === 0 ? '#184b8c' : '#701c28',
-              botCol: '#0c1630',
-              lipH: 0,
-              borderW: 3,
-              radius: 8,
-              chisel: false,
-            });
-            drawBrawlText(ctx, it.spec.title, 117, 17, {
-              size: 16,
-              color: it.spec.isBoss ? '#ffe84d' : '#ffffff',
-              strokeW: 4.5,
-              maxWidth: 202,
-            });
-            drawBrawlText(ctx, it.spec.sub, 117, 36, {
-              size: 13,
-              color: '#c9e0ff',
-              strokeW: 3.8,
-              maxWidth: 202,
-            });
-            ctx.restore();
-          },
-        );
-      } else {
-        this.qNameTags[i]?.hide();
-      }
     }
+    this.drawNameTags();
 
     this.qHeader.update(
       L,

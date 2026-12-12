@@ -644,6 +644,8 @@ def extract_part_geometry(
         mw = eval_obj.matrix_world
         nrm_m = mw.to_3x3().inverted_safe().transposed()
         mats = mesh.materials
+        # Smooth feather markings must not split the skin at material seams.
+        tint = mesh.color_attributes.get("PlumageTint")
 
         verts = mesh.vertices
         loops = mesh.loops
@@ -668,6 +670,8 @@ def extract_part_geometry(
             tri_idx = []
             for li in tri.loops:
                 vi = loops[li].vertex_index
+                if tint is not None:
+                    r8, g8, b8 = (round(c*255) for c in tint.data[vi].color_srgb[:3])
                 v_world = mw @ verts[vi].co
                 n_raw = verts[vi].normal if tri.use_smooth else tri.normal
                 n_world = (nrm_m @ n_raw).normalized()
