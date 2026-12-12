@@ -16,6 +16,7 @@ import {
 import type { EmoteId } from '../../core/worm/cosmetics';
 import type { Sim, Worm } from '../../core/worm/sim';
 import { buildWormRig, WEAPON_BATTLE_SPEC, type WormRig } from './wormBody';
+import { heldWingPitch } from './birdGeometry';
 import { buildWeaponMesh } from './weapons3d';
 import {
   CharacterLifeClock,
@@ -1738,27 +1739,25 @@ export class WormActor {
       const leadWing = worm.facing > 0 ? B.wingL : B.wingR;
       const leadGrip = worm.facing > 0 ? this.rig.wingGripL : this.rig.wingGripR;
       const leadSgn = worm.facing > 0 ? 1 : -1;
-      if (leadWing) {
+      if (leadWing && leadGrip) {
         const pitchClamped = clamp(totalPitch, -0.92, 1.15);
         const airBob = !worm.grounded ? Math.sin(time * 26) * 0.10 : 0;
         const walkSwing = isWalkingNow ? Math.sin(this.walkPhase) * 0.08 : 0;
         const drillVib = isDrilling || isPneumatic ? Math.sin(time * 54) * 0.16 : 0;
-        leadWing.rotation.set(
-          -1.26 - pitchClamped * wSpec.wingPitchScale + recoilBack * 2.0 + airBob + walkSwing + drillVib,
-          0,
-          leadSgn * (0.28 + Math.max(0, pitchClamped) * 0.14),
-        );
+        const roll = leadSgn * (0.17 + Math.max(0, pitchClamped) * 0.10);
+        const drop = 0.23 - pitchClamped * wSpec.wingPitchScale + recoilBack * 2 + airBob + walkSwing + drillVib;
+        leadWing.rotation.set(heldWingPitch(leadGrip.position, roll, drop), 0, roll);
       }
 
       const jitter = ch > 0.78 ? Math.sin(time * 58) * 0.010 : 0;
       if (leadGrip) {
-        this.root.updateMatrixWorld(true);
         leadGrip.getWorldPosition(this._gripPos);
         this.rig.root.worldToLocal(this._gripPos);
+        // 大幅动作由翅膀带动。挂件只保留小幅贴合偏移，避免手和道具分离。
         this.rig.aimPivot.position.set(
-          this._gripPos.x + worm.facing * (wSpec.fwd + recoilBack) + jitter,
-          this._gripPos.y + wSpec.up,
-          this._gripPos.z + wSpec.outZ,
+          this._gripPos.x + worm.facing * (wSpec.fwd * 0.5 + clamp(recoilBack, -0.018, 0.018)) + jitter,
+          this._gripPos.y + wSpec.up * 0.5,
+          this._gripPos.z + clamp(wSpec.outZ, -0.016, 0.016),
         );
       } else {
         this.rig.aimPivot.position.set(

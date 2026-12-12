@@ -19,7 +19,7 @@ import type { BirdKind, SpeciesId, WeaponId } from '../../core/worm/data';
 import type { HeroId } from '../../core/worm/campaign';
 import { buildWeaponMesh } from './weapons3d';
 import { getDuckovModel, type DuckovModelParts } from './duckovModels';
-import { showcaseGeometry } from './birdGeometry';
+import { backMount, heldWingPitch, showcaseGeometry, wingMount } from './birdGeometry';
 
 /** 角色单体素格边长（米）：与体素武器与初代炮虫完全一致（0.054m） */
 export const WORM_CELL = 0.054;
@@ -398,32 +398,33 @@ export const WEAPON_BATTLE_SPEC: Record<WeaponId, WeaponBattleSpec> = {
 };
 
 interface ShowcaseWeaponPoseSpec {
-  wingEuler: [number, number, number];
+  drop: number;
+  roll: number;
   weaponBellyEuler: [number, number, number];
   gripOffset: [number, number, number];
   scale: number;
 }
 
 const SHOWCASE_WEAPON_POSE: Record<WeaponId, ShowcaseWeaponPoseSpec> = {
-  bazooka:   { wingEuler: [-0.74, 0, -0.38], weaponBellyEuler: [0, -2.24, 0.36], gripOffset: [-0.014, -0.006, 0.012], scale: 0.60 },
-  shotgun:   { wingEuler: [-0.78, 0, -0.38], weaponBellyEuler: [0, -2.18, 0.44], gripOffset: [-0.012, -0.006, 0.010], scale: 0.63 },
-  bat:       { wingEuler: [-0.74, 0, -0.38], weaponBellyEuler: [0, -2.02, 0.88], gripOffset: [-0.008, -0.004, 0.008], scale: 0.66 },
-  blowtorch: { wingEuler: [-0.82, 0, -0.36], weaponBellyEuler: [0, -1.88, 0.20], gripOffset: [-0.010, -0.006, 0.012], scale: 0.64 },
-  firepunch: { wingEuler: [-0.94, 0, -0.36], weaponBellyEuler: [0, -1.78, 0.24], gripOffset: [ 0.004, -0.012, 0.018], scale: 0.72 },
-  grenade:   { wingEuler: [-0.90, 0, -0.38], weaponBellyEuler: [0, -1.68, 0.14], gripOffset: [-0.008, -0.012, 0.020], scale: 0.68 },
-  cluster:   { wingEuler: [-0.90, 0, -0.38], weaponBellyEuler: [0, -1.68, 0.14], gripOffset: [-0.008, -0.012, 0.020], scale: 0.68 },
-  banana:    { wingEuler: [-0.86, 0, -0.38], weaponBellyEuler: [0, -1.72, 0.16], gripOffset: [-0.012, -0.010, 0.018], scale: 0.68 },
-  holy:      { wingEuler: [-0.90, 0, -0.38], weaponBellyEuler: [0, -1.68, 0.12], gripOffset: [-0.008, -0.012, 0.020], scale: 0.66 },
-  dynamite:  { wingEuler: [-0.88, 0, -0.38], weaponBellyEuler: [0, -1.74, 0.14], gripOffset: [-0.012, -0.012, 0.020], scale: 0.64 },
-  petrol:    { wingEuler: [-0.88, 0, -0.38], weaponBellyEuler: [0, -1.72, 0.12], gripOffset: [-0.010, -0.010, 0.018], scale: 0.62 },
-  airstrike: { wingEuler: [-0.92, 0, -0.38], weaponBellyEuler: [0, -0.28, 0.10], gripOffset: [-0.010, -0.012, 0.022], scale: 0.68 },
-  sheep:     { wingEuler: [-0.88, 0, -0.36], weaponBellyEuler: [0, -1.76, 0.08], gripOffset: [-0.014, -0.014, 0.026], scale: 0.66 },
-  jetpack:   { wingEuler: [ 0.00, 0,  0.00], weaponBellyEuler: [0,  0.00, 0.00], gripOffset: [ 0.000,  0.000, 0.000], scale: 0.84 },
-  drill:     { wingEuler: [-0.84, 0, -0.36], weaponBellyEuler: [0, -1.80, -0.30], gripOffset: [-0.010, -0.012, 0.018], scale: 0.66 },
-  girder:    { wingEuler: [-0.84, 0, -0.38], weaponBellyEuler: [0, -1.82, 0.24], gripOffset: [-0.010, -0.010, 0.018], scale: 0.64 },
-  rope:      { wingEuler: [-0.88, 0, -0.38], weaponBellyEuler: [0, -1.78, 0.36], gripOffset: [-0.010, -0.010, 0.018], scale: 0.66 },
-  parachute: { wingEuler: [-0.86, 0, -0.36], weaponBellyEuler: [0, -1.72, 0.14], gripOffset: [-0.010, -0.012, 0.020], scale: 0.68 },
-  teleport:  { wingEuler: [-0.92, 0, -0.38], weaponBellyEuler: [0, -0.28, 0.10], gripOffset: [-0.010, -0.012, 0.022], scale: 0.68 },
+  bazooka:   { drop: 0.20, roll: -0.24, weaponBellyEuler: [0, -2.24, 0.36], gripOffset: [-0.014, -0.006, 0.012], scale: 0.60 },
+  shotgun:   { drop: 0.16, roll: -0.24, weaponBellyEuler: [0, -2.18, 0.44], gripOffset: [-0.012, -0.006, 0.010], scale: 0.63 },
+  bat:       { drop: 0.20, roll: -0.24, weaponBellyEuler: [0, -2.02, 0.88], gripOffset: [-0.008, -0.004, 0.008], scale: 0.66 },
+  blowtorch: { drop: 0.12, roll: -0.22, weaponBellyEuler: [0, -1.88, 0.20], gripOffset: [-0.010, -0.006, 0.012], scale: 0.64 },
+  firepunch: { drop: 0.00, roll: -0.22, weaponBellyEuler: [0, -1.78, 0.24], gripOffset: [ 0.004, -0.012, 0.018], scale: 0.72 },
+  grenade:   { drop: 0.04, roll: -0.24, weaponBellyEuler: [0, -1.68, 0.14], gripOffset: [-0.008, -0.012, 0.020], scale: 0.68 },
+  cluster:   { drop: 0.04, roll: -0.24, weaponBellyEuler: [0, -1.68, 0.14], gripOffset: [-0.008, -0.012, 0.020], scale: 0.68 },
+  banana:    { drop: 0.32, roll: -0.38, weaponBellyEuler: [0, -1.72, 0.16], gripOffset: [-0.012, -0.010, 0.018], scale: 0.63 },
+  holy:      { drop: 0.04, roll: -0.24, weaponBellyEuler: [0, -1.68, 0.12], gripOffset: [-0.008, -0.012, 0.020], scale: 0.66 },
+  dynamite:  { drop: 0.06, roll: -0.24, weaponBellyEuler: [0, -1.74, 0.14], gripOffset: [-0.012, -0.012, 0.020], scale: 0.64 },
+  petrol:    { drop: 0.06, roll: -0.24, weaponBellyEuler: [0, -1.72, 0.12], gripOffset: [-0.010, -0.010, 0.018], scale: 0.62 },
+  airstrike: { drop: 0.02, roll: -0.24, weaponBellyEuler: [0, -0.28, 0.10], gripOffset: [-0.010, -0.012, 0.022], scale: 0.68 },
+  sheep:     { drop: 0.06, roll: -0.22, weaponBellyEuler: [0, -1.76, 0.08], gripOffset: [-0.014, -0.014, 0.026], scale: 0.66 },
+  jetpack:   { drop: 0.00, roll: 0.00, weaponBellyEuler: [0,  0.00, 0.00], gripOffset: [ 0.000,  0.000, 0.000], scale: 0.84 },
+  drill:     { drop: 0.10, roll: -0.22, weaponBellyEuler: [0, -1.80, -0.30], gripOffset: [-0.010, -0.012, 0.018], scale: 0.66 },
+  girder:    { drop: 0.10, roll: -0.24, weaponBellyEuler: [0, -1.82, 0.24], gripOffset: [-0.010, -0.010, 0.018], scale: 0.64 },
+  rope:      { drop: 0.06, roll: -0.24, weaponBellyEuler: [0, -1.78, 0.36], gripOffset: [-0.010, -0.010, 0.018], scale: 0.66 },
+  parachute: { drop: 0.08, roll: -0.22, weaponBellyEuler: [0, -1.72, 0.14], gripOffset: [-0.010, -0.012, 0.020], scale: 0.68 },
+  teleport:  { drop: 0.02, roll: -0.24, weaponBellyEuler: [0, -0.28, 0.10], gripOffset: [-0.010, -0.012, 0.022], scale: 0.68 },
 };
 
 const _showQWing = new THREE.Quaternion();
@@ -456,13 +457,9 @@ export function applyShowcaseWeaponPose(
 
   const spec = SHOWCASE_WEAPON_POSE[weapon] ?? SHOWCASE_WEAPON_POSE.bazooka;
   if (wingR && rig.wingGripR) {
-    wingR.rotation.set(spec.wingEuler[0], spec.wingEuler[1], spec.wingEuler[2]);
-    wingR.add(rig.aimPivot);
-    rig.aimPivot.position.set(
-      rig.wingGripR.position.x + spec.gripOffset[0],
-      rig.wingGripR.position.y + spec.gripOffset[1],
-      rig.wingGripR.position.z + spec.gripOffset[2],
-    );
+    wingR.rotation.set(heldWingPitch(rig.wingGripR.position, spec.roll, spec.drop), 0, spec.roll);
+    rig.wingGripR.add(rig.aimPivot);
+    rig.aimPivot.position.fromArray(spec.gripOffset);
     _showQWing.setFromEuler(wingR.rotation);
     _showEuler.set(spec.weaponBellyEuler[0], spec.weaponBellyEuler[1], spec.weaponBellyEuler[2], 'XYZ');
     _showQWeap.setFromEuler(_showEuler);
@@ -1086,7 +1083,7 @@ function buildDuckovBlenderRig(
     attachPart('wingL', wingLBone, solidMat, true, false);
     wingGripL = new THREE.Object3D();
     wingGripL.name = 'wing_grip_L';
-    wingGripL.position.set(0.052, -0.105, 0.032);
+    wingGripL.position.copy(wingMount(parts.wingL));
     wingLBone.add(wingGripL);
 
     const pWR = piv('wingR');
@@ -1094,7 +1091,7 @@ function buildDuckovBlenderRig(
     attachPart('wingR', wingRBone, solidMat, true, false);
     wingGripR = new THREE.Object3D();
     wingGripR.name = 'wing_grip_R';
-    wingGripR.position.set(-0.052, -0.105, 0.032);
+    wingGripR.position.copy(wingMount(parts.wingR));
     wingRBone.add(wingGripR);
   } else if (parts.wings) {
     const pWings = piv('wings');
@@ -1157,7 +1154,7 @@ function buildDuckovBlenderRig(
   // Back-mounted twin thruster jetpack (tucked snugly flush against back with zero air gap!)
   const jetpackGroup = new THREE.Group();
   jetpackGroup.name = 'jetpack_back';
-  jetpackGroup.position.set(0, 0.14, -0.22);
+  jetpackGroup.position.copy(backMount(parts));
   jetpackGroup.rotation.y = Math.PI;
   jetpackGroup.scale.setScalar(0.84);
   jetpackGroup.visible = false;

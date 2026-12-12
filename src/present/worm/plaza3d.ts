@@ -1640,7 +1640,8 @@ export class PlazaStage {
 
       const sq = this.squashSp.step(0, stepDt);
       const sp = HERO_SPECS[this.shownHeroId ?? 'snowball'];
-      const modeMul = isHangar ? 1.16 : 1.08;
+      // 装扮页给白霸和狮王的冠羽与高举道具留出标题安全区。
+      const modeMul = isHangar ? (sp.bird === 'goose' ? 1.04 : 1.16) : 1.08;
       const baseSc = 0.96 * sp.bodyScale * modeMul;
       this.captainAnchor.position.set(0, 0.245 + this.jumpY, 0.52);
       this.captainAnchor.scale.setScalar(baseSc);

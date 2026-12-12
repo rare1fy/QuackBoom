@@ -1,6 +1,64 @@
 import * as THREE from 'three';
 import type { DuckovModelParts, DuckovPartGeo } from './duckovModels';
 
+// 在原始网格上沿局部深度轴求截面。即使展示网格细分或画质切换，挂点也不变。
+function depthSection(geo: THREE.BufferGeometry, x: number, y: number): [number, number] {
+  const vertices = geo.attributes.position;
+  const index = geo.index!.array;
+  const ray = new THREE.Ray(new THREE.Vector3(x, y, 2), new THREE.Vector3(0, 0, -1));
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3();
+  let back = Infinity, front = -Infinity;
+  for (let i = 0; i < index.length; i += 3) {
+    a.fromBufferAttribute(vertices, index[i]);
+    b.fromBufferAttribute(vertices, index[i + 1]);
+    c.fromBufferAttribute(vertices, index[i + 2]);
+    if (!ray.intersectTriangle(a, b, c, false, hit)) continue;
+    back = Math.min(back, hit.z);
+    front = Math.max(front, hit.z);
+  }
+  return [back, front];
+}
+
+const wingMounts = new WeakMap<THREE.BufferGeometry, THREE.Vector3>();
+
+/** 翼尖略向内收，在翅长约七成处握持，接触点埋入前缘约三分之一厚度。 */
+export function wingMount(wing: DuckovPartGeo): THREE.Vector3 {
+  const { geo } = wing;
+  const cached = wingMounts.get(geo);
+  if (cached) return cached;
+  const { min, max } = geo.boundingBox!;
+  const side = Math.sign(wing.pivot[0]);
+  const x = (side > 0 ? max.x : min.x) - side * 0.039;
+  const y = min.y * 0.72;
+  const [back, front] = depthSection(geo, x, y);
+  const mount = back < front
+    ? new THREE.Vector3(x, y, THREE.MathUtils.lerp(back, front, 0.68))
+    : geo.boundingBox!.getCenter(new THREE.Vector3());
+  wingMounts.set(geo, mount);
+  return mount;
+}
+
+/** 先消除自然下垂时的后掠角，再让各角色围绕同一个前伸方向表演。 */
+export function heldWingPitch(mount: THREE.Vector3, roll: number, drop: number): number {
+  const down = -mount.y * Math.cos(roll) - mount.x * Math.sin(roll);
+  return Math.atan2(mount.z, down) - Math.PI / 2 + drop;
+}
+
+const backMounts = new WeakMap<THREE.BufferGeometry, THREE.Vector3>();
+
+/** 从两侧肩胛取后背截面，避开中线的尾羽，披风和外套厚度也计入。 */
+export function backMount(parts: DuckovModelParts): THREE.Vector3 {
+  const { belly, wingL } = parts;
+  const cached = backMounts.get(belly.geo);
+  if (cached) return cached;
+  const height = wingL ? wingL.pivot[1] - belly.pivot[1] - 0.048 : 0.14;
+  const x = THREE.MathUtils.clamp(Math.abs(wingL?.pivot[0] ?? 0.14) * 0.72, 0.098, 0.13);
+  const rear = Math.min(depthSection(belly.geo, x, height)[0], depthSection(belly.geo, -x, height)[0]);
+  const mount = new THREE.Vector3(0, height, Number.isFinite(rear) ? rear - 0.065 : -0.22);
+  backMounts.set(belly.geo, mount);
+  return mount;
+}
+
 /** 颅穹在 belly 里，黑豆眼在 head 里。只在解包时沿 -Z 采样脸部，所有坐标以角色原点为基准。 */
 export function fitBirdFace({ belly, head }: DuckovModelParts): void {
   const idx = belly.geo.index?.array;

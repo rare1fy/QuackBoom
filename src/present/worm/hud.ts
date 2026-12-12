@@ -3099,7 +3099,7 @@ export class WormHud {
       this.qMuteEmoteBtn.place(
         L,
         vp,
-        1014,
+        DESIGN_W / 2 + 98 + (Math.min(4, Math.max(1, geese.length)) - 1) * 62 + 38,
         24,
         62,
         62,

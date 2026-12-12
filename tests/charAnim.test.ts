@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { Box3, Vector3 } from 'three';
+import { Box3, Euler, Ray, Vector3 } from 'three';
 import { EMOTE_IDS } from '../src/core/worm/cosmetics';
 import {
   CharacterLifeClock,
@@ -11,7 +11,7 @@ import {
   getHeroPersona,
 } from '../src/present/worm/charAnim';
 import { getDuckovModel, parseDkv1Bytes } from '../src/present/worm/duckovModels';
-import { showcaseGeometry } from '../src/present/worm/birdGeometry';
+import { backMount, heldWingPitch, showcaseGeometry, wingMount } from '../src/present/worm/birdGeometry';
 
 const ALL_CHAR_IDS = [
   'char:duck_snowball',
@@ -81,6 +81,39 @@ describe('角色弹性骨骼标注与程序化动作引擎（charAnim）', () =>
       }
       expect(eyeLVerts, `${cid} eyeL`).toBeGreaterThanOrEqual(60);
       expect(eyeRVerts, `${cid} eyeR`).toBeGreaterThanOrEqual(60);
+    }
+  });
+
+  it('左右挂点在翅膀内，抬翅后沿前方镜像，背挂避开躯干', () => {
+    const a = new Vector3(), b = new Vector3(), c = new Vector3(), hit = new Vector3();
+    for (const id of ALL_CHAR_IDS) {
+      const parts = getDuckovModel(id)!;
+      const back = backMount(parts);
+      expect(back.z, id).toBeLessThan(-0.12);
+      expect(back.y, id).toBeGreaterThan(0.09);
+      const grips = [parts.wingL, parts.wingR].map(part => {
+        const mount = wingMount(part);
+        expect(wingMount(part)).toBe(mount);
+        const { index, attributes: { position } } = part.geo;
+        // 挂点向前后各发一条射线，两侧都应被羽毛包住。
+        for (const direction of [-1, 1]) {
+          const ray = new Ray(mount, new Vector3(0, 0, direction));
+          let depth = Infinity;
+          for (let i = 0; i < index!.count; i += 3) {
+            a.fromBufferAttribute(position, index!.getX(i));
+            b.fromBufferAttribute(position, index!.getX(i + 1));
+            c.fromBufferAttribute(position, index!.getX(i + 2));
+            if (ray.intersectTriangle(a, b, c, false, hit)) depth = Math.min(depth, hit.distanceTo(mount));
+          }
+          expect(depth, id).toBeGreaterThan(0.005);
+          expect(depth, id).toBeLessThan(0.15);
+        }
+        const roll = Math.sign(mount.x) * 0.22;
+        const posed = mount.clone().applyEuler(new Euler(heldWingPitch(mount, roll, 0.15), 0, roll));
+        expect(posed.z, id).toBeGreaterThan(0.06);
+        return posed;
+      });
+      expect(grips[0].distanceTo(grips[1].setX(-grips[1].x)), id).toBeLessThan(0.001);
     }
   });
 
