@@ -17,6 +17,7 @@ import {
 } from '../../core/worm/cosmetics';
 import { MUTATOR_IDS, type MutatorId, type WeaponId } from '../../core/worm/data';
 import { MUTATOR_TEXT, WEAPON_TEXT } from '../../core/worm/names';
+import { cycleQualityTier, PERF } from '../look/perf';
 import { getRankInfo, LOADOUT_PRIMARY_POOL, LOADOUT_UTILITY_POOL } from '../../core/worm/ranked';
 import type { LeaderboardEntry, OnlineQueueMode } from '../../core/net/protocol';
 import {
@@ -253,7 +254,7 @@ export class WormLobby {
       save.unlockedStage,
       save.rankedRp,
       save.lobbyPrimaryMode,
-      this.settings ? RENDER_LOOK.preset.label + ACTOR_ROUND.mode + this.actions.isAudioOn() : '',
+      this.settings ? PERF.tier + RENDER_LOOK.preset.label + ACTOR_ROUND.mode + this.actions.isAudioOn() : '',
       leaders.map((r) => r.nick + r.rp).join('/'),
     ].join('|');
     this.page.update(this.L, w / 2, h / 2, w, h, key, (c) => {
@@ -589,17 +590,18 @@ export class WormLobby {
     if (this.settings) {
       const opts: [string, string, Action][] = [
         ['声音', this.actions.isAudioOn() ? '开启' : '关闭', () => this.actions.onToggleAudio()],
+        ['画质', PERF.spec.label, () => cycleQualityTier()],
         ['画风', RENDER_LOOK.preset.label, () => cycleRenderLook()],
         ['质感', getActorRoundLabel(ACTOR_ROUND.mode), () => cycleActorRoundMode()],
         ['角色图鉴', '查看', () => this.actions.onOpenGallery()],
       ];
       opts.forEach(([name, value, run], i) => {
-        const sy = y - 144 + 129 * i;
-        panel(c, cx - 341, sy - 53, 682, 106, 42, '#d9efe7', 0);
+        const sy = y - 177 + 110 * i;
+        panel(c, cx - 341, sy - 47, 682, 94, 42, '#d9efe7', 0);
         label(c, name, cx - 214, sy, 40);
         label(c, value, cx + 114, sy, 40, INK, 310);
         icon(c, 'right', cx + 277, sy, 42);
-        this.hit(cx - 341, sy - 58, 682, 118, run);
+        this.hit(cx - 341, sy - 52, 682, 104, run);
       });
     } else if (wide) {
       [LOADOUT_PRIMARY_POOL, LOADOUT_UTILITY_POOL].forEach((list, row) => {

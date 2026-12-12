@@ -1,12 +1,20 @@
 import wenkaiUrl from '../../../fonts/body/wenkai.woff2?inline';
 import serifUrl from '../../../fonts/body/serif.woff2?inline';
+import islandUrl from '../../../fonts/body/island-bold.woff2?inline';
 import sansUrl from '../../../fonts/body/sans.woff2?inline';
 import { text, textW, PIX_H } from '../v2/overlay';
 
 export type BodyFont = 'wenkai' | 'serif' | 'sans' | 'pixel';
 export const BODY_FONT_NAME: Record<BodyFont, string> = { wenkai: '文楷', serif: '宋体', sans: '黑体', pixel: '像素' };
 const families: Record<Exclude<BodyFont, 'pixel'>, string> = { wenkai: 'UBWenKai', serif: 'UBSerif', sans: 'UBSans' };
-const urls = { wenkai: wenkaiUrl, serif: serifUrl, sans: sansUrl };
+const faces = [
+  [families.wenkai, wenkaiUrl, '400'],
+  [families.serif, serifUrl, '400'],
+  [families.sans, sansUrl, '400'],
+  ['QBIsland', islandUrl, '700'],
+] as const;
+export const islandFont = (size: number) =>
+  '700 ' + size + 'px QBIsland, "PingFang SC", "Microsoft YaHei", sans-serif';
 const listeners = new Set<() => void>();
 function savedFont(): BodyFont {
   try { const value = localStorage.getItem('ub.font') as BodyFont; if (value in BODY_FONT_NAME) return value; } catch { /* storage unavailable */ }
@@ -23,13 +31,13 @@ export function setBodyFont(font: BodyFont) {
 }
 export const fontsReady: Promise<void> = typeof document === 'undefined' || typeof FontFace === 'undefined'
   ? Promise.resolve()
-  : Promise.all((Object.keys(urls) as Array<Exclude<BodyFont, 'pixel'>>).map(async key => {
+  : Promise.all(faces.map(async ([family, url, weight]) => {
       try {
-        const face = new FontFace(families[key], `url(${urls[key]})`);
-        document.fonts.add(face);
+        const face = new FontFace(family, 'url("' + url + '")', { weight });
         await face.load();
+        document.fonts.add(face);
         changed();
-      } catch { /* the canvas fallback remains available */ }
+      } catch { console.warn('字体加载失败，使用系统字体', family); }
     })).then(() => {});
 
 function useFont(g: CanvasRenderingContext2D, px: number) {

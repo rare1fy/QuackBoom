@@ -60,8 +60,35 @@ vec3 agxPunchy(vec3 val) {
   val = clamp(mix(vec3(luma), val, 1.30), 0.0, 1.0);
   return pow(val, vec3(2.2));
 }
+// 在显示色域中拉开中间调，保留云朵和白色羽毛的亮度层次。
+vec3 daylight(vec3 c) {
+  vec3 rgb = mix(c, smoothstep(vec3(0.13), vec3(0.89), c), 0.23);
+  float l = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+  return clamp(mix(vec3(l), rgb, 1.055), 0.0, 1.0);
+}
 vec3 toSRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
 `;
+
+// 插画已完成调色。按屏幕分辨率采样原图，只对透明前景中的 3D 角色进行色调映射。
+const BACKDROP_FS = `
+precision highp float;
+uniform sampler2D tBackdrop, tActor;
+uniform float uExposure, uSat;
+uniform vec3 uGain;
+varying vec2 vUv;
+${AGX_GLSL}
+void main() {
+  vec3 bg = texture2D(tBackdrop, vUv).rgb;
+  vec4 fg = texture2D(tActor, vUv);
+  if (fg.a > 0.0001) {
+    // 线性过滤和 MSAA 产生预乘像素，先去预乘，避免轮廓和接触阴影带灰边。
+    vec3 lit = agxPunchy(fg.rgb * (uExposure / fg.a)) * uGain;
+    float l = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+    lit = mix(vec3(l), lit, uSat);
+    bg = mix(bg, clamp(lit, 0.0, 1.0), fg.a);
+  }
+  gl_FragColor = vec4(toSRGB(bg), 1.0);
+}`;
 
 /** 极速 1/4 分辨率 Bloom Pass A：4-tap 盒式下采样 + 软膝高阈值提取 */
 const BLOOM_DOWN_FS = `
@@ -272,6 +299,9 @@ void main() {
   col *= 1.0 - uVig * smoothstep(0.25, 0.85, length(q));
   col = mix(col, uFlashCol, uFlash);
   col = toSRGB(clamp(col, 0.0, 1.0));
+#ifndef PIXEL
+  col = daylight(col);
+#endif
   col = separateUiBackground(col, vUv);
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -418,6 +448,9 @@ void main(){
   col *= 1.0 - uVig * smoothstep(0.25, 0.85, length(q));
   col = mix(col, uFlashCol, uFlash);
   col = toSRGB(clamp(col, 0.0, 1.0));
+#ifndef PIXEL
+  col = daylight(col);
+#endif
   col = separateUiBackground(col, vUv);
   col += (hash(vUv * uRes + uTime) - 0.5) / 255.0;
   gl_FragColor = vec4(col, 1.0);
@@ -509,6 +542,17 @@ export class Post {
   private lightMat: THREE.ShaderMaterial | null = null;
   private bloomDownMat: THREE.ShaderMaterial | null = null;
   private bloomBlurMat: THREE.ShaderMaterial | null = null;
+  private readonly clearColor = new THREE.Color();
+  private readonly backdropMat = new THREE.ShaderMaterial({
+    vertexShader: VS,
+    fragmentShader: BACKDROP_FS,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      tActor: { value: null }, tBackdrop: { value: null },
+      uExposure: { value: 1 }, uSat: { value: 1 }, uGain: { value: GRADE.gain },
+    },
+  });
   private matCinema: THREE.ShaderMaterial | null = null;
   private matBalanced: THREE.ShaderMaterial | null = null;
   private matFast: THREE.ShaderMaterial | null = null;
@@ -823,6 +867,33 @@ export class Post {
     const pix = this.pixel > 0;
     const mode: PostMode = pix ? 'cinema' : this.postMode;
     const mainRt = this.ensureMainRt();
+
+    const background = scene.background;
+    if (!pix && background instanceof THREE.Texture && background.userData.displayBackdrop) {
+      const alpha = r.getClearAlpha();
+      r.getClearColor(this.clearColor);
+      scene.background = null;
+      try {
+        r.setRenderTarget(mainRt);
+        r.setClearColor(0, 0);
+        r.clear();
+        r.render(scene, camera);
+      } finally {
+        scene.background = background;
+        r.setClearColor(this.clearColor, alpha);
+        r.setRenderTarget(null);
+      }
+      const uniforms = this.backdropMat.uniforms;
+      uniforms.tActor.value = mainRt.texture;
+      uniforms.tBackdrop.value = background;
+      uniforms.uExposure.value = GRADE.exposure;
+      uniforms.uSat.value = GRADE.sat;
+      this.quad.material = this.backdropMat;
+      r.render(this.qs, this.cam);
+      uniforms.tBackdrop.value = null;
+      if (UI3D.layer?.on) this.ui.render(UI3D.layer);
+      return;
+    }
 
     // 1. 渲染主 3D 场景到目标缓冲
     r.setRenderTarget(mainRt);

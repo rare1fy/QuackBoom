@@ -979,6 +979,7 @@ export class WormShow {
 
     this.installDh();
     onQualityChange(() => {
+      this.layout();
       this.plaza.applyQuality();
       this.gallery.applyQuality();
       this.arenaView?.applyQuality();
@@ -1027,8 +1028,7 @@ export class WormShow {
 
   layout(): void {
     const s = this.platform.canvasSize();
-    const dpr = Math.min(this.platform.dpr(), 2);
-    this.L.resize(s.w, s.h, dpr);
+    this.L.resize(s.w, s.h, view.dpr);
     this.lobby.layout(s.w, s.h);
     this.gallery.layout(s.w, s.h);
     this.hud.layout(s.w, s.h);
@@ -1764,9 +1764,9 @@ export class WormShow {
     const g = RENDER_LOOK.preset.grade;
     GRADE.dofAmt = GRADE.godRayAmt = GRADE.flash = GRADE.sscsAmt = 0;
     GRADE.vig = 0;
-    GRADE.exposure = g.exposure * 1.22;
-    GRADE.sat = g.sat * .88;
-    GRADE.gain.setRGB(g.gain[0] * 1.04,g.gain[1] * 1.07,g.gain[2] * 1.1);
+    GRADE.exposure = g.exposure * 1.34;
+    GRADE.sat = g.sat;
+    GRADE.gain.setRGB(g.gain[0] * 1.11, g.gain[1] * 1.15, g.gain[2] * 1.21);
   }
 
   private applyLookGrade(): void {
@@ -4246,16 +4246,7 @@ export class WormShow {
     const k = Math.max(0.56, Math.min(1.0, Math.min(L.h / 720, L.w / 1280)));
     const bw = Math.round((b.small ? 340 : 496) * k);
     const bh = Math.round((b.sub ? 68 : 46) * k);
-    const combatU = Math.min(L.w / 1536, L.h / (L.w / Math.max(1, L.h) > 1.6 ? 856 : 1024));
-    const hasHazardPill =
-      !!this.sim &&
-      (this.sim.iceRoundsLeft > 0 ||
-        this.sim.stormRoundsLeft > 0 ||
-        this.sim.ceilingHazardY <= this.sim.terrain.worldH + 0.4 ||
-        (this.sim.scavengeMode && this.sim.round === 1));
-    const baseTop = (this.sim?.mutators.size ? 188 : 150) + (hasHazardPill ? 44 : 0);
-    const minTopY = Math.round(baseTop * combatU + bh * 0.54);
-    const by = Math.max(Math.round(L.h * (hasHazardPill ? 0.25 : this.sim?.mutators.size ? 0.235 : 0.195)), minTopY);
+    const by = Math.ceil(this.hud.bannerTop + bh / 2);
 
     this.qBanner.update(
       L,
@@ -4266,8 +4257,8 @@ export class WormShow {
       `bnC1|${b.text}|${b.sub}|${b.col}|${b.small}`,
       (ctx, w, h) => {
         panel(ctx,0,0,w,h,h/2,INK,0);
-        label(ctx,b.text,w/2,b.sub?h*.31:h*.5,k*(b.small?19:22),CREAM,w-36*k);
-        if (b.sub) label(ctx,b.sub,w/2,h*.71,k*16,'#bfeaff',w-45*k);
+        label(ctx, b.text, w / 2, b.sub ? h * .31 : h * .5, k * (b.small ? 22 : 24), CREAM, w - 36 * k);
+        if (b.sub) label(ctx, b.sub, w / 2, h * .71, k * 18, '#bfeaff', w - 45 * k);
       },
       { alpha, scale: 0.96 + 0.04 * alpha },
     );

@@ -12,7 +12,7 @@ import { V3 } from '../engine/world';
 import { worldToUi, type UiLayer } from '../ui3d/layer';
 import { Spring } from '../ui3d/vox';
 import { resolveDuckovCharId } from './wormBody';
-import { box, circle as disc, INK, CREAM as MILK, SUN as GOLD, CORAL } from './islandUi';
+import { box, label, circle as disc, INK, CREAM as MILK, SUN as GOLD, CORAL } from './islandUi';
 import {
   BrawlQuad, drawBattlePortrait, drawBrawlEmoteIcon, drawWeaponIcon,
   makeUiViewport, mapDesignRect, type UiViewport,
@@ -171,21 +171,6 @@ function capsule(g: Ctx, x: number, y: number, w: number, h: number, r: number, 
     g.lineWidth = width;
     g.stroke();
   }
-}
-
-function label(g: Ctx, text: string, x: number, y: number, size: number, color = INK, maxW = Infinity, weight = 0.043) {
-  g.save();
-  g.font = 'bold ' + size + 'px "PingFang SC", "Microsoft YaHei", UBSans, sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.lineJoin = 'round';
-  g.translate(x, y);
-  g.scale(Math.min(1, maxW / Math.max(g.measureText(text).width, 1)), 1);
-  g.fillStyle = g.strokeStyle = color;
-  g.lineWidth = size * Math.min(weight, .016);
-  if (weight > 0) g.strokeText(text, 0, 0);
-  g.fillText(text, 0, 0);
-  g.restore();
 }
 
 function keycap(g: Ctx, x: number, y: number, r: number, color = MILK, lip = 10, edge = 3) {
@@ -422,8 +407,7 @@ function drawWind(g: Ctx, wind: number) {
     g.stroke();
   }
   g.restore();
-  label(g, Math.abs(wind).toFixed(1), 110, 25, 34, 'rgba(255,255,255,.50)', 68, 0.18);
-  label(g, Math.abs(wind).toFixed(1), 110, 25, 34, INK, 68, 0.064);
+  label(g, Math.abs(wind).toFixed(1), 110, 25, 34, INK, 68, 'rgba(255,255,255,.55)');
 }
 
 function localXY(q: BrawlQuad, x: number, y: number, w: number, h: number): [number, number] {
@@ -605,6 +589,10 @@ export class WormHud {
     const rect = mapDesignRect(this.vp, 29, 660, 256, 256, 0, 1);
     this.stickSize = Math.max(72, Math.round(134 * this.vp.u));
     this.stickHome = { x: rect.cx, y: rect.cy };
+  }
+
+  get bannerTop(): number {
+    return this.qWind.cy + this.qWind.h / 2 + Math.max(4, 10 * this.vp.u);
   }
 
   hideAllText() {
@@ -1034,7 +1022,7 @@ export class WormHud {
           g.restore();
         }
         disc(g, 0, 0, 53, urgent ? '#C33E31' : INK);
-        label(g, String(seconds), 0, -1, 57, MILK, 82, .075);
+        label(g, String(seconds), 0, -1, 57, MILK, 82);
       });
     const wind = Math.round(sim.wind * 10) / 10;
     this.qWind.place(L, vp, (W - 148) / 2, 133, 148, 54, .5, 0, 'wind' + wind, g => drawWind(g, wind));
@@ -1120,7 +1108,7 @@ export class WormHud {
         g.stroke();
         if (prev) disc(g, Math.sin(TAU * prev / 100) * 104, -Math.cos(TAU * prev / 100) * 104, 7, MILK);
       }
-      label(g, text, 0, -1, text.length > 2 ? 55 : 72, INK, 166, .082);
+      label(g, text, 0, -1, text.length > 2 ? 55 : 72, INK, 166);
     }, { scale: 1 - press * .065, offsetY: press * 4, alpha: this.canFire ? 1 : .56 });
 
     if (charging) {
@@ -1455,8 +1443,7 @@ export class WormHud {
           }
           if (showValue) {
             const value = String(hp) + (roast ? '%' : '');
-            label(g, value, 74, 54, 21, '#091F29', 100, .29);
-            label(g, value, 74, 54, 21, MILK, 100);
+            label(g, value, 74, 54, 21, MILK, 100, '#091F29');
           }
         }, { offsetY: dy });
     }

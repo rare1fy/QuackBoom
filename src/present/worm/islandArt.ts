@@ -43,6 +43,7 @@ function request(key: Plate) {
     .loadImage(sources[key])
     .then((im) => {
       const texture = new THREE.Texture(im as HTMLImageElement);
+      texture.userData.displayBackdrop = true;
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.minFilter = THREE.LinearFilter;
       texture.generateMipmaps = false;

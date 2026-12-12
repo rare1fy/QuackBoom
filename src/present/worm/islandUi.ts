@@ -1,4 +1,5 @@
 // Shared sticker shapes. Coordinates are local design pixels, independent of game resolution.
+import { islandFont } from '../ui3d/bodyFont';
 import { makeUiViewport } from './brawlUiKit';
 
 export const INK = '#063f4e';
@@ -22,20 +23,23 @@ export function circle(c: C, x: number, y: number, r: number, color: string) {
   c.arc(x, y, r, 0, Math.PI * 2);
   c.fill();
 }
-export function label(c: C, str: string, x: number, y: number, size: number, color = INK, maxWidth = 2400) {
+export function label(c: C, str: string, x: number, y: number, size: number, color = INK, maxWidth = 2400, outline?: string) {
   if (!str) return;
   c.save();
   c.translate(x, y);
-  c.font = 'bold ' + size + 'px "Microsoft YaHei","PingFang SC",UBSans,sans-serif';
+  c.font = islandFont(size);
   c.textBaseline = 'middle';
   c.textAlign = 'center';
   c.lineCap = c.lineJoin = 'round';
-  c.fillStyle = c.strokeStyle = color;
-  c.lineWidth = size * 0.014;
+  c.fillStyle = color;
   const sx = Math.min(1, maxWidth / Math.max(1, c.measureText(str).width));
   c.scale(sx, 1);
-  c.strokeText(str, 0, size * 0.045);
-  c.fillText(str, 0, size * 0.045);
+  if (outline) {
+    c.strokeStyle = outline;
+    c.lineWidth = size * 0.13;
+    c.strokeText(str, 0, 0);
+  }
+  c.fillText(str, 0, 0);
   c.restore();
 }
 export function panel(c: C, x: number, y: number, w: number, h: number, r: number, fill = CREAM, depth = 8) {
@@ -217,7 +221,7 @@ export function stamp(c: C, str: string, x: number, y: number, sz: number, split
   c.save();
   c.translate(x, y);
   c.rotate(-0.038);
-  c.font = 'bold ' + sz + 'px "Microsoft YaHei","PingFang SC",UBSans,sans-serif';
+  c.font = islandFont(sz);
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.lineJoin = c.lineCap = 'round';
@@ -229,9 +233,9 @@ export function stamp(c: C, str: string, x: number, y: number, sz: number, split
       c.translate((i - (chars.length - 1) * 0.5) * sz * 1.036, i % 2 ? sz * 0.025 : -sz * 0.018);
       c.rotate(i % 2 ? 0.065 : -0.07);
       c.fillStyle = c.strokeStyle = pass === 0 ? '#022d3d' : pass === 1 ? INK : col;
-      c.lineWidth = (pass === 2 ? 0.006 : 0.32) * sz;
+      c.lineWidth = 0.32 * sz;
       const py = pass === 0 ? sz * 0.105 : 0;
-      c.strokeText(ch, 0, py);
+      if (pass !== 2) c.strokeText(ch, 0, py);
       c.fillText(ch, 0, py);
       c.restore();
     });

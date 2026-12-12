@@ -1,5 +1,11 @@
 # 每一轮的设计取舍、实现细节与改动记录
 
+## 2026-12-13 · worm-41 · 手机网页清晰度、字体与色彩
+
+正式站手机浏览器模拟复现。844×390、三倍像素密度的屏幕上，旧版高清档将 3D 场景压到 1055×488，画布只有 1350×624，浏览器又按像素风放大。原有内嵌黑体缺「队」「友」「鸭」等常用字。新方案分开控制文字和场景的像素预算，修复 60 Hz 下的动态分辨率恢复，使用同一套中文粗体。海岛背景使用原画色彩，角色单独受光，改善战场中间调与高光。
+
+网页字体 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 取 700 字重，按源码汉字、标点及基础拉丁字符制成 `fonts/body/island-bold.woff2`，内嵌 SIL OFL 1.1 授权，另附 `fonts/body/OFL-island.txt`。新增界面用字时要检查该字库覆盖，`npm run font` 只更新像素字库。
+
 ## 2026-12-13 · 正式发布地址
 
 用户指定 https://save.sanplay.asia/quackboom/ 为《嘎嘎乱炸》今后的发布与试玩入口。沿用腾讯云现有服务和 Caddy 路由，网页与健康检查走 `/quackboom/` 和 `/quackboom/healthz`，网页联机走 `wss://save.sanplay.asia/ws`。发布时核对正式首页与服务器构建产物，GitHub Pages 同步备用。

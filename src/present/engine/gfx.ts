@@ -51,11 +51,16 @@ export function createGfx(platform: Platform, canvas: any, o: { preserve?: boole
   const fit = () => {
     const s = platform.canvasSize();
     const res = computeRenderResolution(s.w, s.h, platform.dpr(), PX.on);
+    const resized = view.w !== s.w || view.h !== s.h;
     view.w = s.w;
     view.h = s.h;
     view.dpr = res.uiDpr;
-    renderer.setPixelRatio(res.uiDpr);
-    renderer.setSize(s.w, s.h, false);
+    if (canvas.style) canvas.style.imageRendering = PX.on ? 'pixelated' : 'auto';
+    // 动态分辨率只调整场景缓冲，避免每次波动都重置整个屏幕画布。
+    if (resized || renderer.getPixelRatio() !== res.uiDpr ||
+        canvas.width !== Math.floor(s.w * res.uiDpr) || canvas.height !== Math.floor(s.h * res.uiDpr)) {
+      renderer.setDrawingBufferSize(s.w, s.h, res.uiDpr);
+    }
     post.setSize(s.w, s.h, res.uiDpr, res.worldW, res.worldH);
   };
   fit();
@@ -96,7 +101,7 @@ export function createGfx(platform: Platform, canvas: any, o: { preserve?: boole
           stats.ms += (rawDeltaMs - stats.ms) * 0.08;
         }
         last = now;
-        tickPerfGovernor(real, stats.ms);
+        tickPerfGovernor(rawDeltaMs / 1000, stats.ms);
 
         const rdt0 = o.fixedDt != null ? o.fixedDt : real, rdt = PAUSE.on ? 0 : rdt0;   // paused: the world gets a zero step
         const t0 = platform.now(), dt = tick(rdt);

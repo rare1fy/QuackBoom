@@ -12,14 +12,14 @@ export interface QualitySpec {
   id: QualityTier;
   label: string;
   desc: string;
-  /** 屏幕画布（含 2D Supercell UI）的最大 DPR */
+  /** 屏幕与离屏 UI 画布共享的分辨率预算 */
   uiMaxDpr: number;
+  maxUiPixels: number;
+  uiMaxCanvasSide: number;
   /** 3D 主场景渲染目标的最大 DPR */
   worldMaxDpr: number;
   /** 3D 主场景渲染目标最大像素总量（宽×高），按长宽比等比缩放，防止高刷全面屏爆带宽 */
   maxWorldPixels: number;
-  /** 单张 BrawlQuad 2D UI 离屏画布单边像素上限，杜绝 18MB 巨型 UI 纹理卡顿/OOM */
-  uiMaxCanvasSide: number;
   /** 后处理管线档位：cinema=半分辨GTAO+SSCS+GodRays+轻量Bloom+DoF+AgX | balanced=极速1/4分辨Bloom+AgX | fast=纯AgX直出 */
   postMode: PostMode;
   /** 3D 目标 MSAA 采样数（手机 Tile GPU 设为 0 以消除高昂的 HalfFloat MSAA Resolve 带宽墙） */
@@ -48,10 +48,11 @@ export const QUALITY_SPECS: Record<QualityTier, QualitySpec> = {
     id: 'ultra',
     label: '极致',
     desc: 'PC 电影微缩管线 · 半分辨 GTAO/SSCS + 景深 + 2048 柔影',
-    uiMaxDpr: 2.0,
-    worldMaxDpr: 2.0,
+    uiMaxDpr: 3,
+    maxUiPixels: 3_300_000,
+    uiMaxCanvasSide: 3072,
+    worldMaxDpr: 3,
     maxWorldPixels: 2_600_000,
-    uiMaxCanvasSide: 2048,
     postMode: 'cinema',
     msaa: 2,
     shadowMapSize: 2048,
@@ -68,10 +69,11 @@ export const QUALITY_SPECS: Record<QualityTier, QualitySpec> = {
     id: 'balanced',
     label: '高清',
     desc: '手机推荐 60fps · 软陶 BVH AO + 极速辉光 + AgX 胶片调色',
-    uiMaxDpr: 1.6,
-    worldMaxDpr: 1.25,
-    maxWorldPixels: 620_000,
-    uiMaxCanvasSide: 1440,
+    uiMaxDpr: 3,
+    maxUiPixels: 3_300_000,
+    uiMaxCanvasSide: 3072,
+    worldMaxDpr: 2,
+    maxWorldPixels: 1_500_000,
     postMode: 'balanced',
     msaa: 0,
     shadowMapSize: 1024,
@@ -88,10 +90,11 @@ export const QUALITY_SPECS: Record<QualityTier, QualitySpec> = {
     id: 'smooth',
     label: '极速',
     desc: '全机型满帧省电 · 单 Pass AgX 电影直出 + 极低带宽占用',
-    uiMaxDpr: 1.35,
-    worldMaxDpr: 1.0,
-    maxWorldPixels: 400_000,
-    uiMaxCanvasSide: 1152,
+    uiMaxDpr: 2,
+    maxUiPixels: 2_100_000,
+    uiMaxCanvasSide: 2304,
+    worldMaxDpr: 1.35,
+    maxWorldPixels: 700_000,
     postMode: 'fast',
     msaa: 0,
     shadowMapSize: 768,
@@ -248,7 +251,7 @@ const drsListeners = new Set<(scale: number) => void>();
 export const PERF = {
   tier: initialTier as QualityTier,
   spec: QUALITY_SPECS[initialTier] as QualitySpec,
-  /** 动态 3D 分辨率倍率（0.70 ~ 1.0），仅在帧率持续吃紧时平滑降载，2D UI 永远不受影响 */
+  /** 动态 3D 分辨率倍率（0.8 ~ 1.0），2D UI 保持原有分辨率 */
   drsScale: 1.0,
   /** 供 shader uniform 直接读取的画质等级（0=smooth, 1=balanced, 2=ultra） */
   uQuality: { value: initialTier === 'ultra' ? 2.0 : initialTier === 'balanced' ? 1.0 : 0.0 },
@@ -284,6 +287,8 @@ export function setQualityTier(tier: QualityTier, persist = true): QualitySpec {
   PERF.tier = spec.id;
   PERF.spec = spec;
   PERF.drsScale = 1.0;
+  drsWarmupSec = 3;
+  drsSlowSec = drsFastSec = 0;
   PERF.uQuality.value = spec.id === 'ultra' ? 2.0 : spec.id === 'balanced' ? 1.0 : 0.0;
   if (changed) {
     for (const fn of listeners) fn(spec.id, spec);
@@ -342,20 +347,20 @@ export function computeRenderResolution(
   const s = PERF.spec;
   const w = Math.max(1, cssW);
   const h = Math.max(1, cssH);
-  const uiDpr = Math.min(Math.max(1, nativeDpr), pixelMode ? Math.min(3, s.uiMaxDpr + 0.5) : s.uiMaxDpr);
+  // 桌面极致档为 1440p 屏保留原生分辨率。大屏最低 1 倍，避免浏览器再次拉伸画布。
+  const desktop = !DEVICE.isMobile && !DEVICE.isSoftwareGpu;
+  const uiBudget = desktop && s.id === 'ultra' ? 4_194_304 : s.maxUiPixels;
+  const uiDpr = Math.max(desktop ? 1 : 0, Math.min(
+    Math.max(1, nativeDpr),
+    pixelMode ? Math.min(3, s.uiMaxDpr + 0.5) : s.uiMaxDpr,
+    s.uiMaxCanvasSide / Math.max(w, h),
+    Math.sqrt(uiBudget / (w * h)),
+  ));
 
-  let worldDpr = Math.min(Math.max(1, nativeDpr), s.worldMaxDpr) * PERF.drsScale;
-  let worldW = Math.max(1, Math.round(w * worldDpr));
-  let worldH = Math.max(1, Math.round(h * worldDpr));
-
-  const pxBudget = Math.round(s.maxWorldPixels * PERF.drsScale * PERF.drsScale);
-  const totalPx = worldW * worldH;
-  if (totalPx > pxBudget && totalPx > 0) {
-    const k = Math.sqrt(pxBudget / totalPx);
-    worldW = Math.max(2, Math.round(worldW * k));
-    worldH = Math.max(2, Math.round(worldH * k));
-    worldDpr = worldH / h;
-  }
+  // 先限制总像素，再动态调节 3D 目标，避免改变界面或超出显示画布尺寸。
+  const worldDpr = Math.min(uiDpr, s.worldMaxDpr, Math.sqrt(s.maxWorldPixels / (w * h))) * PERF.drsScale;
+  const worldW = Math.max(1, Math.floor(w * worldDpr));
+  const worldH = Math.max(1, Math.floor(h * worldDpr));
   return { uiDpr, worldW, worldH, worldDpr };
 }
 
@@ -364,42 +369,26 @@ export function computeRenderResolution(
 let drsWarmupSec = 3.0;
 let drsSlowSec = 0;
 let drsFastSec = 0;
-let drsAutoDowngradedTier = false;
 
-/** 每帧以真实帧间隔喂入动态分辨率护航器：连续掉帧时自动柔和微降 3D 分辨率倍率，绝不让手机卡死 */
+/** 只调整自动档的 3D 目标。锁 30Hz 时约 33.3ms 一帧，不能据此判定设备过载。 */
 export function tickPerfGovernor(realDtSec: number, frameMs: number): void {
-  if (!DEVICE.isMobile && !DEVICE.isSoftwareGpu) return;
-  if (realDtSec <= 0 || realDtSec > 0.25) return; // 跳过后台切换/暂停帧
+  if (userLockedQuality || (!DEVICE.isMobile && !DEVICE.isSoftwareGpu)) return;
+  if (realDtSec <= 0 || realDtSec > 0.25) {
+    drsSlowSec = drsFastSec = 0;
+    return;
+  }
   if (drsWarmupSec > 0) {
     drsWarmupSec -= realDtSec;
     return;
   }
 
-  if (frameMs > 24.0) {
-    drsSlowSec += realDtSec;
-    drsFastSec = 0;
-    if (drsSlowSec >= 2.2) {
-      drsSlowSec = 0;
-      if (PERF.drsScale > 0.74) {
-        PERF.drsScale = Math.max(0.72, Math.round((PERF.drsScale - 0.14) * 100) / 100);
-        for (const fn of drsListeners) fn(PERF.drsScale);
-      } else if (!userLockedQuality && !drsAutoDowngradedTier && PERF.tier === 'balanced' && frameMs > 29.0) {
-        drsAutoDowngradedTier = true;
-        setQualityTier('smooth', false);
-      }
-    }
-  } else if (frameMs < 15.2 && PERF.drsScale < 0.99) {
-    drsFastSec += realDtSec;
-    drsSlowSec = 0;
-    if (drsFastSec >= 4.5) {
-      drsFastSec = 0;
-      PERF.drsScale = Math.min(1.0, Math.round((PERF.drsScale + 0.10) * 100) / 100);
-      for (const fn of drsListeners) fn(PERF.drsScale);
-    }
-  } else {
-    drsSlowSec = Math.max(0, drsSlowSec - realDtSec * 0.5);
-    drsFastSec = Math.max(0, drsFastSec - realDtSec * 0.5);
-  }
+  // frameMs 已经过帧循环平滑。连续掉帧才降，持续稳定后逐级恢复，无需切换画质档。
+  drsSlowSec = frameMs > 38 && PERF.drsScale > 0.8 ? drsSlowSec + realDtSec : 0;
+  drsFastSec = frameMs < 35 && PERF.drsScale < 1 ? drsFastSec + realDtSec : 0;
+  if (drsSlowSec < 3 && drsFastSec < 5) return;
+  PERF.drsScale = (Math.round(PERF.drsScale * 10) + (drsSlowSec >= 3 ? -1 : 1)) / 10;
+  drsSlowSec = drsFastSec = 0;
+  for (const fn of drsListeners) fn(PERF.drsScale);
 }
 
 // ================================================================ 预烘焙共享 128×128 无缝软陶/砂岩微肌理 + 梯度法线贴图

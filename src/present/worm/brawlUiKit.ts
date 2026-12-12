@@ -11,7 +11,7 @@ import type { WeaponId } from '../../core/worm/data';
 import { makeCanvas, type Platform } from '../../platform/index';
 import { GL } from '../engine/world';
 import { PERF } from '../look/perf';
-import { BODY_FONT } from '../ui3d/bodyFont';
+import { BODY_FONT, islandFont } from '../ui3d/bodyFont';
 import type { UiLayer } from '../ui3d/layer';
 import {
   BATTLE_PORTRAITS,
@@ -1346,7 +1346,7 @@ export function drawBrawlText(
   if (slant !== 0) {
     ctx.transform(1, 0, slant, 1, 0, 0);
   }
-  ctx.font = `900 ${px}px UBSans, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif`;
+  ctx.font = islandFont(px);
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
@@ -2079,9 +2079,9 @@ export class BrawlQuad {
     const m = mapDesignRect(vp, dx, dy, dw, dh, ax, ay);
     const rw = Math.max(8, Math.round(m.w));
     const rh = Math.max(8, Math.round(m.h));
-    const dpr = Math.max(1, Math.min(PERF.spec.uiMaxDpr, L.dpr || 1));
-    let cw = Math.max(8, Math.ceil(rw * dpr));
-    let ch = Math.max(8, Math.ceil(rh * dpr));
+    const dpr = L.dpr || 1;
+    let cw = Math.max(8, Math.floor(rw * dpr));
+    let ch = Math.max(8, Math.floor(rh * dpr));
     const maxSide = PERF.spec.uiMaxCanvasSide;
     if (cw > maxSide || ch > maxSide) {
       const k = maxSide / Math.max(cw, ch);
@@ -2139,9 +2139,9 @@ export class BrawlQuad {
   ): void {
     const rw = Math.max(8, Math.round(w));
     const rh = Math.max(8, Math.round(h));
-    const dpr = Math.max(1, Math.min(PERF.spec.uiMaxDpr, L.dpr || 1));
-    let cw = Math.max(8, Math.ceil(rw * dpr));
-    let ch = Math.max(8, Math.ceil(rh * dpr));
+    const dpr = L.dpr || 1;
+    let cw = Math.max(8, Math.floor(rw * dpr));
+    let ch = Math.max(8, Math.floor(rh * dpr));
     const maxSide = PERF.spec.uiMaxCanvasSide;
     if (cw > maxSide || ch > maxSide) {
       const k = maxSide / Math.max(cw, ch);
