@@ -1,6 +1,6 @@
 # 嘎嘎乱炸 · QuackBoom!
 
-**在线即点即玩（GitHub Pages）**：<https://rare1fy.github.io/QuackBoom/>
+**[在线试玩《嘎嘎乱炸》](https://save.sanplay.asia/quackboom/)** · [备用入口（GitHub Pages）](https://rare1fy.github.io/QuackBoom/)
 
 Supercell 荒野乱斗风 × 经典《百战天虫》2.5D 可破坏海岛体素弹射乱斗游戏（支持 **Web 单文件静态版** 与 **微信小游戏** 双端）。带领呆萌**肥鸭帮**小队迎战守关**恶鹅帮**与大鹅 Boss，利用海风偏航、锁角蓄力、散花香蕉弹、延时手雷与全垒球棒削平礁岛掩体，将对手轰飞落海！
 

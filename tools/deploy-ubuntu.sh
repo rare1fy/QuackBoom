@@ -3,23 +3,30 @@
 # 《嘎嘎乱炸 · QuackBoom!》Ubuntu 轻量云服务器一键全自动部署 / 热更新脚本
 # 适用环境：腾讯云轻量应用服务器 Ubuntu 22.04 / 24.04 / 26.04 LTS (2C2G+)
 #
-# 一键部署或更新（免备案 IP:8787 即刻开玩）：
-#   curl -fsSL https://raw.githubusercontent.com/rare1fy/QuackBoom/main/tools/deploy-ubuntu.sh | bash
-#
-# 后续域名备案通过后开启 HTTPS + 微信小游戏 WSS（自动配置 Caddy 免费证书）：
-#   bash /opt/quackboom/tools/deploy-ubuntu.sh --https sanplay.asia
+# 正式站 https://save.sanplay.asia/quackboom/ 复用服务器上的共享 Caddy 路由。
+# 更新命令：bash /opt/quackboom/tools/deploy-ubuntu.sh
+# 独立服务器首次初始化才需要 --https <独立域名>。
 # ==============================================================================
 set -euo pipefail
 
 APP_DIR="/opt/quackboom"
 REPO_URL="${REPO_URL:-https://github.com/rare1fy/QuackBoom.git}"
 PORT="${PORT:-8787}"
+PUBLIC_URL="https://save.sanplay.asia/quackboom/"
 ENABLE_HTTPS_DOMAIN=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --https)
-      ENABLE_HTTPS_DOMAIN="${2:-}"
+      domain="${2:?请指定域名}"
+      if [[ "${domain}" != "save.sanplay.asia" ]]; then
+        if sudo test -f /etc/caddy/Caddyfile && sudo grep -qF 'save.sanplay.asia' /etc/caddy/Caddyfile; then
+          echo "保留正式站点的共享 Caddy 配置，请使用默认更新命令。" >&2
+          exit 1
+        fi
+        ENABLE_HTTPS_DOMAIN="${domain}"
+        PUBLIC_URL="https://${domain}/"
+      fi
       shift 2
       ;;
     *)
@@ -61,33 +68,25 @@ if [[ "${NEED_NODE}" -eq 1 ]]; then
 fi
 echo "[1/5] Node 版本就绪: $(node -v) / npm $(npm -v)"
 
-# 2. 拉取或更新仓库代码（自带国内节点加速回退，防成都机房直连 GitHub 偶发超时）
+# 2. 只快进到发布版本。部署机无法连接 GitHub 时可用 REPO_URL 指向已校验的 main 增量包。
 echo "[2/5] 正在同步最新游戏与服务器源码至 ${APP_DIR}..."
-sudo mkdir -p "${APP_DIR}"
-sudo chown -R "$(id -u):$(id -g)" "${APP_DIR}"
+if [[ ! -d "${APP_DIR}" ]]; then
+  sudo install -d -o "$(id -u)" -g "$(id -g)" "${APP_DIR}"
+fi
 
-clone_or_pull() {
-  local url="$1"
-  if [[ -d "${APP_DIR}/.git" ]]; then
-    git -C "${APP_DIR}" remote set-url origin "${url}"
-    git -C "${APP_DIR}" fetch --depth 1 origin main && git -C "${APP_DIR}" reset --hard origin/main
-  else
-    rm -rf "${APP_DIR:?}/"* "${APP_DIR}"/.[!.]* 2>/dev/null || true
-    git clone --depth 1 "${url}" "${APP_DIR}"
-  fi
-}
-
-if ! timeout 35s bash -c "$(declare -f clone_or_pull); APP_DIR='${APP_DIR}'; clone_or_pull '${REPO_URL}'"; then
-  echo "      直连 GitHub 较慢，自动切换国内加速通道拉取..."
-  MIRROR_URL="https://ghfast.top/${REPO_URL}"
-  clone_or_pull "${MIRROR_URL}"
-  git -C "${APP_DIR}" remote set-url origin "${REPO_URL}" || true
+if [[ -d "${APP_DIR}/.git" ]]; then
+  test "$(git -C "${APP_DIR}" branch --show-current)" = main
+  timeout 60s git -C "${APP_DIR}" fetch --no-tags "${REPO_URL}" refs/heads/main:refs/remotes/origin/main
+  git -C "${APP_DIR}" merge --ff-only origin/main
+  test "$(git -C "${APP_DIR}" rev-parse HEAD)" = "$(git -C "${APP_DIR}" rev-parse origin/main)"
+else
+  git clone --depth 1 --branch main "${REPO_URL}" "${APP_DIR}"
 fi
 
 # 3. 安装依赖并构建前端单文件包 + 权威联机服
 echo "[3/5] 正在编译 Web 试玩单文件与 Node 权威物理联机服..."
 cd "${APP_DIR}"
-npm install --no-audit --no-fund --registry=https://registry.npmmirror.com || npm install --no-audit --no-fund
+npm install --no-save --no-audit --no-fund --registry=https://registry.npmmirror.com || npm install --no-save --no-audit --no-fund
 npm run build
 npm run server:build
 
@@ -142,17 +141,23 @@ EOF
   echo "[HTTPS] Caddy 已启动！WSS 地址: wss://${ENABLE_HTTPS_DOMAIN}/ws"
 fi
 
-PUB_IP="$(curl -fsS --max-time 4 https://ifconfig.me 2>/dev/null || curl -fsS --max-time 4 https://ipinfo.io/ip 2>/dev/null || echo '148.70.225.143')"
+# 正式域名和本机端口分开检查，避免共享网关误转发到其他应用或旧版本。
+echo "正在核对公开站点 ${PUBLIC_URL} ..."
+curl -fsS --max-time 15 "${PUBLIC_URL}healthz" | node -e '
+  const status = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (status.game !== "QuackBoom" || status.ok !== true) process.exit(1);
+'
+if ! curl -fsS --compressed --max-time 90 "${PUBLIC_URL}" | cmp -s dist/index.html -; then
+  echo "正式首页与本次构建不一致或无法访问，请检查 ${PUBLIC_URL}" >&2
+  exit 1
+fi
 
 echo ""
 echo "========================================================"
 echo "  部署成功！《嘎嘎乱炸》联机服已在后台 7x24 小时运行！"
 echo "--------------------------------------------------------"
-echo "  1. 请确认腾讯云控制台 ->【防火墙】已添加规则放行："
-echo "     协议: TCP  |  端口: ${PORT}  |  策略: 允许"
-echo "  2. 浏览器免备案直连对战网址（发给朋友点开即玩）："
-echo "     http://${PUB_IP}:${PORT}"
-echo "  3. 常用运维命令："
+echo "  正式试玩地址：${PUBLIC_URL}"
+echo "  常用运维命令："
 echo "     查看实时日志: sudo journalctl -u quackboom -f"
 echo "     一键拉取更新: bash /opt/quackboom/tools/deploy-ubuntu.sh"
 echo "========================================================"
