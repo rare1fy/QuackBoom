@@ -18,8 +18,8 @@ const api: DhApi = {
 export const dh = {
   api,
   add(entries: Partial<DhApi>) { Object.assign(api, entries); },
-  install() { G.__dh = api; },
+  install() { if (__DEV__) G.__dh = api; },
   /** Mark the game as booted (sandbox and capture tools wait for these). */
-  ready() { G.__dhready = true; G.__booted = true; },
-  fail(err: unknown) { const s = String((err as Error)?.stack || err); G.__bootError = s; },
+  ready() { if (__DEV__) { G.__dhready = true; G.__booted = true; } },
+  fail(err: unknown) { if (__DEV__) G.__bootError = String((err as Error)?.stack || err); },
 };

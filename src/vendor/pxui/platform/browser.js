@@ -22,7 +22,7 @@ export function createBrowserPlatform(opts = {}) {
     raf: cb => W.requestAnimationFrame(cb),
     setTimeout: (f, ms) => W.setTimeout(f, ms),
     loadImage: url => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('image ' + url)); im.src = url; }),
-    readText: url => { const B = globalThis.__PXUI_BAKED; if (B && B.files && B.files[url] != null) return Promise.resolve(B.files[url]); return fetch(url, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(r.status + ' ' + url); return r.text(); }); },
+    readText: url => { const B = __DEV__ && globalThis.__PXUI_BAKED; if (B && B.files && B.files[url] != null) return Promise.resolve(B.files[url]); return fetch(url, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(r.status + ' ' + url); return r.text(); }); },
     query: k => { try { return new URLSearchParams(W.location.search).get(k); } catch (e) { return null; } },
     // pointer input: window capture phase, coordinates relative to the canvas; events the UI consumes stop here
     onPointer(fn) {
@@ -37,12 +37,13 @@ export function createBrowserPlatform(opts = {}) {
     rasterizeGlyph: (ch) => fontLive ? rasterRGBA(ch) : null,
     // editor: freeze game time (performance.now and rAF timestamps stop) while frames keep rendering, so UI edits stay live
     freeze(on) {
+      if (!__DEV__) return;
       if (!P._t0) { const pn = performance.now.bind(performance), raf = W.requestAnimationFrame.bind(W); let frozenAt = 0, offset = 0, frozen = false;
         P._t0 = { set(v) { if (v && !frozen) { frozenAt = pn() - offset; frozen = true; } else if (!v && frozen) { offset = pn() - frozenAt; frozen = false; } } };
         const now = () => frozen ? frozenAt : pn() - offset; performance.now = now; W.requestAnimationFrame = cb => raf(() => cb(now())); }
       P._t0.set(on);
     },
-    attach(UI) {
+    attach: __DEV__ ? function (UI) {
       W.PXUI = UI; const dev = W.__PXUI_DEV; if (!dev) return;
       loadFusion('/__pxui/fonts/fusion-pixel-12px-zh_hans.woff2').then(ok => { if (ok) { fontLive = true; UI.setFont(); } }).catch(() => {});
       if (W.__PXUI_IN_EDITOR) return;   // the editor pushes layout changes itself
@@ -51,7 +52,7 @@ export function createBrowserPlatform(opts = {}) {
         if (m.type === 'asset' && m.file) UI.bumpAsset(m.file);
         if (m.type === 'font') import('/' + 'ui/font.js?t=' + Date.now()).then(mod => UI.setFont(mod.default)).catch(() => {}); }; } catch (e) {}
       W.addEventListener('keydown', e => { if (e.key === 'F2') { e.preventDefault(); const u = new URL(W.location.href); u.searchParams.set('edit', '1'); W.location.href = u.toString(); } });
-    },
+    } : undefined,
   };
   return P;
 }

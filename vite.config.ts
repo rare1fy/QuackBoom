@@ -25,7 +25,7 @@ const voxBytes = (): Plugin => ({
   },
 });
 
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => ({
   base: './',
   root: ROOT,
   cacheDir: path.resolve(ROOT, '.vite'),
@@ -34,7 +34,7 @@ export default defineConfig(({ command }) => ({
     dedupe: ['three'],
   },
   define: {
-    __DEV__: JSON.stringify(command === 'serve'),
+    __DEV__: JSON.stringify(command === 'serve' || mode === 'gm'),
     __BUILD__: JSON.stringify(stamp()),
   },
   optimizeDeps: { entries: ['index.html'] },
@@ -48,7 +48,7 @@ export default defineConfig(({ command }) => ({
   },
   plugins: command === 'build' ? [voxBytes(), viteSingleFile()] : [voxBytes()],
   build: {
-    outDir: 'dist',
+    outDir: mode === 'gm' ? 'dist-gm' : 'dist',
     emptyOutDir: true,
     target: 'es2020',
     assetsInlineLimit: 100_000_000,

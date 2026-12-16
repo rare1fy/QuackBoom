@@ -234,7 +234,7 @@ function saveQuality(tier: QualityTier): void {
 export const DEVICE: DeviceProfile = detectInitialDevice();
 
 let userLockedQuality = false;
-const initFromQuery = readQueryQuality();
+const initFromQuery = __DEV__ ? readQueryQuality() : null;
 const initFromSave = readSavedQuality();
 if (initFromQuery || initFromSave) {
   userLockedQuality = true;

@@ -787,7 +787,7 @@ export class WormShow {
       if (this.arenaView && this.sim) {
         this.arenaView.refreshLook(this.sim);
       }
-      refreshWormTune();
+      if (__DEV__) refreshWormTune();
     });
     this.windMotes = new WindMotes();
 
@@ -887,7 +887,7 @@ export class WormShow {
       });
     }
 
-    installWormTune(
+    if (__DEV__) installWormTune(
       [
         {
           label: () => `主角物种：${SPECIES_TEXT[this.labSpecies].name}`,
@@ -977,29 +977,31 @@ export class WormShow {
       getPerfText,
     );
 
-    this.installDh();
+    if (__DEV__) this.installDh();
     onQualityChange(() => {
       this.layout();
       this.plaza.applyQuality();
       this.gallery.applyQuality();
       this.arenaView?.applyQuality();
-      refreshWormTune();
+      if (__DEV__) refreshWormTune();
     });
     this.layout();
 
     const qs = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
     const initRoomCode = detectInitialRoomCode();
     const wantOnlineTab = !!qs?.has('online');
-    const seedParam = qs?.get('seed');
-    const stageParam = qs?.get('stage');
-    const spParam = qs?.get('species') as SpeciesId | null;
-    const mvParam = qs?.get('move') as MoveStyle | null;
-    const rlParam = qs?.get('rule') as PlayRule | null;
-    if (spParam && SPECIES_IDS.includes(spParam)) this.labSpecies = spParam;
-    if (mvParam && MOVE_STYLES.includes(mvParam)) this.labMove = mvParam;
-    if (rlParam && PLAY_RULES.includes(rlParam)) this.labRule = rlParam;
-    if (qs?.has('hotseat')) this.humanMode = 'hotseat';
-    this.botOn = !!qs?.has('bot');
+    const seedParam = __DEV__ ? qs?.get('seed') : null;
+    const stageParam = __DEV__ ? qs?.get('stage') : null;
+    if (__DEV__) {
+      const spParam = qs?.get('species') as SpeciesId | null;
+      const mvParam = qs?.get('move') as MoveStyle | null;
+      const rlParam = qs?.get('rule') as PlayRule | null;
+      if (spParam && SPECIES_IDS.includes(spParam)) this.labSpecies = spParam;
+      if (mvParam && MOVE_STYLES.includes(mvParam)) this.labMove = mvParam;
+      if (rlParam && PLAY_RULES.includes(rlParam)) this.labRule = rlParam;
+      if (qs?.has('hotseat')) this.humanMode = 'hotseat';
+      this.botOn = !!qs?.has('bot');
+    }
 
     if (initRoomCode) {
       this.openLobby(true, 'online');
@@ -1009,12 +1011,12 @@ export class WormShow {
     } else if (wantOnlineTab) {
       this.openLobby(true, 'online');
       this.net.ensureConnected();
-    } else if (qs?.has('gallery')) {
+    } else if (__DEV__ && qs?.has('gallery')) {
       this.openLobby(true);
       this.openGallery();
-    } else if (stageParam && /^\d+$/.test(stageParam)) {
+    } else if (__DEV__ && stageParam && /^\d+$/.test(stageParam)) {
       this.startCampaignStage(Number(stageParam));
-    } else if (this.botOn || seedParam || qs?.has('play') || qs?.has('hotseat')) {
+    } else if (__DEV__ && (this.botOn || seedParam || qs?.has('play') || qs?.has('hotseat'))) {
       const initSeed =
         seedParam && /^\d+$/.test(seedParam)
           ? Number(seedParam)
@@ -1153,7 +1155,7 @@ export class WormShow {
     PAUSE.on = false;
     PAUSE.menu = false;
     this.onlineMatch = null;
-    const st = getStageSpec(stageId);
+    const st = getStageSpec(__DEV__ ? stageId : Math.min(stageId, this.save.unlockedStage));
     this.save.selectedStage = st.id;
     writeSave(this.save);
     this.activeBrawlMutators = [];
@@ -1202,7 +1204,7 @@ export class WormShow {
     const dims = getMapDims(this.sim.terrain.mapId);
     const biomeTitle = BIOME_NAME[this.sim.terrain.biome] ?? '';
     this.say(`${spec.name} · ${dims.sizeLabel}`, `${biomeTitle} · ${spec.strategyTip}`, 2.8, '#fff5dc');
-    refreshWormTune();
+    if (__DEV__) refreshWormTune();
     return {
       mapId: spec.id,
       name: spec.name,
@@ -1284,7 +1286,7 @@ export class WormShow {
     const biomeTitle = BIOME_NAME[this.sim.terrain.biome] ?? '';
     const subTag = `${mSpec.name} (${mDim.sizeLabel} · ${biomeTitle}) · ${TEAM_NAMES[0]} vs ${TEAM_NAMES[1]}`;
     this.say(TITLE, subTag, 2.6, '#fff5dc');
-    refreshWormTune();
+    if (__DEV__) refreshWormTune();
   }
 
   /** 启动一场本地可玩的「1v1 标准排位 / 今日轮换」吃鸡轻装实战（离线试玩 & 实机验收直通） */
@@ -1292,7 +1294,8 @@ export class WormShow {
     queueMode: OnlineQueueMode = 'ranked',
     seed = Math.floor(1 + Math.random() * 999999),
     mapId?: MapId,
-  ): { mapId: MapId; mode: OnlineQueueMode; gadgets: number; loots: number } {
+  ): { mapId: MapId; mode: OnlineQueueMode; gadgets: number; loots: number } | undefined {
+    if (!__DEV__) return;
     PAUSE.on = false;
     PAUSE.menu = false;
     this.hud.paused = false;
@@ -1803,6 +1806,7 @@ export class WormShow {
   }
 
   private setBot(on: boolean): void {
+    if (!__DEV__) return;
     if (this.onlineMatch) return;
     this.botOn = on;
     this.sim.mode = on ? 'bot' : this.humanMode;
@@ -1811,10 +1815,11 @@ export class WormShow {
       this.panActive = false;
     }
     this.say(on ? '电脑代打观战' : '玩家接管指挥', on ? '双方小队由电脑自动对轰' : '', 1.6, '#ffd978', true);
-    refreshWormTune();
+    if (__DEV__) refreshWormTune();
   }
 
   private setHotseat(on: boolean): void {
+    if (!__DEV__) return;
     if (this.onlineMatch) return;
     this.humanMode = on ? 'hotseat' : 'ai';
     this.botOn = false;
@@ -1826,10 +1831,11 @@ export class WormShow {
       on ? '#7ccbff' : '#ff8572',
       true,
     );
-    refreshWormTune();
+    if (__DEV__) refreshWormTune();
   }
 
   private refreshLabTitleSub(): void {
+    if (!__DEV__) return;
     if (this.sim && this.banner.text === TITLE) {
       const biomeTitle = BIOME_NAME[this.sim.terrain.biome] ?? '';
       this.banner.sub = `${biomeTitle} · ${SPECIES_TEXT[this.sim.species].name} × ${MOVE_TEXT[this.sim.moveStyle].name} × ${RULE_TEXT[this.sim.playRule].name}`;
@@ -1837,6 +1843,7 @@ export class WormShow {
   }
 
   setSpecies(sp: SpeciesId, silent = false): void {
+    if (!__DEV__) return;
     if (this.onlineMatch || !SPECIES_IDS.includes(sp)) return;
     this.labSpecies = sp;
     if (this.sim) {
@@ -1848,15 +1855,17 @@ export class WormShow {
       const info = SPECIES_TEXT[sp];
       this.say(`主角切换 · ${info.name}`, info.desc, 2.0, '#ffe484', true);
     }
-    refreshWormTune();
+    if (__DEV__) refreshWormTune();
   }
 
   private cycleSpecies(): void {
+    if (!__DEV__) return;
     const idx = (SPECIES_IDS.indexOf(this.labSpecies) + 1) % SPECIES_IDS.length;
     this.setSpecies(SPECIES_IDS[idx]);
   }
 
   setMoveStyle(ms: MoveStyle, silent = false): void {
+    if (!__DEV__) return;
     if (this.onlineMatch || !MOVE_STYLES.includes(ms)) return;
     this.labMove = ms;
     if (this.sim) {
@@ -1870,15 +1879,17 @@ export class WormShow {
       const info = MOVE_TEXT[ms];
       this.say(`走位形式 · ${info.name}`, info.desc, 2.0, '#8ef7b0', true);
     }
-    refreshWormTune();
+    if (__DEV__) refreshWormTune();
   }
 
   private cycleMoveStyle(): void {
+    if (!__DEV__) return;
     const idx = (MOVE_STYLES.indexOf(this.labMove) + 1) % MOVE_STYLES.length;
     this.setMoveStyle(MOVE_STYLES[idx]);
   }
 
   setPlayRule(pr: PlayRule, silent = false): void {
+    if (!__DEV__) return;
     if (this.onlineMatch || !PLAY_RULES.includes(pr)) return;
     this.labRule = pr;
     if (this.sim) {
@@ -1891,10 +1902,11 @@ export class WormShow {
       const info = RULE_TEXT[pr];
       this.say(`核心玩法 · ${info.name}`, info.desc, 2.1, '#ffd56b', true);
     }
-    refreshWormTune();
+    if (__DEV__) refreshWormTune();
   }
 
   private cyclePlayRule(): void {
+    if (!__DEV__) return;
     const idx = (PLAY_RULES.indexOf(this.labRule) + 1) % PLAY_RULES.length;
     this.setPlayRule(PLAY_RULES[idx]);
   }
@@ -2671,7 +2683,7 @@ export class WormShow {
     );
     this.inp.poll(this.hud.stickSize * 0.5, stickVertOk);
 
-    if (this.inp.lookPressed && !this.hud.paused) {
+    if (__DEV__ && this.inp.lookPressed && !this.hud.paused) {
       const p = cycleRenderLook();
       this.sfx.uiTap(1.08, 0.4);
       if (this.appScreen === 'play') {
@@ -2679,7 +2691,7 @@ export class WormShow {
       }
     }
 
-    if (this.inp.galleryPressed && !this.hud.paused && !this.onlineMatch) {
+    if (__DEV__ && this.inp.galleryPressed && !this.hud.paused && !this.onlineMatch) {
       if (this.appScreen === 'gallery') {
         this.openLobby();
       } else {
@@ -2792,7 +2804,7 @@ export class WormShow {
         this.turnLocateT = Math.max(this.turnLocateT, 2.4);
         this.sfx.uiTap(1.26, 0.24);
       }
-      if (!this.onlineMatch) {
+      if (__DEV__ && !this.onlineMatch) {
         if (this.inp.modeTogglePressed && !sim.stage) {
           this.setHotseat(this.humanMode !== 'hotseat');
         }
@@ -4265,6 +4277,7 @@ export class WormShow {
   }
 
   private dropCrateNow() {
+    if (!__DEV__) return;
     const c = this.sim.spawnSupplyCrate();
     if (c) {
       this.sfx.crate(c.kind, false, c.x, c.y);
@@ -4280,6 +4293,7 @@ export class WormShow {
   }
 
   private waterRiseNow() {
+    if (!__DEV__) return;
     this.sim.triggerWaterRise();
     shake(0.3 * TUNE.shake);
     this.sfx.waterRise();
@@ -4288,6 +4302,7 @@ export class WormShow {
   }
 
   private installDh(): void {
+    if (!__DEV__) return;
     dh.add({
       screen: () => this.appScreen,
       uiCanvasCount: () => getBrawlCanvasCreatedCount(),

@@ -75,7 +75,7 @@ await esbuild.build({
   minify: true,
   format: 'iife',
   target: ['es2017'],
-  define: { 'import.meta.env': '{}' },
+  define: { 'import.meta.env': '{}', __DEV__: 'false' },
   outfile: path.join(outDir, 'game.bundle.js'),
   plugins: [wxAssetPlugin],
 });

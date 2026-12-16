@@ -18,7 +18,7 @@ export const UI_LOOK = {
   /** 骰子读数带免受新增的背景压暗与去饱和影响，上下羽化各 20/720。 */
   diceTop: 430 / 720, diceBottom: 520 / 720, diceFeather: 20 / 720,
 };
-dh.add({ uiLook: UI_LOOK });
+if (__DEV__) dh.add({ uiLook: UI_LOOK });
 
 export const uiSceneUniforms = () => ({
   uUiBand: { value: new THREE.Vector3() },

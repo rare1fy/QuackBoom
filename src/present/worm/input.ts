@@ -119,9 +119,9 @@ export class WormInput {
 
       if (k === 'escape') {
         this.keyPulses.escape = true;
-      } else if (k === 'g') {
+      } else if (__DEV__ && k === 'g') {
         this.keyPulses.gallery = true;
-      } else if (k === 'l') {
+      } else if (__DEV__ && k === 'l') {
         this.keyPulses.look = true;
       } else if (k === 'j' || k === 'enter') {
         this.keyPulses.jump = true;
@@ -134,13 +134,13 @@ export class WormInput {
         this.keyPulses.option = true;
       } else if (k === 'v') {
         this.keyPulses.overview = true;
-      } else if (k === 'm') {
+      } else if (__DEV__ && k === 'm') {
         this.keyPulses.mode = true;
-      } else if (k === 'c') {
+      } else if (__DEV__ && k === 'c') {
         this.keyPulses.species = true;
-      } else if (k === 'z') {
+      } else if (__DEV__ && k === 'z') {
         this.keyPulses.moveStyle = true;
-      } else if (k === 'x') {
+      } else if (__DEV__ && k === 'x') {
         this.keyPulses.playRule = true;
       } else if (k === 'r') {
         this.keyPulses.endTurn = true;

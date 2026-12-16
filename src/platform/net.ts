@@ -70,7 +70,7 @@ function saveStoredSession(sess: StoredNetSession): void {
 export function resolveWsUrl(): string {
   try {
     const loc = G.location as Location | undefined;
-    if (loc && typeof loc.search === 'string') {
+    if (__DEV__ && loc && typeof loc.search === 'string') {
       const qs = new URLSearchParams(loc.search);
       const customWs = qs.get('ws');
       if (customWs && (customWs.startsWith('ws://') || customWs.startsWith('wss://'))) {

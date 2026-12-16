@@ -13,7 +13,6 @@ import { duckovModelsReady } from './present/worm/duckovModels';
 import { WormShow } from './present/worm/show';
 import './audio/audio';
 
-const TEST: { fixedTime?: number; preserve?: boolean } = G.__PXUI_TEST || {};
 try {
   if (localStorage.getItem('worm.vibe') === '0') VIBE.on = false;
 } catch {
@@ -21,52 +20,54 @@ try {
 }
 
 const platform = initPlatform();
-const flags = readFlags(k => platform.query(k));
 const canvas = platform.createCanvas();
-readPixelFlag(typeof location !== 'undefined' ? location.hash.slice(1) : '', k => platform.query(k));
-const gfx = createGfx(platform, canvas, { preserve: !!TEST.preserve });
+if (__DEV__) readPixelFlag(typeof location !== 'undefined' ? location.hash.slice(1) : '', k => platform.query(k));
+const gfx = createGfx(platform, canvas, { preserve: __DEV__ && !!G.__PXUI_TEST?.preserve });
 gfx.renderer.debug.checkShaderErrors = false;
-installPixelKeys();
+if (__DEV__) installPixelKeys();
 initParticles('soft');
 initPrims();
 
 let frames = 0;
 
-dh.add({
-  info: () => ({ build: __BUILD__, dev: __DEV__, platform: platform.name, flags }),
-  stats: () => ({
-    calls: gfx.stats.calls,
-    tris: gfx.stats.tris,
-    ms: Math.round(gfx.stats.ms * 10) / 10,
-    logic: Math.round(gfx.stats.logic * 100) / 100,
-    render: Math.round(gfx.stats.render * 100) / 100,
-    px: PX.on ? PX.size : 0,
-    tier: PERF.tier,
-    drs: Math.round(PERF.drsScale * 100) / 100,
-  }),
-  quality: (tier?: QualityTier) => (tier ? setQualityTier(tier) : PERF.tier),
-  perfInfo: () => ({
-    tier: PERF.tier,
-    label: PERF.spec.label,
-    drs: Math.round(PERF.drsScale * 100) / 100,
-    device: DEVICE,
-    spec: PERF.spec,
-  }),
-  gfx: () => gfx,
-  px: (on = true, size?: number) => setPixel(on, size),
-  pxLook: PX,
-  pxU: PXU,
-  frames: () => frames,
-  speed: (s: number) => {
-    FX.speed = s;
-    return FX.speed;
-  },
-});
-dh.install();
+if (__DEV__) {
+  const flags = readFlags(k => platform.query(k));
+  dh.add({
+    info: () => ({ build: __BUILD__, dev: __DEV__, platform: platform.name, flags }),
+    stats: () => ({
+      calls: gfx.stats.calls,
+      tris: gfx.stats.tris,
+      ms: Math.round(gfx.stats.ms * 10) / 10,
+      logic: Math.round(gfx.stats.logic * 100) / 100,
+      render: Math.round(gfx.stats.render * 100) / 100,
+      px: PX.on ? PX.size : 0,
+      tier: PERF.tier,
+      drs: Math.round(PERF.drsScale * 100) / 100,
+    }),
+    quality: (tier?: QualityTier) => (tier ? setQualityTier(tier) : PERF.tier),
+    perfInfo: () => ({
+      tier: PERF.tier,
+      label: PERF.spec.label,
+      drs: Math.round(PERF.drsScale * 100) / 100,
+      device: DEVICE,
+      spec: PERF.spec,
+    }),
+    gfx: () => gfx,
+    px: (on = true, size?: number) => setPixel(on, size),
+    pxLook: PX,
+    pxU: PXU,
+    frames: () => frames,
+    speed: (s: number) => {
+      FX.speed = s;
+      return FX.speed;
+    },
+  });
+  dh.install();
+}
 
 Promise.all([fontsReady, duckovModelsReady]).then(() => {
-  // 默认启用原生满分辨率高清 3D Low-Poly / 体素渲染（4× MSAA 抗锯齿 + 顺滑辉光；可通过 ?px=1 / ?px=2 或 P / [ ] 键及调参面板实时对比）
-  {
+  // 正式包固定高清渲染，忽略历史测试开关。
+  if (__DEV__) {
     const href = typeof location !== 'undefined' ? location.href : '';
     let saved: string | null = null;
     try {
@@ -78,11 +79,11 @@ Promise.all([fontsReady, duckovModelsReady]).then(() => {
       if (saved === '1' || saved === '2' || saved === '3') setPixel(true, +saved);
       else setPixel(false);
     }
-  }
+  } else setPixel(false);
 
   try {
-    const show = new WormShow(platform, () => `DrawCalls：${gfx.stats.calls}`);
-    G.__worm = show;
+    const show = new WormShow(platform, __DEV__ ? () => `DrawCalls：${gfx.stats.calls}` : undefined);
+    if (__DEV__) G.__worm = show;
     let textResetDone = false;
     let readyCalled = false;
     gfx.start(
@@ -93,7 +94,7 @@ Promise.all([fontsReady, duckovModelsReady]).then(() => {
         if (!textResetDone && frames >= 2 && gfx.stats.calls > 0) {
           textResetDone = true;
           show.onFirstFrameReady();
-        } else if (textResetDone && !readyCalled && frames >= 3 && gfx.stats.calls > 0) {
+        } else if (__DEV__ && textResetDone && !readyCalled && frames >= 3 && gfx.stats.calls > 0) {
           readyCalled = true;
           dh.ready();
         }
@@ -101,6 +102,6 @@ Promise.all([fontsReady, duckovModelsReady]).then(() => {
     );
   } catch (e) {
     platform.log('[worm] ' + (((e as Error) && (e as Error).stack) || e));
-    dh.fail(e);
+    if (__DEV__) dh.fail(e);
   }
 });

@@ -13,11 +13,11 @@ export function turnInsets(s: { l: number; r: number; t: number; b: number }) { 
 
 export function landscapeOnPortrait(p: PxPlatform): void {
   if (p.name !== 'browser' || typeof window === 'undefined') return;
-  const W = window, q = p.query('rot');
+  const W = window, q = __DEV__ ? p.query('rot') : null;
   if (q === '0') return;
   // the 京都篇 showcase page (present/kyoto) is laid out for any orientation and its DOM controls are not turned: no canvas turn there
   const entry = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_ENTRY;
-  if (entry === 'kyoto' || /(^|[#&])kyoto(?=[&]|$)/.test(W.location?.hash ?? '')) return;
+  if (__DEV__ && (entry === 'kyoto' || /(^|[#&])kyoto(?=[&]|$)/.test(W.location?.hash ?? ''))) return;
   const touch = () => (W.navigator?.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in W;
   const rotated = () => (q === '1' || touch()) && W.innerHeight > W.innerWidth;
   turned = rotated;
